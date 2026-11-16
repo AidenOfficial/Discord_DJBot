@@ -35,6 +35,7 @@ from flask import Blueprint, abort, jsonify, make_response, request
 import util
 import variables as var
 import web_context
+from bot import library_scope
 from web_security import rate_limited
 from web_users import current_identity, current_user_name
 
@@ -191,6 +192,13 @@ def extract_audio(src, dst):
     return True
 
 
+def _current_guild():
+    try:
+        return web_context.guild_id() or ''
+    except Exception:
+        return ''
+
+
 def finalize(upload_id):
     """后台线程:搬进曲库(视频先抽音轨),登记数据库,更新状态。"""
     import media.file  # noqa: F401  注册 file 类型
@@ -220,6 +228,7 @@ def finalize(upload_id):
             item.title = os.path.splitext(os.path.basename(rel))[0]
             item.keywords = item.title
         var.music_db.insert_music(item.to_dict())
+        library_scope.note(item.id, meta.get('guild_id'))  # 曲库按服务器分开时,算在上传时选的服务器
         meta.update(status='done', path=rel, item_id=item.id, title=item.title,
                     duration=item.duration, extracted=extracted,
                     final_size=os.path.getsize(dst))
@@ -278,7 +287,7 @@ def create_blueprint(requires_auth):
             meta = {'id': upload_id, 'filename': filename, 'size': size, 'kind': kind,
                     'targetdir': (payload.get('targetdir') or '').strip() or 'uploads/',
                     'received': 0, 'status': 'uploading', 'user': current_user_name(),
-                    'owner': owner, 'created_at': time.time()}
+                    'owner': owner, 'created_at': time.time(), 'guild_id': _current_guild()}
             open(_data_path(upload_id), 'wb').close()
             _save(meta)
         log.info("upload: %s started %s (%.1f MB)", meta['user'], filename, size / 1048576)

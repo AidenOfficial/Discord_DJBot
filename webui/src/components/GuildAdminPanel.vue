@@ -2,7 +2,7 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   addGuildBan, fetchGuildBans, fetchGuildSettings, removeGuildBan, saveGuildSettings,
-  type BanKind, type GuildBans, type GuildSettings,
+  type BanKind, type GuildBans, type GuildSettings, type LibraryScope,
 } from '../api'
 import { selectedGuild } from '../guild'
 import { t, timeAgo } from '../i18n'
@@ -129,6 +129,19 @@ async function saveVolume() {
   }
 }
 
+async function saveScope(whole: boolean) {
+  const scope: LibraryScope = whole ? 'all' : 'guild'
+  busy.value = true
+  try {
+    applySettings(await saveGuildSettings({ library_scope: scope }))
+    say(t(whole ? 'adm.libraryAllSaved' : 'adm.libraryGuildSaved'))
+  } catch {
+    say(t('common.saveFailed'), false)
+  } finally {
+    busy.value = false
+  }
+}
+
 async function ban(kind: BanKind) {
   const draft = banDraft.value[kind]
   const value = draft.value.trim()
@@ -239,6 +252,22 @@ function unescape(s: string) {
           />
           <span class="w-12 text-right text-sm tabular-nums">{{ volumeDraft }}%</span>
         </div>
+
+        <!-- 曲库范围 -->
+        <h2 class="mt-6 text-sm font-semibold uppercase tracking-wider" :style="{ color: 'var(--c-text-muted)' }">{{ t('adm.library') }}</h2>
+        <label class="mt-3 flex cursor-pointer items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            :checked="settings.library_scope === 'all'"
+            :disabled="busy"
+            aria-describedby="library-scope-hint"
+            class="mt-0.5 h-4 w-4 shrink-0"
+            :style="{ accentColor: 'var(--c-accent)' }"
+            @change="saveScope(($event.target as HTMLInputElement).checked)"
+          />
+          {{ t('adm.libraryAll') }}
+        </label>
+        <p id="library-scope-hint" class="mt-1 text-xs" :style="{ color: 'var(--c-text-muted)' }">{{ t('adm.libraryHint') }}</p>
 
         <p v-if="toast" class="mt-3 flex items-start gap-1.5 text-xs" :style="{ color: toastOk ? 'var(--c-success)' : 'var(--c-danger)' }">
           <Icon :icon="toastOk ? 'check' : 'triangle-exclamation'" class="mt-0.5" aria-hidden="true" />

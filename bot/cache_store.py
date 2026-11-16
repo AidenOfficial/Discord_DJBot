@@ -320,8 +320,8 @@ def _safe_filename(title, fallback):
     return name or fallback
 
 
-def save_to_library(item_id, subfolder='saved'):
-    """把缓存音频复制进 music_folder/<subfolder>/,登记成本地曲库条目。
+def save_to_library(item_id, subfolder='saved', guild_id=None):
+    """把缓存音频复制进 music_folder/<subfolder>/,登记成本地曲库条目(guild_id:算哪个服务器加的)。
     返回新文件相对 music_folder 的路径;缓存不完整返回 None。"""
     import media.file  # noqa: F401  注册 file 类型
     from media.item import item_builders
@@ -360,5 +360,7 @@ def save_to_library(item_id, subfolder='saved'):
     item.title = title
     item.keywords = f"{title} {item.artist or ''}".strip()
     var.music_db.insert_music(item.to_dict())
+    from bot import library_scope
+    library_scope.note(item.id, guild_id)
     log.info("cache: saved %s to library as %s", item_id, rel)
     return rel

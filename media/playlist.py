@@ -8,6 +8,7 @@ from media.cache import (CachedItemWrapper, ItemNotCachedError, discard_everywhe
                          get_cached_wrapper_from_dict, get_cached_wrapper_by_id)
 from database import Condition
 from media.item import BlockedHereError, ValidationFailedError, validating_for
+from bot import library_scope
 from bot.limits import limits_for
 
 
@@ -382,6 +383,8 @@ class BasePlaylist(list):
 
             if item.version > ver:
                 self.version += 1
+            # 曲库按服务器分开时:这首算这个服务器加过的
+            library_scope.note(item.id, getattr(self.session, 'guild_id', ''))
 
         self.log.debug("playlist: validating finished.")
 
@@ -611,9 +614,9 @@ class AutoPlaylist(OneshotPlaylist):
         self.mode = "autoplay"
 
     def refresh(self):
-        dicts = var.music_db.query_random_music(var.config.getint("bot", "autoplay_length"),
-                                                Condition().and_not_sub_condition(
-                                                    Condition().and_like('tags', "%don't autoplay,%")))
+        condition = Condition().and_not_sub_condition(Condition().and_like('tags', "%don't autoplay,%"))
+        library_scope.restrict(condition, getattr(self.session, 'guild_id', ''))
+        dicts = var.music_db.query_random_music(var.config.getint("bot", "autoplay_length"), condition)
 
         if dicts:
             _list = [get_cached_wrapper_from_dict(_dict, "AutoPlay") for _dict in dicts]

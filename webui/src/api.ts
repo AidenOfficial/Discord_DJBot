@@ -231,7 +231,11 @@ export interface GuildSettings {
   /** 0-100 */
   max_volume: number
   default_max_volume: number
+  library_scope: LibraryScope
 }
+
+/** all = 整个曲库(所有服务器共用),guild = 只看本服务器加过的 */
+export type LibraryScope = 'all' | 'guild'
 
 export interface BanRule {
   value: string
@@ -244,7 +248,9 @@ export type BanKind = 'user_ban' | 'url_ban'
 export type GuildBans = Record<BanKind, BanRule[]>
 
 export const fetchGuildSettings = () => getJson<GuildSettings>('/api/guild/settings')
-export const saveGuildSettings = (body: Partial<{ announce_channel: string | null; max_volume: number }>) =>
+export const saveGuildSettings = (body: Partial<{
+  announce_channel: string | null; max_volume: number; library_scope: LibraryScope
+}>) =>
   send<GuildSettings>('POST', '/api/guild/settings', body)
 export const fetchGuildBans = () => getJson<GuildBans>('/api/guild/bans')
 export const addGuildBan = (kind: BanKind, value: string, note = '') =>
@@ -374,6 +380,8 @@ export interface LibraryInfo {
   tags: string[]
   upload_enabled: boolean
   max_upload_file_size: number
+  /** guild = 这个服务器只看自己加过的歌 */
+  scope?: LibraryScope
 }
 
 export interface LibraryQuery {
@@ -496,6 +504,8 @@ export interface ChannelOverview {
     return_home: boolean
     idle_pause_minutes: number
     idle_resume: boolean
+    idle_leave_minutes: number
+    auto_rejoin: boolean
   }
   online_users: string[]
   /** false = 只能移动 / 离开,不能改设置(要能管理这个服务器) */
@@ -505,7 +515,7 @@ export interface ChannelOverview {
 export const fetchChannels = (opts?: ReadOptions) => getJson<ChannelOverview>('/api/channels', opts)
 export const saveChannelSettings = (body: Partial<{
   default_channel_id: string | null; follow: FollowMode; follow_user: string; return_home: boolean
-  idle_pause_minutes: number; idle_resume: boolean
+  idle_pause_minutes: number; idle_resume: boolean; idle_leave_minutes: number; auto_rejoin: boolean
 }>) => send<ChannelOverview>('POST', '/api/channels/settings', body)
 export const joinChannel = (channel_id: string) =>
   send<ChannelOverview>('POST', '/api/channels/join', { channel_id })

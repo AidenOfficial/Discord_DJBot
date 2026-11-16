@@ -162,6 +162,14 @@ function onIdleMinutes(e: Event) {
     minutes ? t('set.idleSaved', { n: minutes }) : t('set.idleOff'))
 }
 
+function onLeaveMinutes(e: Event) {
+  const input = e.target as HTMLInputElement
+  const minutes = Math.max(0, Math.min(1440, Math.round(Number(input.value) || 0)))
+  input.value = String(minutes)
+  apply(saveChannelSettings({ idle_leave_minutes: minutes }),
+    minutes ? t('set.leaveSaved', { n: minutes }) : t('set.leaveOff'))
+}
+
 const MODES: { key: FollowMode; label: Key; hint: Key }[] = [
   { key: 'off', label: 'set.offLabel', hint: 'set.offHint' },
   { key: 'auto', label: 'set.autoLabel', hint: 'set.autoHint' },
@@ -317,12 +325,42 @@ const modeHint = computed(() => {
           <input
             type="checkbox"
             :checked="data.settings.idle_resume"
-            :disabled="locked || data.settings.idle_pause_minutes === 0"
+            :disabled="locked || (data.settings.idle_pause_minutes === 0 && data.settings.idle_leave_minutes === 0)"
             class="h-4 w-4"
             :style="{ accentColor: 'var(--c-accent)' }"
             @change="apply(saveChannelSettings({ idle_resume: ($event.target as HTMLInputElement).checked }), t('common.saved'))"
           />
           {{ t('set.idleResume') }}
+        </label>
+        <div class="mt-4 flex flex-wrap items-center gap-2 text-sm">
+          <label for="leave-minutes">{{ t('set.leaveLabel') }}</label>
+          <input
+            id="leave-minutes"
+            type="number"
+            min="0"
+            max="1440"
+            :value="data.settings.idle_leave_minutes"
+            :disabled="locked"
+            aria-describedby="leave-hint"
+            class="w-20 rounded-lg border px-2 py-1 text-sm tabular-nums"
+            :style="{ background: 'var(--c-bg)', borderColor: 'var(--c-border)', color: 'var(--c-text)' }"
+            @change="onLeaveMinutes"
+          />
+          <span>{{ t('set.leaveMinutes') }}</span>
+        </div>
+        <p id="leave-hint" class="mt-1 text-xs" :style="{ color: 'var(--c-text-muted)' }">
+          {{ t('set.leaveHint') }}
+        </p>
+        <label class="mt-3 flex cursor-pointer items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            :checked="data.settings.auto_rejoin"
+            :disabled="locked || data.settings.idle_leave_minutes === 0"
+            class="h-4 w-4"
+            :style="{ accentColor: 'var(--c-accent)' }"
+            @change="apply(saveChannelSettings({ auto_rejoin: ($event.target as HTMLInputElement).checked }), t('common.saved'))"
+          />
+          {{ t('set.autoRejoin') }}
         </label>
       </div>
 

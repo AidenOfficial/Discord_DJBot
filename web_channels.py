@@ -163,6 +163,8 @@ def overview():
             'return_home': settings['return_home'],
             'idle_pause_minutes': settings['idle_pause_minutes'],
             'idle_resume': settings['idle_resume'],
+            'idle_leave_minutes': settings['idle_leave_minutes'],
+            'auto_rejoin': settings['auto_rejoin'],
         },
         'online_users': humans,
         'can_edit_settings': can_edit_settings(),
@@ -218,16 +220,19 @@ def create_blueprint(requires_auth):
             changes['follow_user'] = name
         if 'return_home' in payload:
             changes['return_home'] = bool(payload['return_home'])
-        if 'idle_pause_minutes' in payload:
-            try:
-                minutes = int(payload['idle_pause_minutes'])
-            except (TypeError, ValueError):
-                abort(400)
-            if not 0 <= minutes <= 24 * 60:
-                abort(400)
-            changes['idle_pause_minutes'] = minutes
+        for key in ('idle_pause_minutes', 'idle_leave_minutes'):
+            if key in payload:
+                try:
+                    minutes = int(payload[key])
+                except (TypeError, ValueError):
+                    abort(400)
+                if not 0 <= minutes <= 24 * 60:
+                    abort(400)
+                changes[key] = minutes
         if 'idle_resume' in payload:
             changes['idle_resume'] = bool(payload['idle_resume'])
+        if 'auto_rejoin' in payload:
+            changes['auto_rejoin'] = bool(payload['auto_rejoin'])
         if not changes:
             abort(400)
         web_context.session().save_channel_settings(**changes)

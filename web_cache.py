@@ -88,7 +88,8 @@ def create_blueprint(requires_auth):
         _owner_only()
         item_id = _item_id()
         try:
-            rel = cache_store.save_to_library(item_id)
+            import web_context
+            rel = cache_store.save_to_library(item_id, guild_id=web_context.guild_id())
         except OSError as e:
             log.warning("web: could not save %s to library: %s", item_id, e)
             return jsonify({'error': 'io'}), 500

@@ -16,6 +16,7 @@ const typeFilter = ref<'file' | 'url' | 'radio' | ''>('')
 const tagFilter = ref('')
 const allTags = ref<string[]>([])
 const uploadEnabled = ref(false)
+const guildOnly = ref(false)
 const items = ref<LibraryItem[]>([])
 const totalPages = ref(0)
 const page = ref(1)
@@ -27,6 +28,7 @@ onMounted(async () => {
     const info = await fetchLibraryInfo()
     allTags.value = info.tags ?? []
     uploadEnabled.value = !!info.upload_enabled
+    guildOnly.value = info.scope === 'guild'
   } catch { /* non-fatal */ }
   query()
 })
@@ -208,6 +210,9 @@ const TYPES = ['', 'file', 'url', 'radio'] as const
           <input type="file" accept="audio/*,video/*,.mkv,.flv" multiple class="sr-only" @change="onUpload" />
         </label>
       </div>
+      <p v-if="guildOnly" class="text-xs" :style="{ color: 'var(--c-text-muted)' }">
+        <Icon icon="server" class="mr-1" aria-hidden="true" />{{ t('lib.guildOnly') }}
+      </p>
       <!-- 上传进度 -->
       <ul v-if="uploads.length" role="list" class="flex flex-col gap-1.5">
         <li v-for="u in uploads" :key="u.key" class="rounded-xl px-3 py-2"

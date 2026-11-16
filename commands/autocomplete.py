@@ -6,6 +6,7 @@ suggest() 返回 [(显示文字, 值)],最多 25 条;值是真正填进参数的
 import logging
 
 import variables as var
+from bot import library_scope
 from database import Condition
 
 log = logging.getLogger("bot")
@@ -56,7 +57,7 @@ def _file(bot, ctx, current):
     condition = Condition().and_equal('type', 'file')
     if current:
         condition = condition.and_like('path', f'%{current}%', case_sensitive=False)
-    condition = condition.order_by('path').limit(LIMIT)
+    condition = library_scope.restrict(condition, bot.guild_id).order_by('path').limit(LIMIT)
     return [(row['path'], row['path']) for row in var.music_db.query_music(condition)]
 
 
@@ -74,7 +75,7 @@ def _tag(bot, ctx, current):
     head, _, last = (current or '').rpartition(',')
     prefix = f"{head}," if head else ''
     out = []
-    for tag in sorted(var.music_db.query_all_tags()):
+    for tag in sorted(var.music_db.query_all_tags(library_scope.scoped_guild(bot.guild_id))):
         if _matches(last, tag):
             value = f"{prefix}{tag}"
             out.append((value, value))
