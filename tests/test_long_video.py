@@ -140,16 +140,66 @@ class DownloadTest(Base):
         return item
 
     def test_youtube_403_retries_with_fallback_client(self):
-        # 个别视频默认客户端的直链固定 403:第二次尝试换 web_embedded
+        # 个别视频默认客户端的直链固定 403:第二次尝试换备用客户端
         item = self.youtube_item()
         self.assertTrue(self.run_download(item, ['HTTP Error 403: Forbidden', 'ok']))
-        self.assertEqual(FakeYDL.clients_seen, [None, 'web_embedded'])
+        self.assertEqual(FakeYDL.clients_seen, [None, 'android_vr'])
 
     def test_youtube_fallback_alternates_with_default(self):
         item = self.youtube_item()
         var.config.set('bot', 'download_attempts', '4')
         self.assertTrue(self.run_download(item, ['403', '403', '403', 'ok']))
-        self.assertEqual(FakeYDL.clients_seen, [None, 'web_embedded', None, 'tv'])
+        self.assertEqual(FakeYDL.clients_seen, [None, 'android_vr', None, 'web_embedded'])
+
+    def test_failed_fallback_client_leaves_nothing_to_resume(self):
+        # 备用客户端的流和默认的不同,它留下的半截不能让默认客户端接着续
+        item = self.youtube_item()
+        self.assertTrue(self.run_download(item, ['403', 'partial', 'ok']))
+        self.assertEqual(FakeYDL.clients_seen, [None, 'android_vr', None])
+        with open(item.path, 'rb') as f:
+            self.assertEqual(f.read(), b'y' * 10)
+
+    def test_416_starts_over_instead_of_resuming_forever(self):
+        # 盘上已经是整首:续传每次都 416,以前 4 次全失败、整首被丢
+        item = self.item()
+        with open(var.tmp_folder + item.id, 'wb') as f:
+            f.write(b'x' * 10)
+        with mock.patch('media.url.time.sleep') as sleep:
+            FakeYDL.script, FakeYDL.calls, FakeYDL.clients_seen = [
+                'HTTP Error 416: Requested range not satisfiable', 'ok'], [], []
+            with mock.patch('media.url.youtube_dl.YoutubeDL', FakeYDL):
+                self.assertTrue(item._download())
+            sleep.assert_not_called()
+        with open(item.path, 'rb') as f:
+            self.assertEqual(f.read(), b'y' * 10)
+
+    def waiting_youtube_item(self, site_wait, wanted_ago):
+        item = self.youtube_item()
+        item._info, item._info_at = {'id': 'x', 'available_at': time.time() + site_wait}, time.time()
+        item.wanted_at = time.time() - wanted_ago
+        return item
+
+    def test_fast_start_skips_youtube_wait_when_someone_waits(self):
+        item = self.waiting_youtube_item(site_wait=5, wanted_ago=1)
+        self.assertTrue(self.run_download(item, ['ok']))
+        self.assertEqual(FakeYDL.clients_seen, ['android_vr'])
+
+    def test_prefetch_waits_for_full_quality(self):
+        item = self.waiting_youtube_item(site_wait=5, wanted_ago=3600)
+        self.run_download(item, ['ok'])
+        self.assertEqual(FakeYDL.calls, ['reuse'])
+        self.assertEqual(FakeYDL.clients_seen, [None])
+
+    def test_no_fast_start_when_the_wait_is_almost_over(self):
+        item = self.waiting_youtube_item(site_wait=0.5, wanted_ago=1)
+        self.run_download(item, ['ok'])
+        self.assertEqual(FakeYDL.clients_seen, [None])
+
+    def test_failed_fast_start_falls_back_to_default_then_next_client(self):
+        item = self.waiting_youtube_item(site_wait=5, wanted_ago=1)
+        var.config.set('bot', 'download_attempts', '3')
+        self.assertTrue(self.run_download(item, ['403', '403', 'ok']))
+        self.assertEqual(FakeYDL.clients_seen, ['android_vr', 'web_embedded', None])
 
     def test_no_client_switch_once_partial_data_exists(self):
         # 换客户端可能换了流,续传会拼坏文件

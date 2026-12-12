@@ -411,6 +411,10 @@ class PlayerMixin(SessionQueue):
         self._wait_started = time.time()  # "已经等了多久"从这里算
         if not item.is_ready():
             self.log.info("bot: current music isn't ready, start downloading.")
+            try:
+                item.item().wanted_at = time.time()  # 有人在等:下载可以走更快开播的来源
+            except Exception:
+                pass
             self.async_download(item)
             self.send_channel_msg(
                 tr('download_in_progress', item=item.format_title()))

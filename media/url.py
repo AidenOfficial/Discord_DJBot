@@ -100,6 +100,7 @@ class URLItem(BaseItem):
         self._info = None
         self._info_at = 0.0
         self._info_cookies = []
+        self.wanted_at = 0.0  # 播放器开始等这首的时间(见 _fast_start_client)
 
     def uri(self):
         return self.path
@@ -390,13 +391,21 @@ class URLItem(BaseItem):
         with youtube_dl.YoutubeDL(ydl_opts) as ydl:
             attempts = max(1, var.config.getint('bot', 'download_attempts'))
             download_succeed = False
+            failed_clients = set()
             for i in range(attempts):
                 self.log.info("bot: download attempts %d / %d" % (i + 1, attempts))
+                client = None
                 try:
-                    client = self._youtube_fallback_client(i, base_path)
                     info = self._fresh_info() if i == 0 else None
+                    if i == 0 and self._fast_start_client(info, base_path):
+                        client = self.FAST_START_CLIENT
+                        self.log.info("url: skipping YouTube's %.0f s wait with player client %s",
+                                      self._site_wait(info), client)
+                    else:
+                        client = self._youtube_fallback_client(i, base_path, failed_clients)
+                        if client:
+                            self.log.info("url: retrying with YouTube player client %s", client)
                     if client:
-                        self.log.info("url: retrying with YouTube player client %s", client)
                         alt_opts = dict(ydl_opts, extractor_args={'youtube': {'player_client': [client]}})
                         with youtube_dl.YoutubeDL(alt_opts) as alt:
                             info = alt.extract_info(self.url)
@@ -430,6 +439,16 @@ class URLItem(BaseItem):
                     if i + 1 < attempts:
                         self.log.warning("bot: download attempt %d / %d failed, retrying: %s",
                                          i + 1, attempts, error)
+                        if client:
+                            # 备用客户端的流和默认的不是同一个,留下的半截不能给下一次续传
+                            failed_clients.add(client)
+                            self._discard_partial(base_path)
+                            continue
+                        if 'HTTP Error 416' in error:
+                            # 盘上的文件已经不短于整首(上次下完没来得及记成完成),续传只会一直 416:
+                            # 实测每次重试都一样,白等 40 秒后整首被丢掉。从头重下,不用等
+                            self._discard_partial(base_path)
+                            continue
                         # 不删已下载的部分:下一次尝试从断点续传(边下边播时正在播放的也是这个文件)
                         time.sleep(min(2 ** i, 8))
                     else:
@@ -467,15 +486,51 @@ class URLItem(BaseItem):
                 self.downloading = False
                 raise PreparationFailedError(tr('unable_download', item=self.format_title()))
 
-    # 默认客户端拿到的音频直链对个别视频固定 403(实测 visionos 客户端,换 web_embedded 就好);
-    # web/mweb 需要 PO token,没配时一般拿不到格式,所以排在后面
-    YOUTUBE_FALLBACK_CLIENTS = ('web_embedded', 'tv', 'mweb')
+    # 默认客户端拿到的音频直链对个别视频固定 403,换客户端就好。android_vr 读取约 1 秒、不用等,
+    # 只有 360p 带声音的视频(AAC 约 96 kbps);web_embedded 也不用等,但常给大的高清视频流;
+    # mweb 要等片头广告。tv 现在一律报 "The page needs to be reloaded"(2026-12 实测),不再用
+    YOUTUBE_FALLBACK_CLIENTS = ('android_vr', 'web_embedded', 'mweb')
+
+    # YouTube 给默认客户端的音频流带了片头广告的等待(约 5 秒,yt-dlp 照 available_at 硬等,
+    # 提前下会 403)。有人正等着开播、等待还剩这么多时,改用不用等的客户端:
+    # 开播从约 8 秒缩到约 3 秒,音质降到 AAC 约 96 kbps,Discord 语音本身是 64-96 kbps
+    FAST_START_CLIENT = 'android_vr'
+    FAST_START_MIN_WAIT = 2.0
+    FAST_START_WANTED_WITHIN = 120
+
+    @staticmethod
+    def _site_wait(info):
+        """按网站要求还要等几秒才能下载这份信息里选中的流。"""
+        if not info:
+            return 0.0
+        formats = info.get('requested_formats') or [info]
+        available_at = max((f.get('available_at') or 0) for f in formats)
+        return max(0.0, available_at - time.time())
+
+    def _fast_start_client(self, info, base_path):
+        if not self._is_youtube() or self._site_wait(info) < self.FAST_START_MIN_WAIT:
+            return False
+        if time.time() - (self.wanted_at or 0) > self.FAST_START_WANTED_WITHIN:
+            return False  # 后台预下载:没人在等,照常等完,拿高音质
+        try:
+            return os.path.getsize(base_path) == 0  # 已经有一部分就不换流,续传会拼坏
+        except OSError:
+            return True
+
+    @staticmethod
+    def _discard_partial(base_path):
+        # 删而不清空:边下边播时 ffmpeg 还开着旧文件,删掉它照样能读完,新下载写到新文件;
+        # .incomplete 标记留着,新文件仍是"没下完"
+        try:
+            os.remove(base_path)
+        except OSError:
+            pass
 
     def _is_youtube(self):
         host = (urlparse(self.url).hostname or '').lower()
         return host == 'youtu.be' or host == 'youtube.com' or host.endswith(('.youtube.com', '.youtube-nocookie.com'))
 
-    def _youtube_fallback_client(self, attempt, base_path):
+    def _youtube_fallback_client(self, attempt, base_path, failed=()):
         """第 2、4、6… 次尝试换备用客户端,其余仍用默认(偶发 403 重试默认客户端就能好)。
         已经下了一部分就不换:不同客户端可能选到不同的流,续传会把文件拼坏。"""
         if attempt % 2 == 0 or not self._is_youtube():
@@ -485,8 +540,8 @@ class URLItem(BaseItem):
                 return None
         except OSError:
             pass
-        clients = self.YOUTUBE_FALLBACK_CLIENTS
-        return clients[(attempt // 2) % len(clients)]
+        clients = [c for c in self.YOUTUBE_FALLBACK_CLIENTS if c not in failed]
+        return clients[0] if clients else None
 
     def _normalize_download_path(self, info, base_path):
         """bot 约定缓存文件就叫 <id>(不带扩展名)。万一 yt-dlp 实际写成了别的名字
