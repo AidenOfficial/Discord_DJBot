@@ -114,6 +114,7 @@ import web_api
 import web_auth_discord
 import web_cache
 import web_channels
+import web_companion
 import web_guilds
 import web_library
 import web_logs
@@ -427,6 +428,8 @@ web.register_blueprint(web_library.create_blueprint(requires_auth))
 web.register_blueprint(web_logs.create_blueprint(requires_auth))
 # Discord Activity:/api/activity/*(换令牌)和外部图片代理 /api/thumbnail/external
 web.register_blueprint(web_activity.create_blueprint(requires_auth))
+# 电脑小程序:/companion 配对页、/api/companion/*(上报正在放的歌)
+web.register_blueprint(web_companion.create_blueprint(requires_auth))
 
 
 # The web interface: webui/ (Vue + Vite), built into webui/dist.
