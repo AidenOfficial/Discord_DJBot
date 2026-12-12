@@ -150,6 +150,18 @@ def test_pairing_needs_login_and_same_site_form(env):  # noqa: F811
     login(env.client)
     evil = env.client.post('/api/companion/approve', data=form, headers={'Origin': 'https://evil.example'})
     assert evil.status_code == 403
+    # Origin: null(Referrer-Policy: no-referrer 的页面)只有浏览器说是同站时才放行
+    for site in ('cross-site', 'same-site', None):
+        headers = {'Origin': 'null'} if site is None else {'Origin': 'null', 'Sec-Fetch-Site': site}
+        assert env.client.post('/api/companion/approve', data=form, headers=headers).status_code == 403
+
+
+def test_pairing_form_with_null_origin_from_our_own_page(env):  # noqa: F811
+    # 实测 Brave / Chrome:配对页是 no-referrer,点「允许」时带的是 Origin: null + Sec-Fetch-Site: same-origin
+    login(env.client)
+    rv = env.client.post('/api/companion/approve', data={'port': PORT, 'state': STATE, 'device': 'Desk'},
+                         headers={'Origin': 'null', 'Sec-Fetch-Site': 'same-origin'})
+    assert rv.status_code == 303
 
 
 @pytest.mark.parametrize('port,state', [(80, STATE), ('x', STATE), (PORT, 'short'), (PORT, 'bad state!' * 3)])

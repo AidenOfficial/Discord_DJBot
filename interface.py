@@ -391,7 +391,11 @@ def _csrf_protect():
     if fetch_site is not None and fetch_site.lower() not in ('same-origin', 'none'):
         return _csrf_rejected()
     origin = request.headers.get('Origin')
-    if origin is not None and origin.lower().rstrip('/') not in allowed_origins():
+    # 页面是 Referrer-Policy: no-referrer 时,浏览器给本站表单的 POST 带 Origin: null;
+    # 这时由浏览器自己填、网页改不了的 Sec-Fetch-Site: same-origin 证明是本站发的
+    if origin is not None and origin.lower() == 'null' and (fetch_site or '').lower() == 'same-origin':
+        origin = None
+    elif origin is not None and origin.lower().rstrip('/') not in allowed_origins():
         return _csrf_rejected()
     # 跨站表单只能发这几种类型;本站页面里的 <form>(如退出登录确认页)要有浏览器给的同源证明才放行
     if request.mimetype in CSRF_SIMPLE_CONTENT_TYPES:
