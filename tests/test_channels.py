@@ -76,6 +76,10 @@ class FakeLink:
         self.users.myself.channel_id = channel_id
         return True
 
+    def leave_voice(self):
+        self.moves.append(None)
+        self.users.myself.channel_id = None
+
 
 class Bot(ChannelMixin):
     def __init__(self):
@@ -432,7 +436,7 @@ class IdlePauseTest(Base):
 
     def test_disabled_and_resume_toggle(self):
         b = self.bot
-        b.save_channel_settings(idle_pause_minutes=0)
+        b.save_channel_settings(idle_pause_minutes=0, idle_leave_minutes=0)
         self.tick(0)
         self.tick(3600)
         self.assertEqual(b.calls, [])
@@ -450,3 +454,140 @@ class IdlePauseTest(Base):
         self.tick(0)
         self.tick(400)
         self.assertEqual(b.calls, [])
+
+
+class AutoLeaveTest(Base):
+    """没人时自动离开语音;之后有人进语音再回来、继续放。"""
+
+    def setUp(self):
+        super().setUp()
+        self.bot = IdleBot()
+        self.bot.schedule_follow_check = lambda delay=0: None
+        self._saved_playlist = var.playlist
+        var.playlist = ['song']
+        self.t = 1000.0
+
+    def tearDown(self):
+        var.playlist = self._saved_playlist
+        super().tearDown()
+
+    def tick(self, advance):
+        self.t += advance
+        self.bot.idle_tick(now=self.t)
+
+    def leave_after_ten_minutes(self):
+        b = self.bot
+        self.tick(0)
+        self.tick(599)
+        self.assertEqual(b.link.moves, [])
+        self.tick(2)
+        self.assertEqual(b.link.moves, [None])
+        self.assertIsNone(b.my_channel_id())
+
+    def test_pauses_then_leaves_and_remembers_the_channel(self):
+        b = self.bot
+        self.leave_after_ten_minutes()
+        self.assertEqual(b.calls, ['pause'])          # 5 分钟暂停,10 分钟离开(不再暂停一次)
+        self.assertEqual(b.auto_left_channel(), 3)
+        self.tick(3600)
+        self.assertEqual(b.link.moves, [None])        # 不在语音里了,不会再动
+
+    def test_comes_back_to_the_crowd_and_resumes(self):
+        b = self.bot
+        self.leave_after_ten_minutes()
+        b.link.users.add(2, 'alice', 5)
+        b.link.users.add(3, 'bob', 5)
+        b.link.users.add(4, 'carol', 1)
+        b.follow_check()
+        self.assertEqual(b.link.moves, [None, 5])     # 人最多的频道
+        self.assertEqual(b.calls, ['pause', 'resume'])
+        self.assertIsNone(b.auto_left_channel())
+
+    def test_prefers_the_channel_it_left(self):
+        b = self.bot
+        self.leave_after_ten_minutes()
+        b.link.users.add(2, 'alice', 5)
+        b.link.users.add(3, 'bob', 5)
+        b.link.users.add(4, 'carol', 3)
+        b.follow_check()
+        self.assertEqual(b.link.moves, [None, 3])
+
+    def test_people_already_elsewhere_do_not_pull_it_back(self):
+        b = self.bot
+        b.link.users.add(2, 'alice', 5)               # 一直在别的频道聊天,没开跟随
+        b.link.users.add(3, 'bob', 5)
+        self.leave_after_ten_minutes()
+        b.follow_check()
+        self.assertEqual(b.link.moves, [None])
+        b.link.users.add(4, 'carol', 1)               # 离开之后才有人进语音
+        b.follow_check()
+        self.assertEqual(b.link.moves, [None, 1])
+
+    def test_someone_moving_into_another_channel_counts(self):
+        b = self.bot
+        b.link.users.add(2, 'alice', 5)
+        self.leave_after_ten_minutes()
+        b.link.users[2].channel_id = 1                # alice 换了频道
+        b.follow_check()
+        self.assertEqual(b.link.moves, [None, 1])
+
+    def test_manual_pause_is_kept_after_coming_back(self):
+        b = self.bot
+        b.is_pause = True                             # 有人手动暂停后走了
+        self.leave_after_ten_minutes()
+        b.link.users.add(2, 'alice', 3)
+        b.follow_check()
+        self.assertEqual(b.link.moves, [None, 3])
+        self.assertEqual(b.calls, [])
+        self.assertIsNone(b.auto_left_channel())
+
+    def test_never_rejoins_into_afk(self):
+        b = self.bot
+        self.leave_after_ten_minutes()
+        b.link.users.add(2, 'alice', 4)
+        b.follow_check()
+        self.assertEqual(b.link.moves, [None])
+
+    def test_rejoin_off(self):
+        b = self.bot
+        b.save_channel_settings(auto_rejoin=False)
+        self.leave_after_ten_minutes()
+        self.assertIsNone(b.auto_left_channel())
+        b.link.users.add(2, 'alice', 5)
+        b.follow_check()
+        self.assertEqual(b.link.moves, [None])
+
+    def test_no_rejoin_without_a_queue(self):
+        b = self.bot
+        self.leave_after_ten_minutes()
+        var.playlist = []
+        b.link.users.add(2, 'alice', 5)
+        b.follow_check()
+        self.assertEqual(b.link.moves, [None])
+        self.assertIsNone(b.auto_left_channel())
+
+    def test_empty_queue_leaves_without_waiting_to_come_back(self):
+        b = self.bot
+        var.playlist = []
+        self.leave_after_ten_minutes()
+        self.assertEqual(b.calls, [])
+        self.assertIsNone(b.auto_left_channel())
+
+    def test_leave_disabled(self):
+        b = self.bot
+        b.save_channel_settings(idle_leave_minutes=0)
+        self.tick(0)
+        self.tick(7200)
+        self.assertEqual(b.link.moves, [])
+
+    def test_follow_takes_priority_over_leaving(self):
+        b = self.bot
+        b.save_channel_settings(follow='auto')
+        b.link.users.add(2, 'alice', 1)
+        self.tick(0)
+        self.tick(900)
+        self.assertNotIn(None, b.link.moves)
+
+    def test_settings_exposed(self):
+        s = self.bot.channel_settings()
+        self.assertEqual((s['idle_leave_minutes'], s['auto_rejoin']), (10, True))

@@ -1,6 +1,12 @@
 """曲库 API(/api/library/*):Library 页的检索与加入队列。
 
 取代旧 jQuery 界面的 /library/info、/library(action=query)和 /post(add_item_*)。
+
+曲库是所有服务器共用的。多服务器(有 Hub)时缓存下来的网址 / 电台条目(type=url / radio,
+都是有人播过才进库的)会暴露别的服务器放过什么,只有 bot 主人能看到;本地文件 / 上传的照常对所有人可见。
+
+服务器把曲库范围设成"只看本服务器"(bot.library_scope)时,只列这个服务器加过的条目;
+这些本来就是这里的人放的,网址 / 电台也对所有人可见。
 """
 
 import logging
@@ -12,6 +18,9 @@ from flask import Blueprint, abort, jsonify, request
 
 import util
 import variables as var
+import web_context
+import web_upload
+from bot import library_scope
 from database import Condition
 from media.cache import get_cached_wrapper_by_id
 from media.item import dicts_to_items
@@ -28,10 +37,15 @@ def _payload():
     return request.get_json(silent=True) or request.form or {}
 
 
-def get_all_dirs():
+def _scoped_guild():
+    """当前服务器只看自己的曲库时返回它的 id,否则 None。"""
+    return library_scope.scoped_guild(web_context.guild_id())
+
+
+def get_all_dirs(guild_id=None):
     """曲库里出现过的所有目录('.' 为根)。"""
     dirs = ["."]
-    for path in var.music_db.query_all_paths():
+    for path in var.music_db.query_all_paths(guild_id):
         pos = 0
         while True:
             pos = path.find("/", pos + 1)
@@ -43,11 +57,21 @@ def get_all_dirs():
     return dirs
 
 
-def build_query_condition(payload):
-    """type(逗号分隔)/ dir(仅 type=file)/ tags(逗号分隔,全部命中)/ keywords(空格分隔,全部命中)。"""
+def visible_types(scoped=None):
+    if web_context.hub() is not None and not web_context.is_owner() and not scoped:
+        return ('file',)
+    return ITEM_TYPES
+
+
+def build_query_condition(payload, allowed=ITEM_TYPES):
+    """type(逗号分隔)/ dir(仅 type=file)/ tags(逗号分隔,全部命中)/ keywords(空格分隔,全部命中)。
+    allowed 之外的类型静默去掉;去完什么都不剩返回 None。"""
     types = [t for t in str(payload.get('type') or ','.join(ITEM_TYPES)).split(',') if t]
     if not types or any(t not in ITEM_TYPES for t in types):
         abort(400)
+    types = [t for t in types if t in allowed]
+    if not types:
+        return None
     condition = Condition()
     sub_cond = Condition()
     for item_type in types:
@@ -97,10 +121,14 @@ def create_blueprint(requires_auth):
         # 重新扫描曲库期间目录/标签不完整,等它扫完
         while var.cache.dir_lock.locked():
             time.sleep(0.1)
+        scoped = _scoped_guild()
         return jsonify({
-            'dirs': get_all_dirs(),
-            'tags': var.music_db.query_all_tags(),
-            'upload_enabled': var.config.getboolean("webinterface", "upload_enabled"),
+            'dirs': get_all_dirs(scoped),
+            'tags': var.music_db.query_all_tags(scoped),
+            'scope': 'guild' if scoped else 'all',
+            # 前端据此显示上传按钮:多服务器时只有能上传的人才显示
+            'upload_enabled': var.config.getboolean("webinterface", "upload_enabled")
+            and web_upload.may_upload(),
             'max_upload_file_size': util.parse_file_size(
                 var.config.get("webinterface", "max_upload_file_size")),
         })
@@ -109,11 +137,15 @@ def create_blueprint(requires_auth):
     @requires_auth
     def library_query():
         payload = _payload()
-        condition = build_query_condition(payload)
+        scoped = _scoped_guild()
+        condition = build_query_condition(payload, visible_types(scoped))
+        if condition is not None and scoped:
+            condition.and_from_guild(scoped)
 
         total_count = 0
         try:
-            total_count = var.music_db.query_music_count(condition)
+            if condition is not None:
+                total_count = var.music_db.query_music_count(condition)
         except sqlite3.OperationalError:
             pass
         if not total_count:
@@ -145,7 +177,10 @@ def create_blueprint(requires_auth):
         mode = payload.get('mode') or 'append'
         if mode not in ('append', 'next'):
             abort(400)
-        music_wrapper = get_cached_wrapper_by_id(str(payload.get('id') or ''), current_user_name())
+        item_id = str(payload.get('id') or '')
+        if not library_scope.in_scope(item_id, web_context.guild_id()):
+            abort(404)
+        music_wrapper = get_cached_wrapper_by_id(item_id, current_user_name())
         if not music_wrapper:
             abort(404)
         log.info(f"web: add to playlist({mode}): {music_wrapper.format_debug_string()}")

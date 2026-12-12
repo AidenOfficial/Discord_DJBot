@@ -27,7 +27,7 @@ import util
 import variables as var
 from constants import tr_cli as tr
 
-from .channels import VOICE_KEY
+from .channels import AUTO_LEFT_KEY, AUTO_REJOIN_KEY, VOICE_KEY
 from .core import DJBot
 from .discord_link import STARTING_REPLY, DiscordClient, GuildLink
 from .executor import KeyedExecutor, Timers
@@ -135,6 +135,7 @@ class Hub:
         self.client.on_activity = self.report_activity
         self.client.on_session_needed = self.request_session
         self.client.on_guild_joined = self._on_guild_joined
+        self.client.on_voice_joined = self._on_voice_joined
         self.client.on_guild_removed = self._on_guild_removed
         self.client.register_commands(
             self.named_specs,
@@ -386,6 +387,32 @@ class Hub:
                 self._transitions.pop(gid, None)
             done.set()
         return True
+
+    def _on_voice_joined(self, guild_id):
+        """没有会话的服务器里有人进了语音(事件循环里调用,马上返回)。那里的会话是没人时自己离开后
+        休眠的、设置了有人回来就回去:在线程池里把会话叫醒,由它的跟随检查进频道、继续放。"""
+        gid = str(guild_id or '')
+        if not gid:
+            return
+        with self._lock:
+            if gid in self._sessions or gid in self._transitions:
+                return
+        try:
+            self.executor.submit((gid, 'session'), self._wake_for_rejoin, gid)
+        except RuntimeError:
+            pass
+
+    def _wake_for_rejoin(self, gid):
+        store = getattr(var, 'store', None)
+        if store is None or not store.get(gid, AUTO_LEFT_KEY):
+            return
+        if store.get(gid, AUTO_REJOIN_KEY, '1') != '1':
+            return
+        with self._lock:
+            if gid in self._sessions or self._refusal(gid) is not None:
+                return
+        log.info("bot: someone joined voice in %s, waking its session to rejoin", gid)
+        self._ensure(gid)
 
     def _on_guild_joined(self, guild_id):
         log.info("bot: added to server %s; its session starts on first use", guild_id)

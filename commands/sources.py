@@ -13,6 +13,7 @@ from media.item import dict_to_item
 from media.cache import get_cached_wrapper_from_scrap, get_cached_wrapper, get_cached_wrapper_from_dict, \
     get_cached_wrappers_from_dicts, tag_group
 from media.url_from_playlist import get_playlist_info
+from bot import library_scope
 from bot.limits import limits_for
 
 from . import _shared
@@ -24,7 +25,11 @@ log = logging.getLogger("bot")
 
 def cmd_play_file(bot, user, text, command, parameter, do_not_refresh_cache=False):
     # assume parameter is a path
-    music_wrappers = get_cached_wrappers_from_dicts(var.music_db.query_music(Condition().and_equal('path', parameter)), user)
+    def scoped(condition):
+        return library_scope.restrict(condition, bot.guild_id)
+
+    music_wrappers = get_cached_wrappers_from_dicts(
+        var.music_db.query_music(scoped(Condition().and_equal('path', parameter))), user)
     if music_wrappers:
         bot.playlist.append(music_wrappers[0])
         log.info("cmd: add to playlist: " + music_wrappers[0].format_debug_string())
@@ -32,9 +37,10 @@ def cmd_play_file(bot, user, text, command, parameter, do_not_refresh_cache=Fals
         return
 
     # assume parameter is a folder
-    music_wrappers = get_cached_wrappers_from_dicts(var.music_db.query_music(Condition()
-                                                                             .and_equal('type', 'file')
-                                                                             .and_like('path', parameter + '%')), user)
+    music_wrappers = get_cached_wrappers_from_dicts(var.music_db.query_music(scoped(Condition()
+                                                                                    .and_equal('type', 'file')
+                                                                                    .and_like('path', parameter + '%'))),
+                                                    user)
     if music_wrappers:
         msgs = [tr('multiple_file_added')]
 
@@ -48,9 +54,9 @@ def cmd_play_file(bot, user, text, command, parameter, do_not_refresh_cache=Fals
         return
 
     # try to do a partial match
-    matches = var.music_db.query_music(Condition()
-                                       .and_equal('type', 'file')
-                                       .and_like('path', '%' + parameter + '%', case_sensitive=False))
+    matches = var.music_db.query_music(scoped(Condition()
+                                              .and_equal('type', 'file')
+                                              .and_like('path', '%' + parameter + '%', case_sensitive=False)))
     if len(matches) == 1:
         music_wrapper = get_cached_wrapper_from_dict(matches[0], user)
         bot.playlist.append(music_wrapper)
@@ -82,7 +88,8 @@ def cmd_play_file(bot, user, text, command, parameter, do_not_refresh_cache=Fals
 
 def cmd_play_file_match(bot, user, text, command, parameter, do_not_refresh_cache=False):
     if parameter:
-        file_dicts = var.music_db.query_music(Condition().and_equal('type', 'file'))
+        file_dicts = var.music_db.query_music(library_scope.restrict(Condition().and_equal('type', 'file'),
+                                                                     bot.guild_id))
         msgs = [tr('multiple_file_added') + "<ul>"]
         try:
             count = 0
@@ -366,8 +373,7 @@ def cmd_yt_play(bot, user, text, command, parameter):
 
 def cmd_list_file(bot, user, text, command, parameter):
 
-    files = var.music_db.query_music(Condition()
-                                     .and_equal('type', 'file')
+    files = var.music_db.query_music(library_scope.restrict(Condition().and_equal('type', 'file'), bot.guild_id)
                                      .order_by('path'))
 
     _shared.set_shortlist(bot, files)
