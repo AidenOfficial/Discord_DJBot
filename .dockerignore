@@ -23,3 +23,5 @@ cookies/
 *cookies*.txt
 .pytest_cache/
 LOOP_PROMPT.md
+# Windows 小程序:单独构建,不进 bot 镜像
+companion/
