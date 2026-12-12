@@ -70,6 +70,9 @@ struct View {
 
 struct Shared {
     view: Mutex<View>,
+    /// The pairing page while the app waits for "Allow", so the tray can open it again
+    /// if the browser tab was closed.
+    pair_url: Mutex<Option<String>>,
     hwnd: Mutex<isize>,
     server: String,
     commands: Mutex<Sender<Command>>,
@@ -166,7 +169,12 @@ impl Worker {
     fn pair(&mut self) {
         self.publish(self.t.pairing.to_string(), false, true);
         let server = self.config.server.clone();
-        match net::pair(&server, self.t.paired_page, open_url) {
+        let paired = net::pair(&server, self.t.paired_page, |url| {
+            *shared().pair_url.lock().unwrap() = Some(url.to_string());
+            open_url(url);
+        });
+        *shared().pair_url.lock().unwrap() = None;
+        match paired {
             Some(paired) => {
                 if let Some(old) = self.config.token.take() {
                     net::logout(&server, &old);
@@ -313,6 +321,15 @@ fn send(command: Command) {
     let _ = shared().commands.lock().unwrap().send(command);
 }
 
+/// Start pairing, or bring the pairing page back if it is already waiting for "Allow".
+fn connect() {
+    let waiting = shared().pair_url.lock().unwrap().clone();
+    match waiting {
+        Some(url) => open_url(&url),
+        None => send(Command::Pair),
+    }
+}
+
 fn show_menu(hwnd: HWND) {
     let s = shared();
     let view = s.view.lock().unwrap().clone();
@@ -333,8 +350,14 @@ fn show_menu(hwnd: HWND) {
         if view.paired {
             item(MF_STRING, ID_MANAGE, t.manage);
         }
-        let connect_flags = if view.pairing { MF_STRING | MF_GRAYED } else { MF_STRING };
-        item(connect_flags, ID_CONNECT, if view.paired { t.reconnect } else { t.connect });
+        let connect_label = if view.pairing {
+            t.reopen
+        } else if view.paired {
+            t.reconnect
+        } else {
+            t.connect
+        };
+        item(MF_STRING, ID_CONNECT, connect_label);
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         item(MF_STRING, ID_QUIT, t.quit);
 
@@ -350,7 +373,7 @@ fn show_menu(hwnd: HWND) {
             ID_FOLLOW => send(Command::SetFollow(!view.follow)),
             ID_AUTOSTART => set_autostart(!autostart_enabled()),
             ID_MANAGE => open_url(&format!("{}/companion", s.server)),
-            ID_CONNECT => send(Command::Pair),
+            ID_CONNECT => connect(),
             ID_QUIT => {
                 let _ = DestroyWindow(hwnd);
             }
@@ -368,8 +391,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 let event = (lparam.0 & 0xffff) as u32;
                 if event == WM_LBUTTONUP || event == WM_RBUTTONUP {
                     let view = shared().view.lock().unwrap().clone();
-                    if event == WM_LBUTTONUP && !view.paired && !view.pairing {
-                        send(Command::Pair);
+                    if event == WM_LBUTTONUP && !view.paired {
+                        connect();
                     } else {
                         show_menu(hwnd);
                     }
@@ -421,6 +444,7 @@ fn main() {
                 follow: config.enabled,
                 pairing: false,
             }),
+            pair_url: Mutex::new(None),
             hwnd: Mutex::new(0),
             server: config.server.clone(),
             commands: Mutex::new(tx),
