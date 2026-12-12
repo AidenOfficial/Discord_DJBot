@@ -850,6 +850,9 @@ class PlayerMixin(SessionQueue):
                     discard_everywhere(current.id, done=self.playlist)
             self.last_ffmpeg_err = ""
 
+            if getattr(self, '_switching', False):
+                return  # play() 正在换歌,由它来定接下来放哪首
+
             # move to the next song.
             if not self.wait_for_ready:  # if wait_for_ready flag is not true, move to the next song.
                 if self.playlist.next():
@@ -960,22 +963,29 @@ class PlayerMixin(SessionQueue):
     # =======================
 
     def play(self, index=-1, start_at=0):
-        if not self.is_pause:
-            self.interrupt()
-        self._quiet_relaunch = False
+        # interrupt() 让播放循环看到"没声音了";没有这个标记,循环会当成自然播完自己 next(),
+        # 和下面的 point_to 撞在一起:one-shot 下 next() 删掉当前曲,point_to 再按旧下标删,
+        # 要放的那首被删、放成了后面一首;seek 也会跳到下一首
+        self._switching = True
+        try:
+            if not self.is_pause:
+                self.interrupt()
+            self._quiet_relaunch = False
 
-        if index != -1:
-            self.playlist.point_to(index)
+            if index != -1:
+                self.playlist.point_to(index)
 
-        current = self.playlist.current_item()
-        if not current:
-            return
+            current = self.playlist.current_item()
+            if not current:
+                return
 
-        self.start_download(current)
-        self.is_pause = False
-        self.wait_for_ready = True
-        self.song_start_at = -1
-        self.playhead = start_at
+            self.start_download(current)
+            self.is_pause = False
+            self.song_start_at = -1
+            self.playhead = start_at
+            self.wait_for_ready = True
+        finally:
+            self._switching = False
 
     def seek(self, position):
         """跳到当前曲目的 position 秒(网页拖进度条)。暂停中只改位置,恢复播放时从这里开始。
