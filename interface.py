@@ -114,6 +114,7 @@ import web_api
 import web_auth_discord
 import web_cache
 import web_channels
+import web_companion
 import web_guilds
 import web_library
 import web_logs
@@ -390,7 +391,11 @@ def _csrf_protect():
     if fetch_site is not None and fetch_site.lower() not in ('same-origin', 'none'):
         return _csrf_rejected()
     origin = request.headers.get('Origin')
-    if origin is not None and origin.lower().rstrip('/') not in allowed_origins():
+    # 页面是 Referrer-Policy: no-referrer 时,浏览器给本站表单的 POST 带 Origin: null;
+    # 这时由浏览器自己填、网页改不了的 Sec-Fetch-Site: same-origin 证明是本站发的
+    if origin is not None and origin.lower() == 'null' and (fetch_site or '').lower() == 'same-origin':
+        origin = None
+    elif origin is not None and origin.lower().rstrip('/') not in allowed_origins():
         return _csrf_rejected()
     # 跨站表单只能发这几种类型;本站页面里的 <form>(如退出登录确认页)要有浏览器给的同源证明才放行
     if request.mimetype in CSRF_SIMPLE_CONTENT_TYPES:
@@ -427,6 +432,8 @@ web.register_blueprint(web_library.create_blueprint(requires_auth))
 web.register_blueprint(web_logs.create_blueprint(requires_auth))
 # Discord Activity:/api/activity/*(换令牌)和外部图片代理 /api/thumbnail/external
 web.register_blueprint(web_activity.create_blueprint(requires_auth))
+# 电脑小程序:/companion 配对页、/api/companion/*(上报正在放的歌)
+web.register_blueprint(web_companion.create_blueprint(requires_auth))
 
 
 # The web interface: webui/ (Vue + Vite), built into webui/dist.

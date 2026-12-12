@@ -206,11 +206,38 @@ jobs:
         # entrypoint.sh 遇到 bash/sh 会直接 exec,顺带验证脚本没有 CRLF / 语法问题
         run: docker run --rm discord-music:ci bash -c 'bash -n /botamusique/entrypoint.sh && echo ok'
 
+  companion:
+    name: Windows companion
+    runs-on: windows-2025
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: companion
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Clippy
+        run: |
+          rustup component add clippy
+          cargo clippy --locked --release -- -D warnings
+
+      - name: Build
+        run: cargo build --locked --release
+
+      - name: Upload djbot-companion.exe
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: djbot-companion
+          path: companion/target/release/djbot-companion.exe
+          retention-days: 30
+
   # 汇总检查:分支保护只需要要求这一个
   ci-ok:
     name: CI OK
     if: ${{ always() }}
-    needs: [lint, test, webui, docker]
+    needs: [lint, test, webui, docker, companion]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:

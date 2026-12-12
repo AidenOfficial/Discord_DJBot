@@ -170,6 +170,16 @@
         "discord_login_failed": "Discord login failed",
         "discord_login_failed_message": "The login could not be completed (it was cancelled, expired or Discord did not respond). Please try again.",
         "discord_not_member": "Access denied",
-        "discord_not_member_message": "Your Discord account is not in a server this bot serves. Join the server, or log in with another account."
+        "discord_not_member_message": "Your Discord account is not in a server this bot serves. Join the server, or log in with another account.",
+        "companion_title": "Play along with your PC",
+        "companion_pair_message": "Let the DJBot app on “{device}” request songs as you? When you play music on this PC in Spotify or another player, the bot plays the same song in your voice channel.",
+        "companion_allow": "Allow",
+        "companion_devices": "Connected PCs",
+        "companion_none": "No PCs connected yet.",
+        "companion_disconnect": "Disconnect",
+        "companion_last_used": "Last used",
+        "companion_bad_link": "This link is incomplete. Connect again from the app.",
+        "companion_needs_discord": "Log in with Discord first, so the bot knows which voice channel you are in.",
+        "companion_help": "Open the DJBot app on Windows; it brings you here to connect."
     }
 }
