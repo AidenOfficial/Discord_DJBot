@@ -287,6 +287,8 @@ class DJBot(PlayerMixin, ChannelMixin):
         退出进程时断开语音不算(那时要留着记录)。"""
         if not getattr(self, 'exit', False):
             self.remember_voice_channel(new_channel)
+            if new_channel is not None:
+                self.forget_auto_left()  # 又进语音了(有人 /play、跟随、自动回来):不再等人回来
         if new_channel is None and old_channel is not None and time.time() >= self._leaving_until:
             # 被人从语音里踢出去了:暂停,别在没人听的情况下继续"播"
             if not self.is_pause and len(self.playlist) > 0:

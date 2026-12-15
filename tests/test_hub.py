@@ -630,6 +630,25 @@ class GuildEventsTest(SessionCase):
         self.assertEqual(var.store.get('1', 'voice_channel'), '11')
         self.assertEqual(len(FakeDJBot.created), 1)
 
+    def test_someone_joining_voice_wakes_a_session_that_left_on_its_own(self):
+        from bot.store import GuildStore
+        from database import DatabaseMigration, MusicDatabase, SettingsDatabase
+        db = SettingsDatabase(os.path.join(self.tmp.name, 's.db'))
+        DatabaseMigration(db, MusicDatabase(os.path.join(self.tmp.name, 'm.db'))).migrate()
+        var.store = GuildStore(db.db_path)
+        self.hub._on_voice_joined(2)                                          # 没自己离开过:不叫醒
+        self.assertFalse(wait_until(lambda: FakeDJBot.created, timeout=0.3))
+        var.store.set('2', 'channel.auto_left', '{"channel": 55}')
+        var.store.set('2', 'channel.auto_rejoin', '0')                        # 关了自动回来
+        self.hub._on_voice_joined(2)
+        self.assertFalse(wait_until(lambda: FakeDJBot.created, timeout=0.3))
+        var.store.delete('2', 'channel.auto_rejoin')
+        self.hub._on_voice_joined(2)
+        self.assertTrue(wait_until(lambda: self.hub.session_for('2', create=False) is not None))
+        self.assertFalse(self.hub.session_for('2', create=False).startup)
+        self.hub._on_voice_joined(2)                                          # 已经醒了:不再建
+        self.assertEqual(len(FakeDJBot.created), 1)
+
 
 if __name__ == '__main__':
     unittest.main()

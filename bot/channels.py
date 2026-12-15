@@ -11,6 +11,12 @@
   return_home   服务器上一个人都没有时回到默认频道(1/0)
   idle_pause_minutes  bot 所在频道连续没人这么多分钟就自动暂停(0 = 关,默认 5)
   idle_resume         自动暂停后有人回来就自动继续播放(1/0,默认 1)
+  idle_leave_minutes  bot 所在频道连续没人这么多分钟就离开语音(0 = 关,默认 10);队列暂停着留下
+  auto_rejoin         无人自动离开后,服务器里有人进语音就回来(去人最多的频道,优先原来那个),
+                      并按 idle_resume 继续播放(1/0,默认 1)
+  auto_left           (内部)自动离开时队列里还有歌:记下离开的频道、当时各频道里的人(他们不算"回来")
+                      和回来后要不要继续放(JSON);bot 再进语音时清掉。会话休眠了也在,
+                      Hub 看到有人进语音就据此唤醒会话
 另外 voice_channel(不带前缀)记着 bot 现在在哪个语音频道,重启后那里还有人就回去。
 
 连接层的用户事件回调里只记录事件,真正的决策放到防抖定时器里做(共用的 Timers 线程,到点在线程池里执行;
@@ -38,6 +44,10 @@ DEBOUNCE_SECONDS = 2.5
 LAST_LEAVER_TTL = 60  # "最后离开的人去了哪"多久内有效
 #: 服务器设置里记着 bot 现在在哪个语音频道(频道 id);重启后回到这里
 VOICE_KEY = 'voice_channel'
+#: 无人自动离开时记下的频道(见模块说明 auto_left)
+AUTO_LEFT_KEY = PREFIX + 'auto_left'
+AUTO_REJOIN_KEY = PREFIX + 'auto_rejoin'
+DEFAULT_IDLE_LEAVE_MINUTES = 10
 
 
 class ChannelMixin(SessionQueue):
@@ -66,16 +76,22 @@ class ChannelMixin(SessionQueue):
             'return_home': self._channel_opt('return_home', '1') == '1',
             'idle_pause_minutes': self._idle_minutes(),
             'idle_resume': self._channel_opt('idle_resume', '1') == '1',
+            'idle_leave_minutes': self._minutes_opt('idle_leave_minutes', DEFAULT_IDLE_LEAVE_MINUTES),
+            'auto_rejoin': self._channel_opt('auto_rejoin', '1') == '1',
         }
 
     def _idle_minutes(self):
+        return self._minutes_opt('idle_pause_minutes', 5)
+
+    def _minutes_opt(self, name, default):
         try:
-            return max(0, int(self._channel_opt('idle_pause_minutes', '5')))
+            return max(0, int(self._channel_opt(name, str(default))))
         except ValueError:
-            return 5
+            return default
 
     def save_channel_settings(self, default=None, follow=None, follow_user=None, return_home=None,
-                              idle_pause_minutes=None, idle_resume=None):
+                              idle_pause_minutes=None, idle_resume=None, idle_leave_minutes=None,
+                              auto_rejoin=None):
         if follow is not None and follow not in FOLLOW_MODES:
             raise ValueError(follow)
         if default is not None:
@@ -90,6 +106,12 @@ class ChannelMixin(SessionQueue):
             self.save_setting(PREFIX + 'idle_pause_minutes', str(max(0, int(idle_pause_minutes))))
         if idle_resume is not None:
             self.save_setting(PREFIX + 'idle_resume', '1' if idle_resume else '0')
+        if idle_leave_minutes is not None:
+            self.save_setting(PREFIX + 'idle_leave_minutes', str(max(0, int(idle_leave_minutes))))
+        if auto_rejoin is not None:
+            self.save_setting(PREFIX + 'auto_rejoin', '1' if auto_rejoin else '0')
+            if not auto_rejoin:
+                self.forget_auto_left()
         self.schedule_follow_check(delay=0.2)
 
     # ---- 频道树 -----------------------------------------------------------
@@ -328,11 +350,12 @@ class ChannelMixin(SessionQueue):
                     if name in (u.name, getattr(u, 'username', None), str(u.session)):
                         return u.channel_id if u.channel_id != mine else None
             # 跟随对象不在线:退回到"空了就找人"的逻辑
-        elif mode != 'auto':
-            return None
 
         if mine is None:
-            return None  # 不在语音里(还没人叫过 / 被 /leave 了):不主动进频道
+            # 不在语音里(还没人叫过 / 被 /leave 了):不主动进频道,除非是没人时自己走的
+            return self._rejoin_target(settings, humans)
+        if mode == 'off':
+            return None
         if humans.get(mine):
             return None  # 本频道还有人,不动
         if self._last_leaver and time.time() - self._last_leaver[0] < LAST_LEAVER_TTL:
@@ -351,9 +374,17 @@ class ChannelMixin(SessionQueue):
         return None
 
     def follow_check(self):
+        left = self._auto_left() if self.my_channel_id() is None else None
+        if left is not None and len(self.playlist) == 0:
+            self.forget_auto_left()  # 队列已经空了(网页上清掉了之类):回去也没歌可放
+            left = None
         target = self.follow_target()
-        if target is not None and self.move_to_channel(target, 'following users'):
+        if target is None:
+            return
+        if self.move_to_channel(target, 'people are back' if left else 'following users'):
             self._last_leaver = None
+            if left is not None:
+                self._after_rejoin(left['resume'])
 
     def follow_would_move(self):
         """when_nobody_in_channel 用:跟随马上要带 bot 去别的频道时,就别暂停/清空了。"""
@@ -361,6 +392,79 @@ class ChannelMixin(SessionQueue):
             return self.follow_target() is not None
         except Exception:
             return False
+
+    # ---- 无人自动离开 / 有人回来再进 ------------------------------------------
+
+    def _auto_left(self):
+        """自动离开时记下的 {'channel': 频道 id, 'present': {(用户, 频道)}, 'resume': 回来后继续放};没有返回 None。"""
+        raw = self.setting(AUTO_LEFT_KEY) or ''
+        try:
+            data = json.loads(raw) if raw else None
+        except ValueError:
+            data = None
+        if not isinstance(data, dict) or not str(data.get('channel', '')).isdigit():
+            return None
+        present = set()
+        for pair in data.get('present') or ():
+            if isinstance(pair, list) and len(pair) == 2:
+                present.add((str(pair[0]), str(pair[1])))
+        return {'channel': int(data['channel']), 'present': present, 'resume': bool(data.get('resume'))}
+
+    def auto_left_channel(self):
+        info = self._auto_left()
+        return info['channel'] if info else None
+
+    def forget_auto_left(self):
+        try:
+            if self.setting(AUTO_LEFT_KEY) is not None:
+                self.store.delete(self.guild_id, AUTO_LEFT_KEY)
+        except Exception:
+            log.debug("channel: could not clear auto_left", exc_info=True)
+
+    def _rejoin_target(self, settings, humans):
+        """自动离开过、队列还在:离开之后有人进了(或换到)哪个频道,就回那里(原来那个优先,否则人最多的)。
+        离开时就已经待在别的频道里的人不算:他们没开跟随,不是在等 bot。"""
+        info = self._auto_left()
+        if info is None or not settings['auto_rejoin'] or len(self.playlist) == 0:
+            return None
+        crowd = {}
+        for cid, users in humans.items():
+            if cid is None or not users:
+                continue
+            if any((str(u.session), str(cid)) not in info['present'] for u in users):
+                crowd[cid] = users
+        if not crowd:
+            return None
+        if info['channel'] in crowd:
+            return info['channel']
+        return max(crowd, key=lambda cid: (len(crowd[cid]), -cid))
+
+    def _after_rejoin(self, resume):
+        self.forget_auto_left()
+        self._empty_since = None
+        if resume and self.channel_settings()['idle_resume'] and self.is_pause and len(self.playlist) > 0:
+            log.info("channel: back with listeners, resuming playback")
+            self._idle_paused = False
+            self.resume()
+
+    def _auto_leave(self, minutes):
+        """频道空了太久:暂停(停在当前位置)、记下频道和此刻各频道里的人,然后离开语音。"""
+        mine = self.my_channel_id()
+        log.info("channel: nobody here for %d min, leaving the voice channel", minutes)
+        if len(self.playlist) > 0:
+            # 手动暂停着的,回来后也别替人点继续
+            resume = not self.is_pause or getattr(self, '_idle_paused', False)
+            if not self.is_pause:
+                self.pause()
+            self._idle_paused = True
+            if self.channel_settings()['auto_rejoin'] and mine is not None:
+                present = [[str(u.session), str(cid)]
+                           for cid, users in self.humans_by_channel().items() for u in users]
+                self.save_setting(AUTO_LEFT_KEY, json.dumps(
+                    {'channel': mine, 'present': present, 'resume': resume}))
+        self._empty_since = None
+        leave = getattr(self, 'leave_voice', None)
+        (leave or self.link.leave_voice)()
 
     # ---- 无人自动暂停 -------------------------------------------------------
 
@@ -401,6 +505,10 @@ class ChannelMixin(SessionQueue):
 
         if getattr(self, '_empty_since', None) is None:
             self._empty_since = now
+        leave = settings['idle_leave_minutes']
+        if leave > 0 and now - self._empty_since >= leave * 60 and not self.follow_would_move():
+            self._auto_leave(leave)
+            return
         minutes = settings['idle_pause_minutes']
         if minutes <= 0 or self.is_pause or len(self.playlist) == 0:
             return

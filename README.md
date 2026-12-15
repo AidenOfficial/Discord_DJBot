@@ -63,6 +63,8 @@ It is the Discord port of [Mumble-DJBot](https://github.com/AidenOfficial/Mumble
 - The web interface shows the server's voice channels by category, with who is in each, and lets you move the bot or set a default channel.
 - Follow modes: follow the last person who left an empty channel, or always follow a chosen member. AFK channels and other bots are ignored.
 - Playback pauses automatically after a configurable idle period (5 minutes by default) and resumes when someone returns. If someone disconnects the bot from voice, it pauses.
+- After 10 empty minutes (configurable) the bot leaves the voice channel, keeping the queue. When people join voice again it comes back to them and carries on.
+- Each server can switch its library between the whole shared library and only the songs added in that server.
 
 ### Web interface
 

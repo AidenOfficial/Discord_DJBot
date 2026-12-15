@@ -64,7 +64,7 @@ class FakeSession:
 
     def channel_settings(self):
         return {'default': [], 'follow': 'off', 'follow_user': '', 'return_home': False,
-                'idle_pause_minutes': 0, 'idle_resume': False}
+                'idle_pause_minutes': 0, 'idle_resume': False, 'idle_leave_minutes': 0, 'auto_rejoin': False}
 
     def channel_tree(self):
         return None
@@ -360,6 +360,21 @@ def test_guild_settings_roundtrip(env):
     assert env.hub._sessions[HOME].announce_calls == ['5550001', None]
     for bad in ({'max_volume': 101}, {'max_volume': 'x'}, {'announce_channel': 'general'}, {}):
         assert env.client.post('/api/guild/settings', json=bad, headers=h).status_code == 400
+
+
+def test_library_scope_setting(env):
+    oauth_login(env)
+    h = {'X-DJ-Guild': HOME}
+    assert env.client.get('/api/guild/settings', headers=h).get_json()['library_scope'] == 'all'
+    data = env.client.post('/api/guild/settings', json={'library_scope': 'guild'}, headers=h).get_json()
+    assert data['library_scope'] == 'guild'
+    assert var.store.get(HOME, 'library.scope') == 'guild'
+    assert var.store.get(SECOND, 'library.scope') is None
+    assert env.client.post('/api/guild/settings', json={'library_scope': 'everyone'},
+                           headers=h).status_code == 400
+    # 只能管理自己能管的服务器
+    assert env.client.post('/api/guild/settings', json={'library_scope': 'guild'},
+                           headers={'X-DJ-Guild': SECOND}).status_code == 403
 
 
 def test_guild_bans(env):
