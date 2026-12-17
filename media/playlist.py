@@ -373,7 +373,8 @@ class BasePlaylist(list):
                     if isinstance(group, dict) and group.get('key'):
                         music_wrapper.group = groups.setdefault(group['key'], group)
                     music_wrappers.append(music_wrapper)
-            self.from_list(music_wrappers, current_index)
+            # 一首都不在了就回到"还没开始",不然之后加的第一首会被跳过
+            self.from_list(music_wrappers, current_index if music_wrappers else -1)
 
     def async_validate(self):
         if not self.validating_thread_lock.locked():

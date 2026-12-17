@@ -90,6 +90,8 @@ class MusicCache(dict):
         self.save_item(self[id])
 
     def save_item(self, item):
+        if isinstance(item, media.url.URLItem) and not item.title:
+            return  # 封面线程可能比读信息快;读到歌名后校验会来存
         self.log.debug("library: music save into database: %s" % item.format_debug_string())
         self.db.insert_music(item.to_dict())
         self.db.manage_special_tags()
@@ -176,8 +178,12 @@ def discard_everywhere(item_id, done=None, error=None):
     """播放 / 下载 / 校验失败、被封禁、从曲库删除:先移出所有队列,再删文件、缓存和库记录。
     只删缓存不管别的队列的话,那边排着的 wrapper 就成了悬空引用(ItemNotCachedError)。
     error 是给别的服务器看的原因,不给就是"从曲库删掉了"。"""
-    drop_everywhere(item_id, error or SongError(reason='removed'), done=done)
-    var.cache.free_and_delete(item_id)
+    error = error or SongError(reason='removed')
+    drop_everywhere(item_id, error, done=done)
+    if error.keep_files:
+        var.cache.free(item_id)
+    else:
+        var.cache.free_and_delete(item_id)
 
 
 class CachedItemWrapper:
