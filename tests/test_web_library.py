@@ -124,6 +124,7 @@ class WebLibraryTestCase(unittest.TestCase):
         self.assertEqual(1, data['total_pages'])
         item = data['items'][0]
         self.assertEqual({'id', 'title', 'type', 'tags', 'thumb', 'path', 'artist', 'duration'}, set(item))
+        self.assertEqual('file', item['type'])
         self.assertEqual(30, item['duration'])
         self.assertIsInstance(item['tags'], list)
         self.assertEqual('', item['thumb'])

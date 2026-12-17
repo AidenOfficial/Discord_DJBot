@@ -382,7 +382,7 @@ export const setFavorite = (src: PlaylistSource, favorite: boolean) =>
 export interface LibraryItem {
   id: string
   title: string
-  /** 显示用类型名(display_type) */
+  /** 显示名用 typeLabel() */
   type: string
   artist: string
   /** 秒;还不知道是 0 */

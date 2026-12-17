@@ -113,6 +113,7 @@ export const zhCN: Record<Key, Msg> = {
   'queue.emptyHint': '搜一首歌，或者从曲库里挑，bot 马上开始放。',
   'queue.goSearch': '去搜歌',
   'queue.by': '，{name} 点的',
+  'queue.auto': '自动播放',
   'queue.downloading': '正在下载 {pct}%',
   'queue.removed': '已移除：{title}',
   'queue.actions': '队列操作',

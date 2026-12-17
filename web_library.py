@@ -119,7 +119,7 @@ def _listed_condition(payload, scoped):
 
 def _item_payload(item, artists=()):
     """artists:分类得到的歌手(media/artists.py)。"""
-    result = {'id': item.id, 'title': item.title, 'type': item.display_type(),
+    result = {'id': item.id, 'title': item.title, 'type': item.type,
               'duration': getattr(item, 'duration', 0) or 0, 'tags': list(item.tags), 'thumb': ''}
     if item.type != 'radio' and item.thumbnail:
         result['thumb'] = f"data:image/PNG;base64,{item.thumbnail}"

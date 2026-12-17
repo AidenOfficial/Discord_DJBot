@@ -113,6 +113,7 @@ export const ja: Record<Key, Msg> = {
   'queue.emptyHint': '曲を検索するか、ライブラリから選ぶと、bot がすぐに再生します。',
   'queue.goSearch': '曲を検索',
   'queue.by': '、{name} さん',
+  'queue.auto': '自動再生',
   'queue.downloading': 'ダウンロード中 {pct}%',
   'queue.removed': 'キューから削除しました：{title}',
   'queue.actions': 'キューの操作',

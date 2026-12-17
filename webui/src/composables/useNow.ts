@@ -15,6 +15,9 @@ export function songArtist(it: Pick<CurrentItem, 'artist' | 'type'>): string {
   return it.artist && it.artist !== '??' ? it.artist : typeLabel(it.type)
 }
 
+/** 后端记在"点歌人"里的这个名字不是人:自动播放挑的 */
+export const AUTOPLAY = 'AutoPlay'
+
 export function useNow() {
   const { status } = useStatus()
   const current = computed(() => status.value?.current ?? null)

@@ -9,7 +9,7 @@ const showAll = ref<Set<string>>(new Set())
 <script setup lang="ts">
 // 播放队列:按时间排的一张表,每首歌写明几点开始。第一行(黄色)是正在放的。
 import type { QueueGroup, QueueItem } from '../api'
-import { songArtist, songTitle } from '../composables/useNow'
+import { AUTOPLAY, songArtist, songTitle } from '../composables/useNow'
 import { ordered, place, useQueueMenus, type Entry } from '../composables/useQueue'
 import { formatTime, useStatus } from '../composables/useStatus'
 import { selectedGuild } from '../guild'
@@ -120,6 +120,7 @@ function subtitle(it: QueueItem) {
     ? t('queue.downloading', { pct: Math.round(it.download.progress * 100) })
     : t('queue.preparing'))
 }
+const askedBy = (name: string) => (name === AUTOPLAY ? t('common.comma') + t('queue.auto') : t('queue.by', { name }))
 const groupName = (g: QueueGroup) => g.name || t('common.untitled')
 const moreOf = (title: string) => t('common.itemAction', { action: t('common.more'), title })
 
@@ -190,7 +191,7 @@ function onDrop(uid: string) {
           <CoverArt :item="l.cell.item" :title="songTitle(l.cell.item)" :lazy="!l.cur" />
           <div class="mid">
             <p class="slot-t">{{ songTitle(l.cell.item) }}</p>
-            <p class="slot-s">{{ subtitle(l.cell.item) }}<span v-if="l.cell.item.requester" class="only-s">{{ t('queue.by', { name: l.cell.item.requester }) }}</span></p>
+            <p class="slot-s">{{ subtitle(l.cell.item) }}<span v-if="l.cell.item.requester" class="only-s">{{ askedBy(l.cell.item.requester) }}</span></p>
           </div>
           <WhoAsked :name="l.cell.item.requester" :avatar="l.cell.item.requester_avatar" />
           <span class="len">{{ l.cell.item.duration ? formatTime(l.cell.item.duration) : '' }}</span>

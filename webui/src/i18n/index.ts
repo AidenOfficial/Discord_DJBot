@@ -139,6 +139,6 @@ const MODE_KEYS: Record<string, Key> = {
 export const modeLabel = (m: string) => (MODE_KEYS[m] ? t(MODE_KEYS[m]!) : m)
 
 const TYPE_KEYS: Record<string, Key> = {
-  url: 'type.url', file: 'type.file', radio: 'type.radio', playlist: 'type.playlist', livestream: 'type.livestream',
+  url: 'type.url', url_from_playlist: 'type.url', file: 'type.file', radio: 'type.radio', playlist: 'type.playlist', livestream: 'type.livestream',
 }
 export const typeLabel = (type: string) => (TYPE_KEYS[type] ? t(TYPE_KEYS[type]!) : type || t('type.other'))

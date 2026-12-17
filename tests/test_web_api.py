@@ -20,9 +20,10 @@ class FakeItem:
         self.url = url
         self._title = title
         self.artist = 'Some Artist'
+        self.type = 'url'
 
     def display_type(self):
-        return 'url'
+        return 'URL'
 
     def format_title(self):
         return self._title
@@ -207,6 +208,7 @@ class WebApiTestCase(unittest.TestCase):
         self.assertEqual(1, data['queue_length'])
         self.assertEqual('A Song', data['current']['title'])
         self.assertEqual('abc123', data['current']['id'])
+        self.assertEqual('url', data['current']['type'])  # 不是 bot 语言的显示名,前端自己译
         self.assertEqual(180, data['current']['duration'])
         self.assertFalse(data['current']['has_thumbnail'])
         self.assertIn('server_time', data)

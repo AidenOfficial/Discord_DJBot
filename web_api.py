@@ -66,7 +66,8 @@ def _item_summary(wrapper, index):
         # 队列里这一条的编号(media/cache.py):移动、放过再回来都不变,同一首排两次是两个
         'uid': getattr(wrapper, 'uid', ''),
         'index': index,
-        'type': item.display_type(),
+        # 原样给,显示名由前端按界面语言译;display_type() 是 bot 那边的语言
+        'type': item.type,
         'title': item.format_title(),
         'artist': getattr(item, 'artist', '') or '',
         'url': getattr(item, 'url', '') or '',

@@ -124,6 +124,7 @@ export const en = {
   'queue.emptyHint': 'Search for a song or pick one from the library. The bot starts playing right away.',
   'queue.goSearch': 'Search for a song',
   'queue.by': ', added by {name}',
+  'queue.auto': 'Autoplay',
   'queue.downloading': 'downloading {pct}%',
   'queue.removed': 'Removed from the queue: {title}',
   'queue.actions': 'Queue actions',
