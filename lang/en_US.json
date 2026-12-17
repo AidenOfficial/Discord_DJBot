@@ -125,6 +125,7 @@
         "queue_contents": "Items on the playlist:",
         "queue_empty": "Playlist is empty!",
         "queue_full": "The queue is full ({max} songs). Remove some songs first.",
+        "queue_shuffled": "Shuffled the queue. The current song keeps playing.",
         "radio": "Radio",
         "radio_item": "<a href=\"{url}\"><b>{title}</b></a> <i>from</i> {name} <i>added by</i> {user}",
         "rb_play_empty": "Please specify a radio station ID!",

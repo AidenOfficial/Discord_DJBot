@@ -125,6 +125,7 @@
         "queue_contents": "播放列表中的曲目：",
         "queue_empty": "播放列表为空！",
         "queue_full": "队列已满({max} 首),先删掉一些再加。",
+        "queue_shuffled": "队列已打乱,正在放的这首不受影响。",
         "radio": "电台",
         "radio_item": "<a href=\"{url}\"><b>{title}</b></a>，<i>来自</i> {name}。 <i>由</i> {user} <i>添加</i>。",
         "rb_play_empty": "请指定一个电台ID！",

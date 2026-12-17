@@ -171,13 +171,12 @@ class HistoryModesTest(PreviousBase):
     def test_switching_modes_keeps_the_history_and_never_reuses_a_version(self):
         p = self.player(mp.OneshotPlaylist())
         p.skip()
-        with mock.patch.object(mp.BasePlaylist, 'async_validate'):
-            versions = [p.playlist.version]
-            for mode in ('repeat', 'single', 'one-shot'):
-                p.set_playlist(mp.get_playlist(mode, p.playlist))
-                versions.append(p.playlist.version)
-                if mode != 'one-shot':
-                    self.assertEqual([], p.playlist.history())
+        versions = [p.playlist.version]
+        for mode in ('repeat', 'single', 'one-shot'):
+            p.switch_mode(mode)
+            versions.append(p.playlist.version)
+            if mode != 'one-shot':
+                self.assertEqual([], p.playlist.history())
         self.assertEqual(sorted(set(versions)), versions)
         p.previous()
         self.assertEqual((['A', 'B', 'C'], 'A', []), self.state(p))

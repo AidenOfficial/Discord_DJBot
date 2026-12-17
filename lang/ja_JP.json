@@ -106,6 +106,7 @@
         "queue_contents": "再生リストにある曲は：",
         "queue_empty": "再生リストは空です。",
         "queue_full": "キューがいっぱいです({max} 曲)。先にいくつか削除してください。",
+        "queue_shuffled": "キューをシャッフルしました。再生中の曲はそのままです。",
         "radio": "ラジオ",
         "radio_item": "<a href=\"{url}\"><b>{title}</b></a>（ <i>{name}</i>から）。<i>{user}</i>に追加されました。",
         "rb_play_empty": "ラジオIDを提供してください。",

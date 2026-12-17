@@ -964,6 +964,8 @@ class PlayerMixin(SessionQueue):
         return None
 
     def _starting(self, wrapper):
+        # 指针上的这首现在开始放:放完后的 next() 要往前走。在 wait_for_ready 之前清,之后才删当前曲的会重新设上
+        self.playlist._stay_once = False
         self.wait_for_ready = False
         self.read_pcm_size = 0
         return wrapper
@@ -1222,8 +1224,7 @@ class PlayerMixin(SessionQueue):
     def resume(self):
         self.is_pause = False
         if self.playlist.current_index == -1:
-            self.playlist.next()
-            self.playhead = 0
+            self.playhead = 0  # 还没开始:播放循环自己会走到第一首,这里也走一步的话就把它跳过去了
             return
 
         music_wrapper = self.playlist.current_item()

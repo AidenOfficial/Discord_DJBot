@@ -27,65 +27,31 @@ class QueueFullError(Exception):
         self.limit = limit
 
 
-def get_playlist(mode, _list=None, _index=None):
-    """按模式建队列对象。从旧队列 _list 换模式时,新对象接着属于旧队列的会话。"""
-    left = set(getattr(_list, '_left_ids', ())) | {w.id for w in _list or ()}
-    playlist = _new_playlist(mode, _list, _index)
-    playlist.session = getattr(_list, 'session', None)
-    playlist._left_ids |= left
-    playlist._played.extend(getattr(_list, '_played', ()))
-    # 版本号接着旧队列往上走:从头数的话会和旧队列的某个版本撞上,网页以为没变
-    playlist.version += getattr(_list, 'version', 0)
-    return playlist
-
-
-def _new_playlist(mode, _list=None, _index=None):
-    index = -1
-    if _list and _index is None:
-        index = _list.current_index
-
-    if _list is None:
-        if mode == "one-shot":
-            return OneshotPlaylist()
-        elif mode == "repeat":
-            return RepeatPlaylist()
-        elif mode == "single":
-            return SingleLoopPlaylist()
-        elif mode == "random":
-            return RandomPlaylist()
-        elif mode == "autoplay":
-            return AutoPlaylist()
-    else:
-        if mode == "one-shot":
-            return OneshotPlaylist().from_list(_list, index)
-        elif mode == "repeat":
-            return RepeatPlaylist().from_list(_list, index)
-        elif mode == "single":
-            return SingleLoopPlaylist().from_list(_list, index)
-        elif mode == "random":
-            return RandomPlaylist().from_list(_list, index)
-        elif mode == "autoplay":
-            return AutoPlaylist().from_list(_list, index)
-    raise
+def get_playlist(mode):
+    """按模式建一个空队列。已有的队列换模式用 BasePlaylist.switch_mode。"""
+    return MODES[mode]()
 
 
 class BasePlaylist(list):
+    mode = "base"
+
     def __init__(self):
         super().__init__()
         self.current_index = -1
         self.version = 0  # increase by one after each change
         # 每个队列对象一个:重启、会话休眠后重建的队列版本号从头数,靠它和以前的分开
         self.uid = uuid.uuid4().hex[:8]
-        self.mode = "base"  # "repeat", "random"
         self.pending_items = []
         self.log = logging.getLogger("bot")
         self.validating_thread_lock = threading.Lock()
         self.playlist_lock = threading.RLock()
         # 删掉当前曲后指针已经落在"原来的下一首"上,下一次 next() 不再前进
         self._stay_once = False
+        # 用户按了跳过:单曲循环的下一次 next() 也要往前走。每种模式都记,这时正好换成单曲循环也不会漏掉
+        self._advance_once = False
         # 这个队列属于哪个会话(DJBot);校验失败时通过它发消息、移出队列。没有就退回 var.bot
         self.session = None
-        # 离开队列时没释放缓存的条目(换播放模式、自动播放换一批),clear() 时一起释放
+        # 离开队列时没释放缓存的条目(自动播放换一批),clear() 时一起释放
         self._left_ids = set()
         # 放完就离开队列的模式:放过(或跳过)的歌,最近的在最后,"上一首"从这里取。只在内存里
         self._played = collections.deque(maxlen=HISTORY_MAX)
@@ -93,13 +59,33 @@ class BasePlaylist(list):
     def is_empty(self):
         return True if len(self) == 0 else False
 
+    def switch_mode(self, mode):
+        """换播放模式。当前曲不变,一首都不少。
+
+        换的是走法,队列还是同一个对象、同一把锁:播放循环和别的线程手上拿着的一直是活的队列,
+        这时加进来、删掉的歌不会落到一个没人用的旧队列里。
+        子类要改走法就重写 _next / _point_to / refresh 这些:公开方法拿到锁之后才去找它们,
+        等锁时换了模式就按新的走。"""
+        playlist_class = MODES[mode]
+        with self.playlist_lock:
+            self.version += 1
+            if self.current_index >= len(self):  # 刚删掉的当前曲在队尾,后面没有了:从头接着放
+                self.current_index = -1
+                self._stay_once = False
+            self.__class__ = playlist_class
+            self._arrange()
+
+    def _arrange(self):
+        """换到这个模式时要不要重排。"""
+
     def from_list(self, _list, current_index):
-        self.version += 1
-        self._stay_once = False
-        self._left_ids.update(w.id for w in self)
-        super().clear()
-        self._extend(_list)  # 换播放模式 / 读存的队列:原样搬过来,不受队列长度限额
-        self.current_index = current_index
+        with self.playlist_lock:
+            self.version += 1
+            self._stay_once = False
+            self._left_ids.update(w.id for w in self)
+            super().clear()
+            self._extend(_list)  # 读存的队列 / 自动播放换一批:原样搬过来,不受队列长度限额
+            self.current_index = current_index
 
         return self
 
@@ -160,17 +146,23 @@ class BasePlaylist(list):
 
     def next(self):
         with self.playlist_lock:
-            if len(self) == 0:
-                self._stay_once = False
-                return False
-            if self._take_stay():
-                return self[self.current_index]
+            try:
+                return self._next()
+            finally:
+                self._advance_once = False
 
-            if self.current_index < len(self) - 1:
-                self.current_index += 1
-                return self[self.current_index]
-            else:
-                return False
+    def _next(self):
+        if len(self) == 0:
+            self._stay_once = False
+            return False
+        if self._take_stay():
+            return self[self.current_index]
+
+        if self.current_index < len(self) - 1:
+            self.current_index += 1
+            return self[self.current_index]
+        else:
+            return False
 
     def _take_stay(self):
         """消费 _stay_once:指针在队列范围内时这次 next() 原地不动。"""
@@ -179,16 +171,20 @@ class BasePlaylist(list):
 
     def point_to(self, index):
         with self.playlist_lock:
-            if -1 <= index < len(self):
-                self._stay_once = False
-                self.current_index = index
+            self._point_to(index)
+
+    def _point_to(self, index):
+        if -1 <= index < len(self):
+            self._stay_once = False
+            self.current_index = index
 
     def skip_current(self):
         # A user skip. Most modes don't care (next() already advances);
-        # single-loop overrides this to break out of the loop for one step.
+        # single-loop breaks out of the loop for one step.
         with self.playlist_lock:
             # 刚删掉当前曲、还没来得及往下走:指针已经在下一首上,要跳过的就是它
             self._stay_once = False
+            self._advance_once = True
 
     def step_back(self):
         """指针退回上一首。没有更早的就留在当前这首,由调用方从头放(PlayerMixin.previous)。"""
@@ -196,6 +192,7 @@ class BasePlaylist(list):
             if len(self) == 0:
                 return
             self._stay_once = False
+            self._advance_once = False
             self.version += 1
             self._step_back()
 
@@ -283,7 +280,7 @@ class BasePlaylist(list):
 
     def current_item(self):
         with self.playlist_lock:
-            # 指针为 -1(还没开始 / 刚打乱)或越过队尾(删掉了最后一首)时没有当前曲。
+            # 指针为 -1(还没开始)或越过队尾(删掉了最后一首)时没有当前曲。
             # 以前会返回 self[-1](队尾那首)或抛 IndexError。
             if not 0 <= self.current_index < len(self):
                 return False
@@ -315,17 +312,14 @@ class BasePlaylist(list):
             return list(self[start:start + count])
 
     def randomize(self):
+        """打乱。当前曲不动,排到最前面,其余的打乱了跟在后面。"""
         with self.playlist_lock:
-            # current_index will lose track after shuffling, thus we take current music out before shuffling
-            # current = self.current_item()
-            # del self[self.current_index]
-
-            random.shuffle(self)
-
-            # self.insert(0, current)
-            self.current_index = -1
-            self._stay_once = False
             self.version += 1
+            rest = list(self)
+            current = [rest.pop(self.current_index)] if 0 <= self.current_index < len(rest) else []
+            random.shuffle(rest)
+            self[:] = current + rest  # 一次换完:不拿锁遍历队列的地方看不到排了一半的
+            self.current_index = 0 if current else -1
 
     def clear(self):
         with self.playlist_lock:
@@ -337,9 +331,13 @@ class BasePlaylist(list):
             self._played.clear()
             super().clear()
 
-        # 只释放这个队列的条目,而且别的会话的队列还排着的不动(缓存是共用的)
-        for id in ids:
-            var.cache.free(id)
+            # 只释放这个队列的条目,而且别的会话的队列还排着的不动(缓存是共用的)
+            for id in ids:
+                var.cache.free(id)
+            self.refresh()
+
+    def refresh(self):
+        """空了就自己换一批:只有自动播放会。"""
 
     def save(self):
         with self.playlist_lock:
@@ -375,14 +373,10 @@ class BasePlaylist(list):
                     if isinstance(group, dict) and group.get('key'):
                         music_wrapper.group = groups.setdefault(group['key'], group)
                     music_wrappers.append(music_wrapper)
-            self._restore(music_wrappers, current_index)
-
-    def _restore(self, wrappers, current_index):
-        self.from_list(wrappers, current_index)
+            self.from_list(music_wrappers, current_index)
 
     def async_validate(self):
         if not self.validating_thread_lock.locked():
-            time.sleep(0.1)  # Just avoid validation finishes too fast and delete songs while something is reading it.
             th = threading.Thread(target=self._check_valid, name="Validating")
             th.daemon = True
             th.start()
@@ -391,6 +385,8 @@ class BasePlaylist(list):
         self.log.debug("playlist: start validating...")
         self.validating_thread_lock.acquire()
         try:
+            # 校验太快的话,刚加进来的歌别处还在读就被删掉了。在这个线程里等:加歌的可能正拿着队列的锁
+            time.sleep(0.1)
             self._validate_pending()
         finally:
             # 以前异常会让锁永远不释放,之后加的歌再也不会被校验
@@ -460,10 +456,7 @@ class BasePlaylist(list):
 
 
 class OneshotPlaylist(BasePlaylist):
-    def __init__(self):
-        super().__init__()
-        self.mode = "one-shot"
-        self.current_index = -1
+    mode = "one-shot"
 
     def current_item(self):
         with self.playlist_lock:
@@ -473,42 +466,44 @@ class OneshotPlaylist(BasePlaylist):
 
             if self.current_index == -1:
                 self.current_index = 0
+                self._stay_once = True  # 只是有人读了一下,这首还没放:接下来的 next() 不能把它当放过的删掉
 
             return self[self.current_index]
 
     def from_list(self, _list, current_index):
         with self.playlist_lock:
-            if len(_list) > 0:
-                if current_index > -1:
-                    for i in range(current_index):
-                        _list.pop(0)
-                    return super().from_list(_list, 0)
-                return super().from_list(_list, -1)
-            return self
+            super().from_list(_list, current_index)
+            self._arrange()
+        return self
 
-    def next(self):
-        with self.playlist_lock:
-            if len(self) > 0 and self._take_stay():
-                # 当前曲已经被删掉了,队首就是原来的下一首,不能再删一次
-                self.version += 1
-                self.current_index = 0
-                return self[0]
+    def _arrange(self):
+        # 当前曲要在队首。排在它前面的挪到队尾,也就是循环时轮到它们的顺序
+        if self.current_index > 0:
+            self[:] = self[self.current_index:] + self[:self.current_index]
+            self.current_index = 0
 
-            if len(self) > 0:
-                self.version += 1
+    def _next(self):
+        if len(self) > 0 and self._take_stay():
+            # 当前曲已经被删掉了,队首就是原来的下一首,不能再删一次
+            self.version += 1
+            self.current_index = 0
+            return self[0]
 
-                if self.current_index != -1:
-                    self._played.append(self[self.current_index])
-                    super().__delitem__(self.current_index)
-                    if len(self) == 0:
-                        return False
-                else:
-                    self.current_index = 0
+        if len(self) > 0:
+            self.version += 1
 
-                return self[0]
+            if self.current_index != -1:
+                self._played.append(self[self.current_index])
+                super().__delitem__(self.current_index)
+                if len(self) == 0:
+                    return False
             else:
-                self.current_index = -1
-                return False
+                self.current_index = 0
+
+            return self[0]
+        else:
+            self.current_index = -1
+            return False
 
     def next_index(self):
         if len(self) > 1:
@@ -529,16 +524,15 @@ class OneshotPlaylist(BasePlaylist):
                 return []
             return list(self[1:1 + count])
 
-    def point_to(self, index):
-        with self.playlist_lock:
-            self.version += 1
-            # 直接点后面的歌:只有正在放的那首算放过,中间越过的不算
-            if index > 0 and self.current_index == 0 and not self._stay_once:
-                self._played.append(self[0])
-            self._stay_once = False
-            self.current_index = -1
-            for i in range(index):
-                super().__delitem__(0)
+    def _point_to(self, index):
+        self.version += 1
+        # 直接点后面的歌:只有正在放的那首算放过,中间越过的不算
+        if index > 0 and self.current_index == 0 and not self._stay_once:
+            self._played.append(self[0])
+        self._stay_once = False
+        self.current_index = -1
+        for i in range(index):
+            super().__delitem__(0)
 
     def _step_back(self):
         self.current_index = 0
@@ -560,24 +554,21 @@ class OneshotPlaylist(BasePlaylist):
 
 
 class RepeatPlaylist(BasePlaylist):
-    def __init__(self):
-        super().__init__()
-        self.mode = "repeat"
+    mode = "repeat"
 
-    def next(self):
-        with self.playlist_lock:
-            if len(self) == 0:
-                self._stay_once = False
-                return False
-            if self._take_stay():
-                return self[self.current_index]
+    def _next(self):
+        if len(self) == 0:
+            self._stay_once = False
+            return False
+        if self._take_stay():
+            return self[self.current_index]
 
-            if self.current_index < len(self) - 1:
-                self.current_index += 1
-                return self[self.current_index]
-            else:
-                self.current_index = 0
-                return self[0]
+        if self.current_index < len(self) - 1:
+            self.current_index += 1
+            return self[self.current_index]
+        else:
+            self.current_index = 0
+            return self[0]
 
     def _step_back(self):
         # 从第一首退到最后一首;还没开始(-1)就是第一首
@@ -614,38 +605,24 @@ class SingleLoopPlaylist(BasePlaylist):
     skip (chat !skip or the web skip button) advances to the next track -
     wrapping around like repeat mode - and keeps looping there."""
 
-    def __init__(self):
-        super().__init__()
-        self.mode = "single"
-        self._advance_once = False
+    mode = "single"
 
-    def skip_current(self):
-        with self.playlist_lock:
-            super().skip_current()
-            self._advance_once = True
+    def _next(self):
+        if len(self) == 0:
+            self.current_index = -1
+            self._stay_once = False
+            return False
 
-    def _step_back(self):
-        self._advance_once = False
-        super()._step_back()
+        if not 0 <= self.current_index < len(self):
+            # 还没开始,或者删掉了队尾那首:从头开始
+            self.current_index = 0
+            self._stay_once = False
+        elif self._take_stay():
+            pass  # 当前曲被删了,指针已经在原来的下一首上
+        elif self._advance_once:
+            self.current_index = (self.current_index + 1) % len(self)
 
-    def next(self):
-        with self.playlist_lock:
-            if len(self) == 0:
-                self.current_index = -1
-                self._stay_once = False
-                return False
-
-            if not 0 <= self.current_index < len(self):
-                # 还没开始,或者删掉了队尾那首:从头开始
-                self.current_index = 0
-                self._stay_once = False
-            elif self._take_stay():
-                pass  # 当前曲被删了,指针已经在原来的下一首上
-            elif self._advance_once:
-                self.current_index = (self.current_index + 1) % len(self)
-            self._advance_once = False
-
-            return self[self.current_index]
+        return self[self.current_index]
 
     def next_index(self):
         with self.playlist_lock:
@@ -665,41 +642,40 @@ class SingleLoopPlaylist(BasePlaylist):
 
 
 class RandomPlaylist(BasePlaylist):
-    def __init__(self):
-        super().__init__()
-        self.mode = "random"
+    mode = "random"
 
-    def from_list(self, _list, current_index):
+    def _arrange(self):
+        self.randomize()
+
+    def _next(self):
+        if len(self) == 0:
+            self._stay_once = False
+            return False
+        if self._take_stay():
+            return self[self.current_index]
+
+        if self.current_index < len(self) - 1:
+            self.current_index += 1
+            return self[self.current_index]
+        self._new_round()
+        return self[0]
+
+    def _new_round(self):
+        """放完一轮:全部重新打乱,但不让刚放完的那首马上又来一遍。"""
+        ended = self.current_item()
+        songs = list(self)
+        random.shuffle(songs)
+        others = [i for i, wrapper in enumerate(songs) if ended and wrapper.id != ended.id]
+        if others and songs[0].id == ended.id:
+            i = random.choice(others)
+            songs[0], songs[i] = songs[i], songs[0]
+        self[:] = songs
+        self.current_index = 0
         self.version += 1
-        random.shuffle(_list)
-        return super().from_list(_list, -1)
-
-    def _restore(self, wrappers, current_index):
-        # 存的就是打乱后的顺序:照原样接着放,再打乱一次会丢掉正在放的那首
-        BasePlaylist.from_list(self, wrappers, current_index)
-
-    def next(self):
-        with self.playlist_lock:
-            if len(self) == 0:
-                self._stay_once = False
-                return False
-            if self._take_stay():
-                return self[self.current_index]
-
-            if self.current_index < len(self) - 1:
-                self.current_index += 1
-                return self[self.current_index]
-            else:
-                self.version += 1
-                self.randomize()
-                self.current_index = 0
-                return self[0]
 
 
 class AutoPlaylist(OneshotPlaylist):
-    def __init__(self):
-        super().__init__()
-        self.mode = "autoplay"
+    mode = "autoplay"
 
     def refresh(self):
         condition = Condition().and_not_sub_condition(Condition().and_like('tags', "%don't autoplay,%"))
@@ -710,19 +686,14 @@ class AutoPlaylist(OneshotPlaylist):
             _list = [get_cached_wrapper_from_dict(_dict, "AutoPlay") for _dict in dicts]
             self.from_list(_list, -1)
 
-    # def from_list(self, _list, current_index):
-    #     self.version += 1
-    #     self.refresh()
-    #     return self
-
-    def clear(self):
-        super().clear()
-        self.refresh()
-
-    def next(self):
-        current = super().next()
+    def _next(self):
+        current = super()._next()
         if not current:
             # 放完了就换一批,不等下一次 next():跳过最后一首时马上有得放
             self.refresh()
-            current = super().next()
+            current = super()._next()
         return current
+
+
+MODES = {playlist.mode: playlist for playlist in
+         (OneshotPlaylist, RepeatPlaylist, SingleLoopPlaylist, RandomPlaylist, AutoPlaylist)}

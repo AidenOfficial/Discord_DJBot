@@ -111,7 +111,7 @@ class SnapshotTest(WebMixin, PreviousBase):
         p.playlist.touch()
         changed('a song finished downloading')
         for mode in ('random', 'one-shot', 'repeat', 'one-shot'):
-            p.set_playlist(mp.get_playlist(mode, p.playlist))
+            p.switch_mode(mode)
             changed(mode)
         p.skip()
         changed('skip')
@@ -123,6 +123,22 @@ class SnapshotTest(WebMixin, PreviousBase):
         changed('guild')
         p.set_playlist(mp.OneshotPlaylist())
         changed('a new queue after a restart')
+
+    def test_switching_the_mode_keeps_the_song_and_the_queue(self):
+        p = self.use(mp.RepeatPlaylist(), index=2)
+        thread, before = p.thread, self.get(tag='old')
+        seen = [before['queue_tag']]
+        for mode in ('random', 'random', 'autoplay', 'single', 'one-shot', 'random', 'repeat'):
+            with self.subTest(mode=mode):
+                status = self.post('/api/controls', seen[-1], action='mode', mode=mode)
+                self.assertEqual((mode, before['current']['uid'], before['playhead'], before['play']),
+                                 (status['mode'], status['current']['uid'], status['playhead'], status['play']))
+                self.assertEqual(sorted(uids(before['queue']['items'])), sorted(uids(status['queue']['items'])))
+                self.assertNotIn(status['queue_tag'], seen)
+                seen.append(status['queue_tag'])
+                self.assertIs(thread, p.thread)
+                self.assertFalse(p.on_interrupting)
+        self.assertEqual(400, self.client.post('/api/controls', json={'action': 'mode', 'mode': 'x'}).status_code)
 
     def test_reading_does_not_change_the_tag(self):
         self.use(mp.OneshotPlaylist(), index=-1)                # 还没开始:第一次读会把指针落到 0

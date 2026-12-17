@@ -204,18 +204,9 @@ def _set_volume(value):
 
 
 def _set_mode(mode):
-    """Same semantics as the legacy /post 'action' mode switches."""
-    if mode not in ('one-shot', 'repeat', 'single', 'random', 'autoplay'):
+    if not isinstance(mode, str) or mode not in media.playlist.MODES:
         abort(400)
-    if mode == 'random':
-        if web_context.playlist().mode != 'random':
-            web_context.set_playlist(media.playlist.get_playlist('random', web_context.playlist()))
-        else:
-            web_context.playlist().randomize()
-        web_context.session().interrupt()
-    else:
-        web_context.set_playlist(media.playlist.get_playlist(mode, web_context.playlist()))
-    web_context.session().save_setting('playback_mode', mode)
+    web_context.session().switch_mode(mode)
 
 
 def _stop():
