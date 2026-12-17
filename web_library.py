@@ -20,6 +20,7 @@ import variables as var
 import web_context
 from bot import library_scope
 from database import Condition
+from media.artist_rules import artist_key
 from media.cache import get_cached_wrapper_by_id
 from media.item import dicts_to_items
 from web_security import json_body as _payload, rate_limited
@@ -86,23 +87,34 @@ def build_query_condition(payload, allowed=ITEM_TYPES):
 
     for keyword in str(payload.get('keywords') or '').split(" "):
         if keyword:
-            condition.and_like("keywords", f"%{keyword}%", case_sensitive=False)
+            key = artist_key(keyword)
+            # 一个字母几乎每位歌手都有,不拿来找歌手
+            condition.and_keyword(keyword, '' if len(key) < 2 and key.isascii() else key)
 
     condition.order_by('create_at', desc=True)
     return condition
 
 
-def _item_payload(item):
+def _visible_condition(scoped):
+    """这个人在这个服务器看得到的全部条目。"""
+    condition = build_query_condition({}, visible_types(scoped))
+    if scoped:
+        condition.and_from_guild(scoped)
+    return condition
+
+
+def _item_payload(item, artists=()):
+    """artists:分类得到的歌手(media/artists.py)。"""
     result = {'id': item.id, 'title': item.title, 'type': item.display_type(),
               'tags': list(item.tags), 'thumb': ''}
     if item.type != 'radio' and item.thumbnail:
         result['thumb'] = f"data:image/PNG;base64,{item.thumbnail}"
     if item.type == 'file':
         result['path'] = item.path
-        result['artist'] = item.artist
+        result['artist'] = item.artist or ', '.join(artists)
     else:
         result['path'] = item.url
-        result['artist'] = ''
+        result['artist'] = ', '.join(artists)
     return result
 
 
@@ -122,14 +134,36 @@ def create_blueprint(requires_auth):
             'scope': 'guild' if scoped else 'all',
         })
 
+    @api.route('/artists', methods=['POST'])
+    @requires_auth
+    def library_artists():
+        """按歌手汇总。type / dir / tags 和 /query 一样;keywords 找的是歌手名(歌名用 /query 找)。"""
+        payload = dict(_payload())
+        keywords = str(payload.pop('keywords', None) or '').split()
+        words = [key for key in map(artist_key, keywords) if key]
+        scoped = _scoped_guild()
+        condition = build_query_condition(payload, visible_types(scoped))
+        if condition is None or len(words) < len(keywords):
+            return jsonify({'artists': [], 'uncategorised': 0})
+        if scoped:
+            condition.and_from_guild(scoped)
+        artists, uncategorised = var.music_db.artists.summary(_visible_condition(scoped), condition, words)
+        return jsonify({'artists': artists, 'uncategorised': uncategorised})
+
     @api.route('/query', methods=['POST'])
     @requires_auth
     def library_query():
+        """除了 build_query_condition 的条件,还可以给 artist(/artists 里的 key)或 uncategorised。"""
         payload = _payload()
         scoped = _scoped_guild()
         condition = build_query_condition(payload, visible_types(scoped))
-        if condition is not None and scoped:
-            condition.and_from_guild(scoped)
+        if condition is not None:
+            if payload.get('uncategorised'):
+                condition.and_no_artist()
+            elif payload.get('artist'):
+                condition.and_artist(payload['artist'])
+            if scoped:
+                condition.and_from_guild(scoped)
 
         total_count = 0
         try:
@@ -138,7 +172,7 @@ def create_blueprint(requires_auth):
         except sqlite3.OperationalError:
             pass
         if not total_count:
-            return jsonify({'items': [], 'total_pages': 0, 'active_page': 0})
+            return jsonify({'items': [], 'total': 0, 'total_pages': 0, 'active_page': 0})
 
         page_count = math.ceil(total_count / ITEM_PER_PAGE)
         try:
@@ -151,8 +185,10 @@ def create_blueprint(requires_auth):
         condition.limit(ITEM_PER_PAGE)
 
         items = dicts_to_items(var.music_db.query_music(condition))
+        artists = var.music_db.artists.names_of(item.id for item in items)
         return jsonify({
-            'items': [_item_payload(item) for item in items],
+            'items': [_item_payload(item, artists.get(item.id, ())) for item in items],
+            'total': total_count,
             'total_pages': page_count,
             'active_page': current_page,
         })
