@@ -133,8 +133,8 @@ const endText = computed(() => {
     default: return t('queue.end')
   }
 })
-/** [颜文字, 后面的话]:颜文字读屏会逐个念符号,只给眼睛看 */
-const endParts = computed(() => /^(\(.+?\)) (.+)$/.exec(endText.value)?.slice(1) ?? ['', endText.value])
+/** [前面的话, 颜文字, 后面的话]:颜文字读屏会逐个念符号,只给眼睛看 */
+const endParts = computed(() => endText.value.split(/(\([^)]+\)\S*)/))
 
 // ---- 拖着换位置(鼠标);键盘和触屏用菜单里的上移、下移 ----
 const dragged = ref<string | null>(null)
@@ -220,7 +220,7 @@ function onDrop(uid: string) {
       </template>
       <li class="slot end">
         <time>{{ clock(times.at(-1) ?? null) }}</time>
-        <p><span v-if="endParts[0]" class="face" aria-hidden="true">{{ endParts[0] }}</span> {{ endParts[1] }}</p>
+        <p>{{ endParts[0] }}<span v-if="endParts[1]" class="face" aria-hidden="true">{{ endParts[1] }}</span>{{ endParts[2] }}</p>
         <div class="end-acts">
           <button type="button" class="btn" @click="emit('search')"><Icon icon="plus" />{{ t('common.queue') }}</button>
           <button type="button" class="dots" :title="t('queue.actions')" :aria-label="t('queue.actions')" aria-haspopup="menu" @click="openQueueMenu">
