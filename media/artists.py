@@ -134,20 +134,50 @@ class _Groups:
             self._parent[b] = a
 
 
+def _same_people(counts, lookups):
+    """MusicBrainz 上每位歌手的名字里,曲库里也有的那些 → [{key, ...}]。
+
+    "Jay" 既是周杰倫的别名也是别人的:两位在曲库里都有歌时,它不能把他们连成一位。
+    其中一位的本名就是它,归那一位;都只是别名,谁也不归。"""
+    people = {}
+    for key in counts:
+        for spellings in lookups.get(key) or []:
+            keys = tuple(dict.fromkeys(map(rules.artist_key, spellings)))
+            people[keys] = {k for k in keys if k in counts}
+    people = {keys: used for keys, used in people.items() if len(used) > 1}
+    for key in {k for used in people.values() for k in used}:
+        owners = [keys for keys, used in people.items() if key in used]
+        others = [people[keys] - {key} for keys in owners]
+        if any(a.isdisjoint(b) for a in others for b in others):
+            named = [keys for keys in owners if keys[0] == key]
+            for keys in owners:
+                if len(named) != 1 or keys != named[0]:
+                    people[keys] = people[keys] - {key}
+    return list(people.values())
+
+
+def _linked(a, b, lookups):
+    """两个名字能不能是同一位:两边都查得到人、又互相没有对方这个别名,就不是。"""
+    if not lookups.get(a) or not lookups.get(b):
+        return True
+    return any(y in map(rules.artist_key, spellings) for x, y in ((a, b), (b, a)) for spellings in lookups[x])
+
+
 def group_names(counts, lookups, pairs):
     """counts:{key: 出现次数}(曲库里的歌手)→ ({key: 组}, {组: [MusicBrainz 的写法]})。
 
     两个名字归成一组的依据:MusicBrainz 上有一位歌手同时用这两个名字;或者标题把它们并排写着
-    ("周杰倫 Jay Chou - …",pairs)。只是名字像不算。"""
+    ("周杰倫 Jay Chou - …",pairs:{(key, key): 几首歌这样写})。只是名字像不算。"""
     sets = _Groups()
-    for key in counts:
-        for spellings in lookups.get(key) or []:
-            for other in {rules.artist_key(s) for s in spellings}:
-                if other != key and other in counts:
-                    sets.union(key, other)
+    for used in _same_people(counts, lookups):
+        first, *rest = sorted(used) or ['']
+        for other in rest:
+            sets.union(first, other)
+    # "王力宏 Selina - …" 是两个人,写法和中英文名并排一样:查出来各有其人的,要不止一首歌这样写才算
+    pairs = [pair for pair, songs in dict(pairs).items()
+             if (pair[0] in counts or pair[1] in counts) and (songs > 1 or _linked(*pair, lookups))]
     for a, b in pairs:
-        if a in counts or b in counts:
-            sets.union(a, b)
+        sets.union(a, b)
     for key in counts:
         # "蒋雪儿Snow.J":中文名后面直接连着英文名,而且曲库里另有"蒋雪儿"
         glued = re.fullmatch(r'([一-鿿]{3,})[a-z]{2,}', key)
@@ -162,7 +192,9 @@ def group_names(counts, lookups, pairs):
         main = min(keys, key=lambda k: (-counts.get(k, 0), k))
         for key in keys:
             groups[key] = main
-        known = [s for key in sorted(keys) for s in (lookups.get(key) or [[]])[0]]
+        # 同名的有好几位时,取和这一组对得上最多的那位的写法
+        known = [s for key in sorted(keys) for s in
+                 max(lookups.get(key) or [[]], key=lambda found: len(keys.intersection(map(rules.artist_key, found))))]
         spellings[main] = list(dict.fromkeys(known))
     for main, names in spellings.items():
         for name in names:
@@ -184,7 +216,7 @@ def classify(rows, lookups, labels=()):
     main = {found[0] for found in first.values() if found}
     written = [n for found in first.values() for n in found]
     wanted = dict(names.wanted)
-    pairs, decisions, groups = set(), {}, {}
+    pairs, decisions, groups = {}, {}, {}
     # 第一轮读出来的名字和别名,能帮第二轮认出更多
     for _ in range(2):
         counts = Counter(rules.artist_key(n) for n in written)
@@ -204,7 +236,8 @@ def classify(rows, lookups, labels=()):
         written = [n for d in decisions.values() for n in d.names]
         main |= {d.names[0] for d in decisions.values()
                  if d.source == rules.TITLE and exists.get(rules.artist_key(d.names[0]))}
-        pairs = {(rules.artist_key(a), rules.artist_key(b)) for d in decisions.values() for a, b in d.pairs}
+        pairs = Counter(pair for d in decisions.values()
+                        for pair in {(rules.artist_key(a), rules.artist_key(b)) for a, b in d.pairs})
     for decision in decisions.values():
         for name in decision.names:
             wanted.setdefault(rules.artist_key(name), name)

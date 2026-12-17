@@ -242,6 +242,26 @@ class GroupTest(unittest.TestCase):
         _, groups, _ = self.classify([row('a', 'Sam Smith'), row('b', 'Sam Smyth'), row('c', 'Sam')])
         self.assertEqual(3, len({self.group(groups, n) for n in ('Sam Smith', 'Sam Smyth', 'Sam')}))
 
+    def test_two_singers_written_side_by_side(self):
+        duet, other = row('王力宏 Selina - 你是我心內的一首歌', '王力宏'), row('b', 'Selina')
+        both = {'王力宏': [['王力宏', 'Leehom Wang']], 'selina': [['Selina', '任家萱']]}
+        _, groups, _ = self.classify([duet, other], both)
+        self.assertNotEqual(self.group(groups, '王力宏'), self.group(groups, 'Selina'))
+        # 收录里缺这个别名,但好几首歌都这样写
+        _, groups, _ = self.classify([duet, {**duet, 'title': '王力宏 Selina - 另一首歌'}, other], both)
+        self.assertEqual(self.group(groups, '王力宏'), self.group(groups, 'Selina'))
+
+    def test_an_alias_shared_by_two_artists_does_not_join_them(self):
+        chou, park = ['周杰倫', 'Jay Chou', 'Jay'], ['박재범', 'Jay Park', 'Jay']
+        rows = [row('a', '周杰倫'), row('b', 'Jay Park'), row('c', 'Jay'), row('d', 'Jay Chou')]
+        lookups = {'周杰伦': [chou], 'jaychou': [chou], 'jaypark': [park], 'jay': [chou, park]}
+        _, groups, _ = self.classify(rows, lookups)
+        self.assertEqual(self.group(groups, '周杰倫'), self.group(groups, 'Jay Chou'))
+        self.assertEqual(3, len({self.group(groups, n) for n in ('周杰倫', 'Jay Park', 'Jay')}))
+        # 只有一位在曲库里时照样归过去
+        _, groups, _ = self.classify(rows[:1] + rows[2:], lookups)
+        self.assertEqual(self.group(groups, '周杰倫'), self.group(groups, 'Jay'))
+
     def test_second_pass_uses_names_found_in_the_first(self):
         rows = [row('陳綺貞 - 旅行的意義 (Official Video)'), row('夜裡聽到陳綺貞唱的這一首')]
         decisions, _, _ = self.classify(rows, {'陈绮贞': [['陳綺貞']]})
