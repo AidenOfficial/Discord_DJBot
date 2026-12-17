@@ -337,6 +337,15 @@ def test_every_reason_has_a_discord_sentence(lang):
     assert placeholders(texts['cannot_play_requested']) == {'item', 'user', 'reason'}
 
 
+@pytest.mark.parametrize('pack', ['en', 'zh-CN', 'ja'])
+def test_every_reason_has_a_web_sentence(pack):
+    with open(os.path.join(ROOT, 'webui', 'src', 'i18n', pack + '.ts'), encoding='utf-8') as f:
+        texts = dict(re.findall(r"^\s*'notice\.(\w+)': (.+),$", f.read(), re.MULTILINE))
+    assert set(texts) - {'label', 'heading'} == set(failure.REASONS)
+    for reason in failure.REASONS:
+        assert placeholders(texts[reason]) == PARAMS.get(reason, set()), reason
+
+
 def test_every_reason_used_in_the_code_exists():
     used = set()
     for folder in ('bot', 'commands', 'media'):

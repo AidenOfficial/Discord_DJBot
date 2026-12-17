@@ -137,6 +137,7 @@ onBeforeUnmount(() => {
           >{{ props.label(v) }}</button>
         </div>
       </nav>
+      <slot name="notices" />
     </header>
     <main ref="main" class="ms-main" :class="{ 'ms-main--fill': props.fill }">
       <!-- 按视图换 key:换视图时重新挂载,进场动画随之播放(动画本身在 CSS 里,只在允许动效时) -->
