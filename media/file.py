@@ -79,7 +79,7 @@ class FileItem(BaseItem):
         if not os.path.exists(self.uri()):
             self.log.info(
                 "file: music file missed for %s" % self.format_debug_string())
-            raise ValidationFailedError(tr('file_missed', file=self.path))
+            raise ValidationFailedError(reason='file_missing')
 
         if self.duration == 0:
             self.duration = util.get_media_duration(self.uri())

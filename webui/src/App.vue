@@ -9,6 +9,7 @@ import QueueList from './components/QueueList.vue'
 import UserChip from './components/UserChip.vue'
 import GuildSwitcher from './components/GuildSwitcher.vue'
 import ActivityMini from './components/ActivityMini.vue'
+import NoticeToasts from './components/NoticeToasts.vue'
 import MetroShell from './metro/MetroShell.vue'
 import MetroNow from './metro/MetroNow.vue'
 import { embedded } from './activity'
@@ -246,6 +247,8 @@ onBeforeUnmount(() => {
         <Icon :icon="rendered === 'dark' ? 'moon' : 'sun'" aria-hidden="true" />
       </button>
     </template>
+    <!-- 画中画小窗(ActivityMini)点不到也放不下,展开后再弹 -->
+    <template #notices><NoticeToasts square class="mt-2" /></template>
 
     <h1 v-if="NEEDS_HEADING.includes(view)" class="sr-only">{{ t(VIEW_LABEL[view]) }}</h1>
     <div v-if="noAccess" class="metro-pad pt-3">
@@ -338,6 +341,7 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </div>
+      <NoticeToasts class="mx-auto mb-3 w-[calc(100%-2rem)] max-w-xl" />
     </header>
 
     <main ref="mainEl" class="flex-1">

@@ -7,8 +7,8 @@ import variables as var
 from media.cache import (CachedItemWrapper, ItemNotCachedError, discard_everywhere,
                          get_cached_wrapper_from_dict, get_cached_wrapper_by_id)
 from database import Condition
-from media.item import BlockedHereError, ValidationFailedError, validating_for
-from bot import library_scope
+from media.item import BlockedHereError, SongError, ValidationFailedError, validating_for
+from bot import library_scope, notices
 from bot.limits import limits_for
 
 
@@ -360,24 +360,23 @@ class BasePlaylist(list):
             try:
                 with validating_for(getattr(self.session, 'guild_id', '')):
                     item.validate()
+            except ItemNotCachedError:
+                continue  # 校验期间被删掉了(清空队列等),不算失败
             except BlockedHereError as e:
                 # 只是本服务器不能放:从这个队列拿掉,缓存和别的服务器的队列不动
-                owner = self._owner()
-                if owner:
-                    owner.send_channel_msg(e.msg)
+                notices.report(self._owner(), item, e)
                 self._drop(item.id)
                 continue
             except ValidationFailedError as e:
                 self.log.debug("playlist: validating failed.")
-                owner = self._owner()
-                if owner:
-                    owner.send_channel_msg(e.msg)
+                notices.report(self._owner(), item, e)
                 self._drop(item.id)
-                discard_everywhere(item.id, done=self)
+                discard_everywhere(item.id, done=self, error=e)
                 continue
             except Exception:
                 # 任何意外错误只影响这一首,校验线程继续处理后面的
                 self.log.exception("playlist: unexpected error while validating %s", item.id)
+                notices.report(self._owner(), item, SongError(reason='error'))
                 self._drop(item.id)
                 continue
 

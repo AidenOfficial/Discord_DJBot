@@ -66,8 +66,7 @@ class FakeYDL:
     def __exit__(self, *a):
         return False
 
-    def _run(self, kind, arg):
-        FakeYDL.calls.append(kind)
+    def _run(self):
         FakeYDL.clients_seen.append(
             (self.opts.get('extractor_args') or {}).get('youtube', {}).get('player_client', [None])[0])
         action = FakeYDL.script.pop(0)
@@ -86,11 +85,15 @@ class FakeYDL:
             return {'requested_downloads': [{'filepath': path + '.m4a'}]}
         raise RuntimeError(action)
 
+    # calls 记每次下载用的信息从哪来:校验时留下的(reuse),还是重新读的页面(extract)
     def process_ie_result(self, info, download=True):
-        return self._run('reuse', info)
+        if not info.pop('just_read', False):
+            FakeYDL.calls.append('reuse')
+        return self._run()
 
     def extract_info(self, url, download=True):
-        return self._run('extract', url)
+        FakeYDL.calls.append('extract')
+        return self._run() if download else {'id': 'x', 'just_read': True}
 
 
 class DownloadTest(Base):

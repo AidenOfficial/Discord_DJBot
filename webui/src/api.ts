@@ -74,6 +74,14 @@ export interface QueueItem extends CurrentItem {
   group: QueueGroup | null
 }
 
+/** 刚刚放不了的歌;reason 是 media/failure.py 里的代码,文案是 i18n 的 notice.<代码> */
+export interface SongNotice {
+  id: number
+  title: string
+  reason: string
+  params: Record<string, string>
+}
+
 export interface BotStatus {
   version: number
   empty: boolean
@@ -88,6 +96,8 @@ export interface BotStatus {
   server_time: number
   current: CurrentItem | null
   prep: PrepStatus | null
+  /** 这个服务器最近两分钟里的 */
+  notices: SongNotice[]
 }
 
 export interface QueueResponse {

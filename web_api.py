@@ -22,6 +22,7 @@ import web_context
 import web_search
 from web_security import rate_limited
 from media import artwork, lyrics
+from bot import notices
 from bot.limits import limits_for
 from media.cache import get_cached_wrapper_from_scrap
 from web_users import current_user_name, requester_display_name
@@ -91,6 +92,8 @@ def _status_payload():
         'server_time': time.time(),
         'current': None,
         'prep': None,
+        # 刚刚放不了的歌(bot/notices.py),前端弹提示
+        'notices': notices.recent(bot),
     }
     if current is not None:
         try:
