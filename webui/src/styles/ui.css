@@ -128,13 +128,34 @@
   :is(.lv-ERROR, .lv-CRITICAL) b { color: var(--danger); }
 
   /* ---- 弹出菜单 ---- */
-  .menu { min-width: 176px; max-width: min(340px, calc(100vw - 16px)); margin: 4px 0; padding: 6px; overflow: auto; overscroll-behavior: contain; border: 0; border-radius: var(--menu-r); background: var(--menu); color: var(--ink); box-shadow: 0 10px 34px rgb(0 0 0 / .32); }
-  .menu .mi { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 0 12px; border-radius: calc(var(--menu-r) - 4px); text-align: start; }
-  .menu .mi:hover, .menu .mi:focus-visible { background: var(--hover); --focus-at: -2px; }
-  .menu .mi > :first-child { width: 1.25em; text-align: center; }
-  .menu .mi > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .menu .mi > small { color: var(--soft); font-size: .8125rem; font-variant-numeric: tabular-nums; }
-  .menu .mi.danger { color: var(--danger); }
+  /* .menu 和 .mi 是不动的命中区,打开那一刻就在最终位置;看得见的(底板、每行的内容)在里面动,见 motion/menu/ */
+  .menu { position: fixed; inset: auto; min-width: 176px; max-width: min(340px, calc(100vw - 16px)); margin: 0; padding: 0; overflow: visible; border: 0; background: none; color: var(--ink); }
+  .menu[data-leaving] { z-index: 40; display: block; pointer-events: none; }
+  .menu-in { position: relative; height: 100%; }
+  .menu :is(.menu-under, .menu-plate, .menu-face, .menu-olds, .menu-hold, .menu-over) { position: absolute; inset: 0; pointer-events: none; }
+  .menu-face { border-radius: var(--menu-r); background: var(--menu); box-shadow: 0 10px 34px rgb(0 0 0 / .32); }
+  .menu-box { position: relative; height: 100%; padding: 6px; }
+  .menu-old { position: absolute; overflow: hidden; }
+  .menu[data-scroll] .menu-box { overflow: auto; overscroll-behavior: contain; border-radius: var(--menu-r); }
+  /* 长列表底下还有:和页面上的列表一样,最后一行淡出去(shell.css 的 more-below) */
+  .menu[data-scroll] .menu-box::after { content: ""; position: sticky; bottom: 0; display: block; height: 28px; margin-top: -28px; background: linear-gradient(transparent, var(--menu-bg, var(--menu))); pointer-events: none; opacity: 0; animation: more-below linear both; animation-timeline: scroll(); animation-range: calc(100% - 28px) 100%; }
+  .menu .mi { display: block; width: 100%; }
+  .menu .mi:focus-visible { --focus-at: -2px; border-radius: calc(var(--menu-r) - 4px); }
+  .mi-in { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 0 12px; border-radius: calc(var(--menu-r) - 4px); text-align: start; pointer-events: none; }
+  .mi:is(:hover, :focus-visible) > .mi-in { background: var(--hover); }
+  .mi-in > :first-child { width: 1.25em; text-align: center; }
+  .mi-in > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mi-in > small { color: var(--soft); font-size: .8125rem; font-variant-numeric: tabular-nums; }
+  .mi.danger { color: var(--danger); }
+  .menu-form { display: flex; gap: 6px; }
+  .menu-form .inp { flex: 1; min-width: 0; }
+  /* 暂时由飞出去的那一份代替 */
+  [data-menu-out] { opacity: 0 !important; }
+
+  /* 菜单开着时整页退到后面:露出来的底、盖上去的暗色 */
+  [data-menu-away] :is(#app, .app) { background-color: inherit; }
+  [data-menu-part="under"] { position: fixed; inset: 0; z-index: -1; background: var(--panel); }
+  [data-menu-part="scrim"] { position: fixed; inset: 0; z-index: 2; background: #000; opacity: 0; pointer-events: none; }
 
   @media (min-width: 1100px) {
     .p-cache { display: grid; grid-template-columns: 360px minmax(0, 1fr); align-items: start; gap: 0 64px; }
@@ -187,9 +208,13 @@
   }
   @media (forced-colors: active) {
     :is(.meter, .hist, .bars) i { background: CanvasText; }
-    .menu { border: 1px solid CanvasText; }
+    .menu-face { border: 1px solid CanvasText; }
   }
   @media (prefers-reduced-motion: reduce) {
     .switch::before { transition: none; }
+    /* 不翻不转,只很快地淡入淡出 */
+    .menu { opacity: 0; transition-property: opacity, display, overlay; transition-duration: .1s; transition-behavior: allow-discrete; }
+    .menu:popover-open { opacity: 1; }
+    @starting-style { .menu:popover-open { opacity: 0; } }
   }
 }

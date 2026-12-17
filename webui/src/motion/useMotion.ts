@@ -8,6 +8,7 @@ import { thumbnailUrl } from '../api'
 import { ordered } from '../composables/useQueue'
 import { useStatus } from '../composables/useStatus'
 import { look, mini, song, stopRewind, type Look } from './glide'
+import { lookEnd, lookStart } from './menu/stage'
 import { calm, phone, pip, setHost, stop } from './play'
 import { enter, leavePage, stopArriving } from './turn'
 
@@ -55,6 +56,8 @@ export function useMotion(app: Ref<HTMLElement | null>, page: () => string) {
     const before = last
     last = next
     const el = app.value
+    // 菜单开着时整页可能正退在后面:量之前先摆正
+    lookStart()
     if (!el || !before || quiet || calm.matches || document.hidden) return settle()
     if (!before.ready && next.page === 'now') {
       // 开场时服务器还没回话,翻进来的是空的:现在内容到了,再翻进来一次
@@ -82,6 +85,7 @@ export function useMotion(app: Ref<HTMLElement | null>, page: () => string) {
     arrive = null
     was = null
   }, { flush: 'post' })
+  watch(key, lookEnd, { flush: 'post' })
 
   // ---- 打开、离开、回来 ----
   const hold = (on: boolean) => app.value?.toggleAttribute('data-wait', on)
