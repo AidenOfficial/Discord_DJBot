@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 import base64
 
 from constants import tr_cli as tr
-from media import artwork, failure
+from media import artwork, bilibili, failure
 import variables as var
 from media.item import BaseItem, item_builders, item_loaders, item_id_generators, ValidationFailedError, \
     PreparationFailedError, BlockedHereError, validation_guild
@@ -402,6 +402,7 @@ class URLItem(BaseItem):
             download_succeed = False
             reason = 'network'
             failed_clients = set()
+            direct = bilibili.Download(base_path, self._ydl_progress_hook)
             for i in range(attempts):
                 self.log.info("bot: download attempts %d / %d" % (i + 1, attempts))
                 client = None
@@ -413,14 +414,21 @@ class URLItem(BaseItem):
                         alt_opts = dict(ydl_opts, extractor_args={'youtube': {'player_client': [client]}})
                         with youtube_dl.YoutubeDL(alt_opts) as alt:
                             info = alt.extract_info(self.url)
-                    elif info is not None:
-                        # 复用校验时读到的信息直接下载(等同 yt-dlp --load-info-json),
-                        # 省掉第二次读取:实测 B 站从 4.7 秒缩到 0.7 秒开始收到数据
-                        for c in self._info_cookies:
-                            ydl.cookiejar.set_cookie(c)
-                        info = ydl.process_ie_result(info, download=True)
                     else:
-                        info = ydl.extract_info(self.url)  # 重试时重新读取,拿新的直链
+                        if info is not None:
+                            # 复用校验时读到的信息直接下载(等同 yt-dlp --load-info-json),
+                            # 省掉第二次读取:实测 B 站从 4.7 秒缩到 0.7 秒开始收到数据
+                            for c in self._info_cookies:
+                                ydl.cookiejar.set_cookie(c)
+                        elif self._is_bilibili():
+                            info = ydl.extract_info(self.url, download=False)  # 先看给的是什么地址
+                        if bilibili.handles(info):
+                            direct.run(info)
+                        elif info is not None:
+                            direct.abandon()
+                            info = ydl.process_ie_result(info, download=True)
+                        else:
+                            info = ydl.extract_info(self.url)  # 重试时重新读取,拿新的直链
                     artwork.ensure(self, info)
                     self._normalize_download_path(info, base_path)
                     if not self._download_abort and not os.path.exists(base_path):
@@ -440,7 +448,9 @@ class URLItem(BaseItem):
                         self.log.error("bot: download aborted: %s", self._download_abort)
                         reason = self._abort_reason
                         break
-                    if isinstance(e, youtube_dl.utils.YoutubeDLError):
+                    if isinstance(e, bilibili.DownloadFailed):
+                        reason = e.reason
+                    elif isinstance(e, youtube_dl.utils.YoutubeDLError):
                         reason = failure.classify(str(e), default='network')
                     else:
                         reason = 'error'
@@ -512,6 +522,10 @@ class URLItem(BaseItem):
             os.remove(base_path)
         except OSError:
             pass
+
+    def _is_bilibili(self):
+        host = (urlparse(self.url).hostname or '').lower()
+        return host in ('bilibili.com', 'b23.tv') or host.endswith('.bilibili.com')
 
     def _is_youtube(self):
         host = (urlparse(self.url).hostname or '').lower()

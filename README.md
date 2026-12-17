@@ -333,7 +333,7 @@ npm run build   # writes the production build to webui/dist
 
 ## Acknowledgements
 
-This project is based on [botamusique](https://github.com/azlux/botamusique) by Azlux and its contributors, including @TerryGeng and @mertkutay, by way of [Mumble-DJBot](https://github.com/AidenOfficial/Mumble-DJBot). It builds on [discord.py](https://github.com/Rapptz/discord.py), [yt-dlp], [spotDL], [SponsorBlock], [BilibiliSponsorBlock] and [OpenCC](https://github.com/BYVoid/OpenCC).
+This project is based on [botamusique](https://github.com/azlux/botamusique) by Azlux and its contributors, including @TerryGeng and @mertkutay, by way of [Mumble-DJBot](https://github.com/AidenOfficial/Mumble-DJBot). It builds on [discord.py](https://github.com/Rapptz/discord.py), [yt-dlp], [spotDL], [SponsorBlock], [BilibiliSponsorBlock] and [OpenCC](https://github.com/BYVoid/OpenCC). Downloading from several Bilibili servers at once follows the approach of [Bilibili-thread-ripper](https://github.com/MrTangLuyao/Bilibili-thread-ripper) (MIT).
 
 ## License
 

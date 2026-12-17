@@ -333,7 +333,7 @@ npm run build   # 生产构建输出到 webui/dist
 
 ## 致谢
 
-本项目经由 [Mumble-DJBot](https://github.com/AidenOfficial/Mumble-DJBot) 基于 Azlux 及 @TerryGeng、@mertkutay 等贡献者开发的 [botamusique](https://github.com/azlux/botamusique)，并使用了 [discord.py](https://github.com/Rapptz/discord.py)、[yt-dlp]、[spotDL]、[SponsorBlock]、[BilibiliSponsorBlock] 与 [OpenCC](https://github.com/BYVoid/OpenCC)。
+本项目经由 [Mumble-DJBot](https://github.com/AidenOfficial/Mumble-DJBot) 基于 Azlux 及 @TerryGeng、@mertkutay 等贡献者开发的 [botamusique](https://github.com/azlux/botamusique)，并使用了 [discord.py](https://github.com/Rapptz/discord.py)、[yt-dlp]、[spotDL]、[SponsorBlock]、[BilibiliSponsorBlock] 与 [OpenCC](https://github.com/BYVoid/OpenCC)。同时从多个 B 站服务器下载的做法来自 [Bilibili-thread-ripper](https://github.com/MrTangLuyao/Bilibili-thread-ripper)（MIT）。
 
 ## 许可证
 
