@@ -393,25 +393,46 @@ export interface LibraryInfo {
   scope?: LibraryScope
 }
 
-export interface LibraryQuery {
+export interface LibraryFilter {
   /** 逗号分隔的 file / url / radio */
   type: string
   /** 逗号分隔,全部命中 */
   tags: string
   /** 空格分隔,全部命中 */
   keywords: string
+}
+
+export interface LibraryQuery extends LibraryFilter {
   page: number
+  /** LibraryArtist.key:只要这位歌手的 */
+  artist?: string
+  /** 只要没有歌手的 */
+  uncategorised?: boolean
 }
 
 export interface LibraryPage {
   items: LibraryItem[]
+  total: number
   total_pages: number
   active_page: number
 }
 
+export interface LibraryArtist {
+  key: string
+  name: string
+  count: number
+}
+
+/** keywords 在这里找的是歌手名(任意一种写法) */
+export interface LibraryArtists {
+  artists: LibraryArtist[]
+  uncategorised: number
+}
+
 export const fetchLibraryInfo = () => getJson<LibraryInfo>('/api/library/info')
 export const queryLibrary = (q: LibraryQuery) => postJson<LibraryPage>('/api/library/query', q)
-export const enqueueLibraryItem = (id: string, mode: 'append' | 'next') =>
+export const queryLibraryArtists = (q: LibraryFilter) => postJson<LibraryArtists>('/api/library/artists', q)
+export const enqueueLibraryItem =(id: string, mode: 'append' | 'next') =>
   postJson<{ ok: boolean }>('/api/library/enqueue', { id, mode })
 
 // ---- 缓存管理 -----------------------------------------------------------

@@ -70,7 +70,7 @@ It is the Discord port of [Mumble-DJBot](https://github.com/AidenOfficial/Mumble
 
 - **Now Playing:** high-resolution album artwork and the official song title (looked up on NetEase Cloud Music, iTunes and Deezer, with Shazam as a fallback), a draggable progress bar, and a preparation panel with the estimated start time.
 - **Queue:** drag-and-drop reordering, plus unified search across YouTube and Bilibili.
-- **Library:** search local music files and saved songs, and filter them by type or tag.
+- **Library:** browse local music files and saved songs by artist, search them, and filter them by type or tag.
 - **Cache:** storage use and play counts; frequently played tracks can be pinned or saved to the library.
 - **Statistics:** most played tracks, top requesters, busiest hours and most skipped tracks.
 - **Discord Activity:** the same panel opens inside Discord from the voice channel (see [Discord Activity](#discord-activity)).
