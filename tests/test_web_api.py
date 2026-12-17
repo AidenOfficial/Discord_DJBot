@@ -261,6 +261,24 @@ class WebApiTestCase(unittest.TestCase):
             # 有高清图就算有封面
             self.assertTrue(self.client.get('/api/status').get_json()['current']['has_thumbnail'])
 
+    def test_thumbnail_without_library_row_uses_stored_file(self):
+        # 曲库清空后歌单、播放记录里的歌只剩 artwork 目录里的封面
+        from io import BytesIO
+        from PIL import Image
+        var.cache = FakeCache()
+        with tempfile.TemporaryDirectory() as tmp:
+            var.config.set('bot', 'artwork_folder', tmp)
+            Image.new('RGB', (640, 360), 'red').save(os.path.join(tmp, 'gone01.jpg'), format='JPEG')
+            rv = self.client.get('/api/thumbnail/gone01?size=small')
+            self.assertEqual(200, rv.status_code)
+            self.assertEqual('image/jpeg', rv.mimetype)
+            with Image.open(BytesIO(rv.data)) as im:
+                self.assertLessEqual(max(im.size), 100)
+            rv = self.client.get('/api/thumbnail/gone01?v=album')
+            self.assertEqual(200, rv.status_code)
+            rv.close()
+            self.assertEqual(404, self.client.get('/api/thumbnail/other01?size=small').status_code)
+
     def test_thumbnail_rejects_path_traversal(self):
         with tempfile.TemporaryDirectory() as tmp:
             var.config.set('bot', 'artwork_folder', tmp)

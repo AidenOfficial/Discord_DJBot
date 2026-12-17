@@ -14,6 +14,7 @@ import time
 import types
 
 from flask import Blueprint, Response, abort, jsonify, request, send_file
+from PIL import Image
 
 import media.playlist
 import util
@@ -511,11 +512,12 @@ def create_blueprint(requires_auth):
     def api_thumbnail(item_id):
         """条目封面。默认给高清图(media/artwork.py 存的),还没准备好时先给 100px 的
         小图并在后台插队准备;?size=small 只要小图(队列行用)。
-        前端在 URL 里带上 artwork 来源(?v=album),换图后地址就变了,所以可以长期缓存。"""
-        if request.args.get('size') != 'small':
-            path = artwork.path_for(item_id)
-            if path and os.path.isfile(path):
-                return send_file(path, mimetype='image/jpeg', max_age=86400, conditional=True)
+        前端在 URL 里带上 artwork 来源(?v=album),换图后地址就变了,所以可以长期缓存。
+        和高清图一样不按服务器限定:编号是链接的哈希,拿得到编号的人本来就看得到这首。"""
+        path = artwork.path_for(item_id)
+        hd = bool(path) and os.path.isfile(path)
+        if hd and request.args.get('size') != 'small':
+            return send_file(path, mimetype='image/jpeg', max_age=86400, conditional=True)
         item = var.cache.get_item_by_id(item_id)
         if item is not None and request.args.get('size') != 'small':
             artwork.ensure(item, urgent=True)
@@ -523,6 +525,13 @@ def create_blueprint(requires_auth):
         else:
             fallback = False
         thumbnail = getattr(item, 'thumbnail', None) if item else None
+        if not thumbnail and hd:
+            # 曲库里删掉的歌,歌单和播放记录还在用它:小图从存着的高清图现缩
+            try:
+                with Image.open(path) as im:
+                    thumbnail = artwork.small_b64(im)
+            except Exception:
+                abort(404)
         if not thumbnail:
             abort(404)
         try:
