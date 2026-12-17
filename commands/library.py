@@ -4,7 +4,7 @@ import sqlite3
 from constants import tr_cli as tr
 import variables as var
 from bot import library_scope
-from database import DatabaseMigration, SettingsDatabase, MusicDatabase
+from database import DatabaseMigration, SettingsDatabase, MusicDatabase, shown_tags
 from media.item import dict_to_item, dicts_to_items
 from media.cache import get_cached_wrapper_from_scrap, get_cached_wrapper_by_id, get_cached_wrappers_by_tags, \
     get_cached_wrapper, discard_everywhere
@@ -12,6 +12,11 @@ from media.cache import get_cached_wrapper_from_scrap, get_cached_wrapper_by_id,
 from . import _shared
 from ._shared import (log, ITEMS_PER_PAGE, send_multi_lines,
                       send_multi_lines_in_channel, send_item_added_message)
+
+
+def _tag_note(tags):
+    shown = shown_tags(tags)
+    return " (<i>{}</i>)".format(", ".join(shown)) if shown else ""
 
 
 def cmd_play_tags(bot, user, text, command, parameter):
@@ -28,7 +33,7 @@ def cmd_play_tags(bot, user, text, command, parameter):
     for music_wrapper in music_wrappers:
         count += 1
         log.info("cmd: add to playlist: " + music_wrapper.format_debug_string())
-        msgs.append("<li><b>{}</b> (<i>{}</i>)</li>".format(music_wrapper.item().title, ", ".join(music_wrapper.item().tags)))
+        msgs.append("<li><b>{}</b>{}</li>".format(music_wrapper.item().title, _tag_note(music_wrapper.item().tags)))
 
     if count != 0:
         msgs.append("</ul>")
@@ -140,7 +145,7 @@ def cmd_find_tagged(bot, user, text, command, parameter):
         count += 1
         if count > ITEMS_PER_PAGE:
             break
-        msgs.append("<li><b>{:d}</b> - <b>{}</b> (<i>{}</i>)</li>".format(i + 1, item.title, ", ".join(item.tags)))
+        msgs.append("<li><b>{:d}</b> - <b>{}</b>{}</li>".format(i + 1, item.title, _tag_note(item.tags)))
 
     if count != 0:
         msgs.append("</ul>")
@@ -181,10 +186,7 @@ def cmd_search_library(bot, user, text, command, parameter):
                 count += 1
                 if count > ITEMS_PER_PAGE:
                     break
-                if len(item.tags) > 0:
-                    msgs.append("<li><b>{:d}</b> - [{}] <b>{}</b> (<i>{}</i>)</li>".format(count, item.display_type(), item.title, ", ".join(item.tags)))
-                else:
-                    msgs.append("<li><b>{:d}</b> - [{}] <b>{}</b> </li>".format(count, item.display_type(), item.title))
+                msgs.append("<li><b>{:d}</b> - [{}] <b>{}</b>{}</li>".format(count, item.display_type(), item.title, _tag_note(item.tags)))
 
             if count != 0:
                 msgs.append("</ul>")

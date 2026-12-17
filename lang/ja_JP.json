@@ -166,6 +166,7 @@
         "table_title": "タイトル",
         "table_uploader": "投稿者",
         "table_website": "サイト",
+        "tag_recent_added": "最近入れた曲",
         "unbind_success": "Discord アカウントと Web の連携を解除したよ。",
         "unknown_mode": "「{mode}」っていう再生モードはないよ。使えるのは <i>1</i>/<i>one-shot</i>、<i>2</i>/<i>repeat</i>、<i>3</i>/<i>random</i>、<i>4</i>/<i>autoplay</i>。",
         "unknown_title": "タイトルなし",

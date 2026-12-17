@@ -156,6 +156,7 @@ export const en = {
   'lib.filter': 'Filter the library',
   'lib.allTags': 'All tags',
   'lib.tagFilter': 'Filter by tag',
+  'lib.tagRecentAdded': 'Just added',
   'lib.typeFilter': 'Filter by type',
   'lib.allTypes': 'All types',
   'lib.empty': 'Looked everywhere, nothing here (TωT)',

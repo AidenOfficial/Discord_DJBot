@@ -179,8 +179,12 @@ async function addAll() {
 }
 
 const titleOf = (it: LibraryItem) => it.title || it.path
+// bot 自动打的标签(database.manage_special_tags):行里不显示,筛选菜单里用译名
+const RECENT_TAG = 'recent added'
+const tagName = (tag: string) => (tag === RECENT_TAG ? t('lib.tagRecentAdded') : tag)
 const subtitle = (it: LibraryItem) =>
-  [it.artist || typeLabel(it.type), ...it.tags.slice(0, 3)].filter(Boolean).join(t('common.comma'))
+  [it.artist || typeLabel(it.type), ...it.tags.filter((tag) => tag !== RECENT_TAG).slice(0, 3)]
+    .filter(Boolean).join(t('common.comma'))
 
 function onMenu(e: MouseEvent, it: LibraryItem) {
   openMenu(e, [
@@ -205,16 +209,17 @@ function setFilter(type: string, tag: string) {
 const typeName = (k: string) => (k ? typeLabel(k) : t('lib.allTypes'))
 function openFilter(e: MouseEvent) {
   const tagItems = (): MenuItem[] => ['', ...tags.value].map((tag) => ({
-    label: tag || t('lib.allTags'), checked: tagFilter.value === tag, run: () => setFilter(typeFilter.value, tag),
+    label: tag ? tagName(tag) : t('lib.allTags'), checked: tagFilter.value === tag, run: () => setFilter(typeFilter.value, tag),
   }))
   openMenu(e, [
     ...['', 'file', 'url', 'radio'].map((k): MenuItem => ({
       label: typeName(k), checked: typeFilter.value === k, run: () => setFilter(k, tagFilter.value),
     })),
-    ...(tags.value.length ? [{ label: t('lib.tagFilter'), icon: 'tag', note: tagFilter.value, run: tagItems }] : []),
+    ...(tags.value.length ? [{ label: t('lib.tagFilter'), icon: 'tag', note: tagFilter.value && tagName(tagFilter.value), run: tagItems }] : []),
   ])
 }
-const filtered = computed(() => [typeFilter.value && typeLabel(typeFilter.value), tagFilter.value].filter(Boolean).join(t('common.comma')))
+const filtered = computed(() => [typeFilter.value && typeLabel(typeFilter.value), tagFilter.value && tagName(tagFilter.value)]
+  .filter(Boolean).join(t('common.comma')))
 </script>
 
 <template>

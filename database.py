@@ -8,6 +8,13 @@ import logging
 
 log = logging.getLogger("bot")
 
+#: 一天内进曲库的歌 bot 自动打上的标签(manage_special_tags)。能按它点歌,但不当成用户的标签给人看
+RECENT_TAG = 'recent added'
+
+
+def shown_tags(tags):
+    return [tag for tag in tags if tag != RECENT_TAG]
+
 
 class DatabaseError(Exception):
     pass
@@ -742,10 +749,11 @@ class MusicDatabase:
     def manage_special_tags(self):
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
-        cursor.execute("UPDATE music SET tags=REPLACE(tags, 'recent added,', '') WHERE tags LIKE '%recent added,%' "
-                       "AND create_at <= DATETIME('now', '-1 day') AND id != 'info'")
-        cursor.execute("UPDATE music SET tags=tags||'recent added,' WHERE tags NOT LIKE '%recent added,%' "
-                       "AND create_at > DATETIME('now', '-1 day') AND id != 'info'")
+        tag, like = RECENT_TAG + ',', f'%{RECENT_TAG},%'
+        cursor.execute("UPDATE music SET tags=REPLACE(tags, ?, '') WHERE tags LIKE ? "
+                       "AND create_at <= DATETIME('now', '-1 day') AND id != 'info'", (tag, like))
+        cursor.execute("UPDATE music SET tags=tags||? WHERE tags NOT LIKE ? "
+                       "AND create_at > DATETIME('now', '-1 day') AND id != 'info'", (tag, like))
         conn.commit()
         conn.close()
 

@@ -8,7 +8,7 @@ import logging
 import variables as var
 from bot import library_scope
 from constants import tr_cli as tr
-from database import Condition
+from database import RECENT_TAG, Condition
 
 log = logging.getLogger("bot")
 
@@ -77,9 +77,11 @@ def _tag(bot, ctx, current):
     prefix = f"{head}," if head else ''
     out = []
     for tag in sorted(var.music_db.query_all_tags(library_scope.scoped_guild(bot.guild_id))):
-        if _matches(last, tag):
+        # 自动打的"最近加的"照样能选,只是显示成译名
+        name = tr('tag_recent_added') if tag == RECENT_TAG else tag
+        if _matches(last, tag, name):
             value = f"{prefix}{tag}"
-            out.append((value, value))
+            out.append((f"{prefix}{name}", value))
         if len(out) >= LIMIT:
             break
     return out

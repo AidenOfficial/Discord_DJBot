@@ -143,6 +143,7 @@ export const ja: Record<Key, Msg> = {
   'lib.filter': 'ライブラリを絞り込み',
   'lib.allTags': 'すべてのタグ',
   'lib.tagFilter': 'タグで絞り込み',
+  'lib.tagRecentAdded': '最近入れた曲',
   'lib.typeFilter': '種類で絞り込み',
   'lib.allTypes': 'すべての種類',
   'lib.empty': '探したけど、なかった (TωT)',

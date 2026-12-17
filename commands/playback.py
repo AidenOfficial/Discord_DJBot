@@ -8,6 +8,7 @@ from constants import tr_cli as tr
 import util
 import variables as var
 from bot.now_playing import mode_label
+from database import shown_tags
 from media import lyrics
 
 from ._shared import send_multi_lines
@@ -212,8 +213,8 @@ def cmd_queue(bot, user, text, command, parameter):
         msgs = [tr('queue_contents')]
         for i, music in enumerate(bot.playlist):
             tags = ''
-            if len(music.item().tags) > 0:
-                tags = "<sup>{}</sup>".format(", ".join(music.item().tags))
+            if shown := shown_tags(music.item().tags):
+                tags = "<sup>{}</sup>".format(", ".join(shown))
             if i == bot.playlist.current_index:
                 newline = "<b style='color:orange'>{} ({}) {} </b> {}".format(i + 1, music.display_type(),
                                                                               music.format_title(), tags)

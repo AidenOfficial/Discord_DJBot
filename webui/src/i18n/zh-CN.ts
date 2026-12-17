@@ -143,6 +143,7 @@ export const zhCN: Record<Key, Msg> = {
   'lib.filter': '筛选曲库',
   'lib.allTags': '全部标签',
   'lib.tagFilter': '按标签筛选',
+  'lib.tagRecentAdded': '最近加的',
   'lib.typeFilter': '按类型筛选',
   'lib.allTypes': '全部类型',
   'lib.empty': '翻遍曲库也没有 (TωT)',
