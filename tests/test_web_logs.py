@@ -144,6 +144,33 @@ class InstallTest(unittest.TestCase):
             bot_logger.handlers = []
             logbuffer.buffer = saved_buffer
 
+    def test_automatic_reconnects_are_warnings_and_real_errors_stay(self):
+        root = logging.getLogger()
+        saved_root, saved_buffer = root.handlers[:], logbuffer.buffer
+        bot_logger = logging.getLogger('test-install-bot')
+        logbuffer.buffer = logbuffer.LogBuffer()
+        root.handlers = []
+        shard, voice = logging.getLogger('discord.shard'), logging.getLogger('discord.voice_state')
+        try:
+            logbuffer.install(bot_logger)
+            try:
+                raise OSError('closed with 1006')
+            except OSError as e:
+                shard.error('Attempting a reconnect for shard ID %s in %.2fs', 0, 1.43, exc_info=e)
+                voice.exception('Disconnected from voice... Reconnecting in %.2fs.', 1.93)
+                voice.exception('Failed to connect to voice... Retrying in %ss...', 1.0)
+                voice.exception('Error connecting to voice... disconnecting')
+            logging.getLogger('discord.client').error('Ignoring exception in %s', 'on_ready')
+            entries = logbuffer.buffer.query()['entries']
+            self.assertEqual([e['level'] for e in entries], ['WARNING', 'WARNING', 'WARNING', 'ERROR', 'ERROR'])
+            self.assertIn('closed with 1006', entries[0]['exc'])
+        finally:
+            root.handlers = saved_root
+            bot_logger.handlers = []
+            logbuffer.buffer = saved_buffer
+            for name in logbuffer._ReconnectFilter.MESSAGES:
+                logging.getLogger(name).filters.clear()
+
 
 class DebugToggleTest(unittest.TestCase):
     def test_debug_on_and_off_restores_level(self):
