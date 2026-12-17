@@ -222,7 +222,7 @@ def cmd_rb_query(bot, user, text, command, parameter):
         msg += '\n<table><tr><th>ID</th><th>Station Name</th><th>Genre</th><th>Codec/Bitrate</th><th>Country</th></tr>'
         if not rb_stations:
             log.debug(f"cmd: No matches found for rbquery {parameter}")
-            bot.send_msg(f"Radio-Browser found no matches for {parameter}", text)
+            bot.send_msg(f"No stations found for {parameter} (TωT)", text)
         else:
             for s in rb_stations:
                 station_id = s['stationuuid']
@@ -239,7 +239,7 @@ def cmd_rb_query(bot, user, text, command, parameter):
             # Shorten message if message too long (stage I)
             else:
                 log.debug('Result too long stage I')
-                msg = tr('rb_query_result') + ' (shortened L1)'
+                msg = tr('rb_query_result')
                 msg += '\n<table><tr><th>ID</th><th>Station Name</th></tr>'
                 for s in rb_stations:
                     station_id = s['stationuuid']
@@ -251,7 +251,7 @@ def cmd_rb_query(bot, user, text, command, parameter):
                 # Shorten message if message too long (stage II)
                 else:
                     log.debug('Result too long stage II')
-                    msg = tr('rb_query_result') + ' (shortened L2)'
+                    msg = tr('rb_query_result') + ' '
                     msg += 'ID - Station Name'
                     for s in rb_stations:
                         station_id = s['stationuuid']
@@ -261,7 +261,7 @@ def cmd_rb_query(bot, user, text, command, parameter):
                         bot.send_msg(msg, text)
                     # Message still too long
                     else:
-                        bot.send_msg('Query result too long to post (> 5000 characters), please try another query.', text)
+                        bot.send_msg('Way too many stations to list. Try a longer name.', text)
 
 
 def cmd_rb_play(bot, user, text, command, parameter):
@@ -281,7 +281,7 @@ def cmd_rb_play(bot, user, text, command, parameter):
         genre = rstation[0]['tags']
         homepage = rstation[0]['homepage']
         url = rstation[0]['url']
-        msg = 'Radio station added to playlist:'
+        msg = 'Queued this station:'
 
         msg += '<table><tr><th>ID</th><th>Station Name</th><th>Genre</th><th>Codec/Bitrate</th><th>Country</th><th>Homepage</th></tr>' + \
                f"<tr><td>{parameter}</td><td>{stationname}</td><td>{genre}</td><td>{codec}/{bitrate}</td><td>{country}</td><td>{homepage}</td></tr></table>"
@@ -295,7 +295,7 @@ def cmd_rb_play(bot, user, text, command, parameter):
             bot.async_download_next()
         else:
             log.info('cmd: No playable url found.')
-            msg += "No playable url found for this station, please try another station."
+            msg += "This station has nothing to play. Try another one."
             bot.send_msg(msg, text)
 
 

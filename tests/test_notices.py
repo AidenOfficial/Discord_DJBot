@@ -57,7 +57,7 @@ class EveryDropIsReportedTest(SharedCacheBase):
         s.wait_for_ready = True
         s.run(1)
         self.assert_told(s, 'A', 'rate_limited')
-        self.assertIn('turning the bot away', s.messages[0])
+        self.assertIn('the bot comes by too often', s.messages[0])
 
     def test_failed_without_a_known_reason(self):
         s = self.session('AB')

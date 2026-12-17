@@ -314,8 +314,8 @@ def default_entry_point():
     """开了 Activity、Discord 上又还没有入口命令时登记的那条(在 Developer Portal 里也能改)。"""
     return {
         'name': 'launch',
-        'description': 'Open the DJ Bot control panel',
-        'description_localizations': {'zh-CN': '打开 DJ Bot 控制面板', 'ja': 'DJ Bot のコントロールパネルを開く'},
+        'description': 'Open the panel and pick some music',
+        'description_localizations': {'zh-CN': '打开控制面板，点几首歌', 'ja': 'コントロールパネルを開いて曲を入れる'},
         'type': ENTRY_POINT_TYPE,
         'handler': ENTRY_POINT_HANDLER_DISCORD,
         'integration_types': [0],   # 装在服务器里
@@ -347,9 +347,9 @@ def _desc(text_by_locale, default_locale='en'):
 # =========================================================================
 
 #: 交互来自还没准备好的服务器时的回复
-STARTING_REPLY = "The bot is still starting, try again in a moment."
+STARTING_REPLY = "Still waking up (˘ω˘)zzz Try again in a moment."
 #: 没有 Hub 帮忙建会话时(测试 / 单独用连接层),没有会话的服务器里的交互;私信里的交互
-HOME_ONLY_REPLY = "This bot only works in its home server for now."
+HOME_ONLY_REPLY = "I only play in my home server for now."
 #: 交互来自刚要建会话的服务器时,最多等它准备好多久(秒)
 SESSION_WAIT = 1.5
 
@@ -874,9 +874,9 @@ class DiscordClient:
         log.error("discord: slash command error: %s", error, exc_info=error)
         try:
             if interaction.response.is_done():
-                await interaction.followup.send("Something went wrong.", ephemeral=True)
+                await interaction.followup.send("That didn't work. Try again.", ephemeral=True)
             else:
-                await interaction.response.send_message("Something went wrong.", ephemeral=True)
+                await interaction.response.send_message("That didn't work. Try again.", ephemeral=True)
         except Exception:
             pass
 
@@ -1788,7 +1788,7 @@ class GuildLink:
             except Exception:
                 # 检查不了就拒绝(否则管理员命令 / 封禁会被绕过);命令本身在 bot 里还会再查一遍权限
                 log.exception("discord: precheck for /%s failed", spec.key)
-                refusal = "The bot is busy, please try again in a moment."
+                refusal = "Hands full right now. Try again in a moment."
             if refusal:
                 await interaction.response.send_message(html_to_markdown(refusal)[:2000], ephemeral=True)
                 return

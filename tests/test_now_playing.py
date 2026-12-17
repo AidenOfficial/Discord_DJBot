@@ -160,7 +160,7 @@ class PureTest(_VarCase):
     def test_voice_status_text(self):
         var.playlist = FakePlaylist([FakeItem('a', 'Cherry Candy', artist='Lunak')])
         bot = FakeBot()
-        self.assertEqual(np.voice_status(np.snapshot(bot)), '🎵 Cherry Candy — Lunak')
+        self.assertEqual(np.voice_status(np.snapshot(bot)), '♪ Cherry Candy — Lunak')
         bot.is_pause = True
         self.assertEqual(np.voice_status(np.snapshot(bot)), '⏸ Cherry Candy — Lunak')
         self.assertEqual(np.voice_status(None), '')
@@ -253,7 +253,7 @@ class ControllerTest(_VarCase):
         n.tick(now=100)
         self.assertEqual(len(link.shows), 1)
         self.assertTrue(link.shows[0][1])                   # 第一次:新的一首
-        self.assertEqual(link.statuses, ['🎵 One — A'])
+        self.assertEqual(link.statuses, ['♪ One — A'])
 
         self.bot.playhead = 5
         n.tick(now=105)                                     # 状态没变、没到刷新间隔:不动
@@ -275,7 +275,7 @@ class ControllerTest(_VarCase):
         var.playlist.current_index = 1
         n.tick(now=201)                                     # 换歌
         self.assertTrue(link.shows[-1][1])
-        self.assertEqual(link.statuses[-1], '🎵 Two')
+        self.assertEqual(link.statuses[-1], '♪ Two')
 
         var.playlist = FakePlaylist()
         n.tick(now=202)                                     # 放完了:定格、去掉按钮、清掉频道状态
@@ -293,7 +293,7 @@ class ControllerTest(_VarCase):
         self.bot.thread = None                              # 没暂停,但 ffmpeg 没在跑:还没开始放
         self.np.tick(now=2)
         self.assertEqual(self.link.shows, [])
-        self.assertEqual(self.link.statuses, ['⏸ One — A', '🎵 One — A'])  # 频道状态照常
+        self.assertEqual(self.link.statuses, ['⏸ One — A', '♪ One — A'])  # 频道状态照常
         self.bot.thread = object()
         self.np.tick(now=3)
         self.assertEqual(len(self.link.shows), 1)
@@ -317,10 +317,10 @@ class ControllerTest(_VarCase):
         self.link.my_channel_id = 3
         self.np.tick(now=2)
         self.np.tick(now=3)
-        self.assertEqual(self.link.statuses, ['🎵 One — A'])
+        self.assertEqual(self.link.statuses, ['♪ One — A'])
         self.link.my_channel_id = 4                         # 换了频道:新频道要重新设置
         self.np.tick(now=4)
-        self.assertEqual(self.link.statuses, ['🎵 One — A', '🎵 One — A'])
+        self.assertEqual(self.link.statuses, ['♪ One — A', '♪ One — A'])
 
     def test_poke_refreshes_without_waiting_for_the_poll(self):
         ticks = threading.Event()
