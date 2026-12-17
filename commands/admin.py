@@ -223,7 +223,8 @@ def cmd_help(bot, user, text, command, parameter):
 
 
 def cmd_kill(bot, user, text, command, parameter):
-    bot.pause()
+    # 只是先安静下来,重启后接着放;原来就手动暂停着的,重启后还是暂停
+    bot.pause(bot.pause_reason if bot.is_pause else 'exit')
     if var.hub is not None:
         var.hub.stop()  # 整个进程退出:所有服务器的播放循环都停
     else:

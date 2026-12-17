@@ -384,6 +384,35 @@ class SessionLoadTest(SessionBase):
         self.assertEqual([w.id for w in bot.playlist], ['b', 'c', 'd'])
         self.assertEqual(self.first_song(bot), ('c', 0))
 
+    def test_manual_pause_survives_a_restart(self):
+        def stop_after(pause):
+            bot = self.restart()
+            bot.is_pause, bot.thread, bot.exit = False, None, False
+            pause(bot)
+            bot.save_queue()
+            return self.restart()
+
+        self.saved('repeat', 'abc', 1)
+        paused = stop_after(lambda b: b.pause())
+        self.assertTrue(paused.is_pause)
+        self.assertIsNone(paused.pause_reason)
+        self.assertTrue(paused.wait_for_ready)                     # 有人点播放:还是那一首
+        self.assertFalse(stop_after(lambda b: b.pause('exit')).is_pause)   # /kill
+        self.assertFalse(stop_after(lambda b: b.pause('voice')).is_pause)  # 语音断着的时候重启
+        self.assertFalse(stop_after(lambda b: None).is_pause)
+
+    def test_stopped_by_hand_while_away_stays_stopped_after_hibernation(self):
+        self.saved('repeat', 'abc', 1)
+        var.store.set('777', 'channel.auto_left', json.dumps({'channel': 5, 'present': [], 'resume': True}))
+        bot = self.restart(in_voice=False)
+        bot.thread = None
+        bot.stop()
+        bot.save_queue()
+        woken = self.restart(in_voice=False)
+        woken.link.my_channel_id = 5
+        woken._after_rejoin()
+        self.assertTrue(woken.is_pause)
+
     def test_hibernated_session_resumes_only_what_was_playing(self):
         for resume in (True, False):
             with self.subTest(resume=resume):

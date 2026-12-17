@@ -14,6 +14,9 @@ from media.item import BlockedHereError, SongError, ValidationFailedError, valid
 from . import downloads, library_scope, notices
 from .session_queue import SessionQueue
 
+#: 服务器设置:'1' = 有人手动暂停着,重启后也不自己放
+PAUSED_KEY = 'paused'
+
 
 class PlayerMixin(SessionQueue):
     """Playback half of DJBot: ffmpeg decoding, the send loop,
@@ -743,7 +746,12 @@ class PlayerMixin(SessionQueue):
             if var.config.getboolean('bot', 'save_playlist') \
                     and var.config.get("bot", "save_music_library"):
                 self.log.info("bot: save playlist into database")
-                self.playlist.save()
+                self.save_playback()
+
+    def save_playback(self):
+        """队列和"有人手动暂停着":重启 / 休眠后从这里恢复。"""
+        self.playlist.save()
+        self.save_setting(PAUSED_KEY, '1' if self.is_pause and self.pause_reason is None else '')
 
     def _report_skipped(self, error):
         """播放循环出错、当前曲被跳过:告诉点歌的人。"""
@@ -767,11 +775,12 @@ class PlayerMixin(SessionQueue):
         self._last_playlist_save = now
         if not var.config.getboolean('bot', 'save_playlist', fallback=True):
             return
-        version = (id(self.playlist), self.playlist.version, self.playlist.current_index)
+        version = (id(self.playlist), self.playlist.version, self.playlist.current_index,
+                   self.is_pause, self.pause_reason)
         if version == getattr(self, '_saved_playlist_version', None):
             return
         try:
-            self.playlist.save()
+            self.save_playback()
             self._saved_playlist_version = version
         except Exception:
             self.log.debug("bot: playlist autosave failed", exc_info=True)
