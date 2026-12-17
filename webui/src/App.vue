@@ -14,6 +14,7 @@ import MetroNow from './metro/MetroNow.vue'
 import { embedded } from './activity'
 import { useStatus } from './composables/useStatus'
 import { useGuilds } from './composables/useGuilds'
+import { useMe } from './composables/useMe'
 import { getItem, removeItem, setItem } from './storage'
 import { LOCALES, locale, setLocale, t, type Locale } from './i18n'
 import type { Key } from './i18n/en'
@@ -73,6 +74,11 @@ const VIEW_LABEL: Record<View, Key> = {
 const NEEDS_HEADING: View[] = ['queue', 'search', 'library', 'stats', 'cache']
 const view = ref<View>('home')
 const { noAccess } = useGuilds()
+const { me } = useMe()
+// 缓存页只给能管理缓存的人(后端同一个判断)。两种外壳的导航都用这一份
+const views = computed(() =>
+  (embedded ? EMBED_VIEWS : VIEWS).filter((v) => v !== 'cache' || me.value?.can_manage_cache))
+watch(views, (list) => { if (!list.includes(view.value)) view.value = 'home' })
 
 // ---- Activity:Metro 外壳 ----
 const shell = ref<{ main: HTMLElement | null; focusCurrent: () => void } | null>(null)
@@ -212,7 +218,7 @@ onBeforeUnmount(() => {
   <MetroShell
     v-else-if="embedded"
     ref="shell"
-    :views="EMBED_VIEWS"
+    :views="views"
     :view="view"
     :label="(v: View) => t(VIEW_LABEL[v])"
     :fill="view === 'home' && !noAccess"
@@ -296,7 +302,7 @@ onBeforeUnmount(() => {
         >
           <div ref="navScroller" class="nav-scroller flex min-w-0 flex-1 gap-1 overflow-x-auto p-1">
             <button
-              v-for="v in VIEWS"
+              v-for="v in views"
               :key="v"
               type="button"
               class="shrink-0 cursor-pointer rounded-full border-0 px-3.5 py-1.5 text-xs font-medium whitespace-nowrap"

@@ -877,8 +877,10 @@ def create_blueprint(requires_auth):
         data['jwt_verified'] = data['source'] == 'cloudflare-jwt'
         data['discord'] = var.user_db.discord_link_for(ident.key) if ident.key and var.user_db else None
         data.update(_discord_login_fields(ident))
+        import web_cache
         import web_logs
         data['can_view_logs'] = web_logs.can_view()
+        data['can_manage_cache'] = web_cache.can_manage()
         return data
 
     @api.route('/me', methods=['GET'])

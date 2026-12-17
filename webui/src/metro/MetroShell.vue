@@ -69,13 +69,9 @@ defineExpose({ main, focusCurrent })
 
 // 不支持滚动驱动动画时,用 IntersectionObserver 判断两端还有没有被遮住的视图名
 let edgeObserver: IntersectionObserver | null = null
-onMounted(() => {
-  reveal()
-  placeUnderline()
-  // 第一次放好、让浏览器先算一遍样式,再开过渡:打开时不从 0 滑过来。
-  // 不用 requestAnimationFrame:Activity 在后台时不跑动画帧,过渡就一直开不了
-  void scroller.value?.offsetWidth
-  ulReady.value = true
+function observeItems() {
+  ulResize?.disconnect()
+  edgeObserver?.disconnect()
   // 视图名换语言、字号随框变化、窗口改大小:重新量,不动画也行(过渡会顺带平滑过去)
   if (typeof ResizeObserver !== 'undefined' && scroller.value) {
     ulResize = new ResizeObserver(() => placeUnderline())
@@ -95,7 +91,21 @@ onMounted(() => {
   }, { root: el, threshold: 1, rootMargin: '1px' })
   edgeObserver.observe(first)
   edgeObserver.observe(last)
+}
+onMounted(() => {
+  reveal()
+  placeUnderline()
+  // 第一次放好、让浏览器先算一遍样式,再开过渡:打开时不从 0 滑过来。
+  // 不用 requestAnimationFrame:Activity 在后台时不跑动画帧,过渡就一直开不了
+  void scroller.value?.offsetWidth
+  ulReady.value = true
+  observeItems()
 })
+// 视图名会变多变少(权限要等 /api/me 回来才知道):按钮换了,重新观察、重新放下划线
+watch(() => props.views, () => {
+  placeUnderline()
+  observeItems()
+}, { flush: 'post' })
 onBeforeUnmount(() => {
   edgeObserver?.disconnect()
   ulResize?.disconnect()

@@ -182,6 +182,7 @@ export interface Me {
   jwt_verified?: boolean
   discord: { discord_name: string; linked_at: number } | null
   can_view_logs: boolean
+  can_manage_cache: boolean
   /** 用 Discord 登录时才有 */
   discord_id?: string | null
   discord_username?: string | null

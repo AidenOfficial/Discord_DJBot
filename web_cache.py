@@ -21,10 +21,15 @@ def _item_id():
     return item_id
 
 
-def _owner_only():
-    """缓存是所有服务器共用的:多服务器时只有 bot 主人能看、能改(单服务器旧模式照旧)。"""
+def can_manage():
+    """缓存是所有服务器共用的:多服务器时只有 bot 主人能看、能改(单服务器旧模式照旧)。
+    /api/me 的 can_manage_cache 也用它:前端据此决定显不显示缓存页。"""
     import web_context
-    if web_context.hub() is not None and not web_context.is_owner():
+    return web_context.hub() is None or web_context.is_owner()
+
+
+def _owner_only():
+    if not can_manage():
         abort(403)
 
 
