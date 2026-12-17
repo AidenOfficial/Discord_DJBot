@@ -14,8 +14,13 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import discord  # noqa: E402
 
+import constants  # noqa: E402
 from bot import discord_link as dl  # noqa: E402
 from bot.discord_link import CommandContext, DiscordClient, GuildLink, PCMStream  # noqa: E402
+
+
+def setUpModule():
+    constants.load_lang('en_US')
 
 
 def pcm(value, frames=1):
@@ -735,14 +740,27 @@ class RoutingTest(unittest.TestCase):
     def test_unknown_guilds_are_refused_politely(self):
         stranger = fake_interaction(guild_id=3)
         asyncio.run(self.client._invoke('spec', stranger, {}))
-        stranger.response.send_message.assert_awaited_once_with(dl.HOME_ONLY_REPLY, ephemeral=True)
+        stranger.response.send_message.assert_awaited_once_with(
+            constants.tr_cli('home_server_only'), ephemeral=True)
         del self.client._links[1]                       # 主服务器的会话还没建好
         early = fake_interaction(guild_id=1)
         asyncio.run(self.client._on_panel_button(early, 'skip'))
-        early.response.send_message.assert_awaited_once_with(dl.STARTING_REPLY, ephemeral=True)
+        early.response.send_message.assert_awaited_once_with(constants.tr_cli('bot_starting'), ephemeral=True)
         dm = fake_interaction(guild_id=None)
         asyncio.run(self.client._invoke('spec', dm, {}))
-        dm.response.send_message.assert_awaited_once_with(dl.HOME_ONLY_REPLY, ephemeral=True)
+        dm.response.send_message.assert_awaited_once_with(constants.tr_cli('home_server_only'), ephemeral=True)
+
+    def test_refusals_are_in_the_bots_language(self):
+        self.addCleanup(constants.load_lang, 'en_US')
+        constants.load_lang('zh_CN')
+        stranger = fake_interaction(guild_id=3)
+        asyncio.run(self.client._invoke('spec', stranger, {}))
+        self.assertIn('服务器', stranger.response.send_message.await_args.args[0])
+        broken = fake_interaction(guild_id=1)
+        broken.response.is_done = lambda: False
+        with self.assertLogs('bot', 'ERROR'):
+            asyncio.run(self.client._on_tree_error(broken, RuntimeError('x')))
+        broken.response.send_message.assert_awaited_once_with(constants.tr_cli('command_failed'), ephemeral=True)
 
     def test_gateway_events_go_to_their_guild(self):
         guild = types.SimpleNamespace(id=2)
@@ -791,7 +809,7 @@ class RoutingTest(unittest.TestCase):
         slow = fake_interaction(guild_id=3)
         with mock.patch.object(dl, 'SESSION_WAIT', 0.1):
             asyncio.run(self.client._invoke('spec', slow, {}))
-        slow.response.send_message.assert_awaited_once_with(dl.STARTING_REPLY, ephemeral=True)
+        slow.response.send_message.assert_awaited_once_with(constants.tr_cli('bot_starting'), ephemeral=True)
 
     def test_waits_for_a_session_that_is_still_loading(self):
         self.a.ready = False

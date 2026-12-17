@@ -3,8 +3,11 @@
 import os
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import constants  # noqa: E402
 import util  # noqa: E402
 
 
@@ -109,6 +112,10 @@ class TestCheckExtraConfig:
 
 
 class TestUpgradeExtractors:
+    @pytest.fixture(autouse=True)
+    def _english(self):
+        constants.load_lang('en_US')
+
     @staticmethod
     def _fake_run(returncode=0, stdout='', stderr=''):
         calls = []

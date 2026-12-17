@@ -29,7 +29,7 @@ from constants import tr_cli as tr
 
 from .channels import AUTO_LEFT_KEY, AUTO_REJOIN_KEY, VOICE_KEY
 from .core import DJBot
-from .discord_link import STARTING_REPLY, DiscordClient, GuildLink
+from .discord_link import DiscordClient, GuildLink
 from .executor import KeyedExecutor, Timers
 from .now_playing import NowPlayingTicker
 
@@ -228,7 +228,7 @@ class Hub:
     def _refusal(self, gid):
         """能不能给这个服务器建会话:None = 可以,否则是回给用户的理由。持锁调用。"""
         if self.exit:
-            return STARTING_REPLY
+            return tr('bot_starting')
         if not self._allowed(gid):
             return tr('server_not_allowed')
         client = self.client
@@ -306,7 +306,7 @@ class Hub:
             # 和休眠同一个 key:正在休眠的话等它做完再建
             self.executor.submit((gid, 'session'), self._ensure, gid)
         except RuntimeError:
-            return STARTING_REPLY
+            return tr('bot_starting')
         return None
 
     # =====================================================================

@@ -208,6 +208,10 @@ def cmd_play_radio(bot, user, text, command, parameter):
             bot.send_msg(tr('bad_url'), text)
 
 
+def _table_head(*cells):
+    return '<table><tr>' + ''.join(f'<th>{cell}</th>' for cell in cells) + '</tr>'
+
+
 def cmd_rb_query(bot, user, text, command, parameter):
     log.info('cmd: Querying radio stations')
     if not parameter:
@@ -218,10 +222,11 @@ def cmd_rb_query(bot, user, text, command, parameter):
         rb = RadioBrowser()
         rb_stations = rb.search(name=parameter, name_exact=False)
         msg = tr('rb_query_result')
-        msg += '\n<table><tr><th>ID</th><th>Station Name</th><th>Genre</th><th>Codec/Bitrate</th><th>Country</th></tr>'
+        msg += '\n' + _table_head('ID', tr('table_station'), tr('table_genre'), tr('table_quality'),
+                                  tr('table_country'))
         if not rb_stations:
             log.debug(f"cmd: No matches found for rbquery {parameter}")
-            bot.send_msg(f"No stations found for {parameter} (TωT)", text)
+            bot.send_msg(tr('rb_no_match', query=html.escape(parameter)), text)
         else:
             for s in rb_stations:
                 station_id = s['stationuuid']
@@ -239,7 +244,7 @@ def cmd_rb_query(bot, user, text, command, parameter):
             else:
                 log.debug('Result too long stage I')
                 msg = tr('rb_query_result')
-                msg += '\n<table><tr><th>ID</th><th>Station Name</th></tr>'
+                msg += '\n' + _table_head('ID', tr('table_station'))
                 for s in rb_stations:
                     station_id = s['stationuuid']
                     station_name = s['name']
@@ -250,17 +255,16 @@ def cmd_rb_query(bot, user, text, command, parameter):
                 # Shorten message if message too long (stage II)
                 else:
                     log.debug('Result too long stage II')
-                    msg = tr('rb_query_result') + ' '
-                    msg += 'ID - Station Name'
+                    msg = tr('rb_query_result')
                     for s in rb_stations:
                         station_id = s['stationuuid']
                         station_name = s['name'][:12]
-                        msg += f'{station_id} - {station_name}'
+                        msg += f'<br>{station_id} - {station_name}'
                     if len(msg) <= 5000:
                         bot.send_msg(msg, text)
                     # Message still too long
                     else:
-                        bot.send_msg('Way too many stations to list. Try a longer name.', text)
+                        bot.send_msg(tr('rb_too_many'), text)
 
 
 def cmd_rb_play(bot, user, text, command, parameter):
@@ -280,13 +284,11 @@ def cmd_rb_play(bot, user, text, command, parameter):
         genre = rstation[0]['tags']
         homepage = rstation[0]['homepage']
         url = rstation[0]['url']
-        msg = 'Queued this station:'
-
-        msg += '<table><tr><th>ID</th><th>Station Name</th><th>Genre</th><th>Codec/Bitrate</th><th>Country</th><th>Homepage</th></tr>' + \
-               f"<tr><td>{parameter}</td><td>{stationname}</td><td>{genre}</td><td>{codec}/{bitrate}</td><td>{country}</td><td>{homepage}</td></tr></table>"
-        log.debug(f'cmd: Added station to playlist {stationname}')
-        bot.send_msg(msg, text)
         if url != "-1":
+            msg = tr('rb_added') + _table_head('ID', tr('table_station'), tr('table_genre'), tr('table_quality'),
+                                               tr('table_country'), tr('table_website')) + \
+                f"<tr><td>{parameter}</td><td>{stationname}</td><td>{genre}</td><td>{codec}/{bitrate}</td><td>{country}</td><td>{homepage}</td></tr></table>"
+            bot.send_msg(msg, text)
             log.info('cmd: Found url: ' + url)
             music_wrapper = get_cached_wrapper_from_scrap(type='radio', url=url, name=stationname, user=user)
             bot.playlist.append(music_wrapper)
@@ -294,8 +296,7 @@ def cmd_rb_play(bot, user, text, command, parameter):
             bot.async_download_next()
         else:
             log.info('cmd: No playable url found.')
-            msg += "This station has nothing to play. Try another one."
-            bot.send_msg(msg, text)
+            bot.send_msg(tr('rb_unplayable'), text)
 
 
 YT_SEARCH_LIMIT = 20
@@ -350,7 +351,7 @@ def cmd_yt_search(bot, user, text, command, parameter):
 
 
 def _yt_format_result(results):
-    msg = '<table><tr><th width="10%">Index</th><th>Title</th><th width="20%">Uploader</th></tr>'
+    msg = _table_head(tr('table_number'), tr('table_title'), tr('table_uploader'))
     for index, item in enumerate(results):
         msg += '<tr><td>{index:d}</td><td>{title}</td><td>{uploader}</td></tr>'.format(
             index=index + 1, title=html.escape(item['title']), uploader=html.escape(item['uploader']))
