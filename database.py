@@ -358,13 +358,13 @@ class ArtistTables:
             found = conn.execute(
                 "SELECT m.id, m.type, m.title, CAST(strftime('%s', m.create_at) AS INTEGER), "
                 "json_extract(m.metadata, '$.artist'), json_extract(m.metadata, '$.track'), "
-                "json_extract(m.metadata, '$.uploader'), json_extract(m.metadata, '$.url'), "
+                "json_extract(m.metadata, '$.album'), json_extract(m.metadata, '$.uploader'), json_extract(m.metadata, '$.url'), "
                 "json_extract(m.metadata, '$.duration'), s.source, s.uploader, s.ai_names, s.ai_title, "
                 "COALESCE(s.recognised, 0) FROM music m LEFT JOIN artist_state s ON s.item_id = m.id "
                 "WHERE m.id != 'info' ORDER BY m.create_at, m.id").fetchall()
         finally:
             conn.close()
-        names = ('id', 'type', 'title', 'added_at', 'artist', 'track', 'uploader', 'url', 'duration',
+        names = ('id', 'type', 'title', 'added_at', 'artist', 'track', 'album', 'uploader', 'url', 'duration',
                  'source', 'asked_uploader', 'ai', 'ai_title', 'recognised')
         out = []
         for values in found:

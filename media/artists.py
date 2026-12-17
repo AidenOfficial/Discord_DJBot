@@ -250,7 +250,8 @@ class Classifier:
             tasks += [('lookup', name) for name in wanted.values()]
             tasks += [('recognise', r) for r in rows
                       if not r['recognised'] and r['type'] in artwork.URL_TYPES and (r['added_at'] or 0) < cutoff
-                      and decisions[r['id']].source not in (rules.TAG, rules.RECOGNITION)]
+                      and (decisions[r['id']].source not in (rules.TAG, rules.RECOGNITION)
+                           or artwork.stored_other_version(r['title'], r['track'], r['album']))]
         if artist_ai.enabled():
             asked = {r['id'] for kind, r in tasks if kind != 'lookup'}
             tasks += [('ai', r) for r in open_rows
@@ -296,7 +297,7 @@ class Classifier:
             self._tasks.remove(('lookup', name))
 
     def _recognise(self, row):
-        """以前加的、没走完认歌流程的条目(重启时排着队的会丢),补做一次。"""
+        """以前加的、没走完认歌流程的条目(重启时排着队的会丢),和认成了另一个版本的,补做一次。"""
         try:
             if artwork.recognise_stored(self.db, row['id'], RECOGNISE_TIMEOUT):
                 artwork._throttle('backfill', RECOGNISE_GAP)

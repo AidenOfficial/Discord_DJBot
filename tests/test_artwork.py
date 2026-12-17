@@ -153,6 +153,9 @@ class RegressionTest(unittest.TestCase):
     def test_rerecorded_versions_rejected(self):
         for t in ('I Want It That Way (Reimagined)', 'Let Her Go (Recorded at Deezer, Sao Paulo)'):
             self.assertTrue(artwork.is_variant({'title': t}, 'Some Video'), t)
+        for t in ("You're pitiful (中文版2024)", '晴天（钢琴版 2019年）', '晴天 (女生版)'):
+            self.assertTrue(artwork.is_variant({'title': t}, '[MV] FIESTAR _ You’re pitiful'), t)
+        self.assertFalse(artwork.is_variant({'title': '版图'}, '版图'))
         self.assertFalse(artwork.is_variant({'title': 'Lean On', 'artists': ['Major Lazer', 'DJ Snake']},
                                             'Major Lazer - Lean On'))
 
@@ -577,6 +580,31 @@ class ResolveTest(unittest.TestCase):
         self.assertEqual(['some untitled upload', 'Lemon'], queries)
         self.assertEqual(('album', 'Lemon', '米津玄師'), (item.artwork, item.track, item.artist))
         self.assertEqual('http://catalog.jpg', self.fetched[-1])
+
+    def test_shazam_other_version_gives_only_the_artist(self):
+        for title, heard, album in (
+                ('《那一年我們一起聽的陶喆》天天', '天天 (Live)', 'Soul Power'),
+                ('懷舊經典數位修復~郭富城~對你愛不完~畫質盡量加強版', 'AK Superdance (Remix)', '华星火热一夏'),
+                ('Mariah Carey - Sugar Plum Fairy (Official Audio)', 'Sugar Plum Fairy (Magical Christmas Mix)', '')):
+            with self.subTest(title):
+                item = FakeURLItem()
+                item.title = title
+                self.audio(item)
+                self.heard = {'title': heard, 'artists': ['Singer'], 'album': album,
+                              'image': 'http://shazam/cover.jpg', 'source': 'shazam'}
+                artwork.resolve(item, {'title': title, 'thumbnail': 'http://video.jpg'}, providers=[lambda q: []])
+                self.assertEqual(('video', '', 'Singer', '', 'done'),
+                                 (item.artwork, item.track, item.artist, item.album, item.shazam))
+                self.assertNotIn('http://shazam/cover.jpg', self.fetched)
+
+    def test_shazam_version_named_in_the_title_is_kept(self):
+        item = FakeURLItem()
+        item.title = 'some untitled upload (remix)'
+        self.audio(item)
+        self.heard = {'title': 'Lemon (Remix)', 'artists': ['米津玄师'], 'album': 'STRAY SHEEP',
+                      'image': 'http://shazam/cover.jpg', 'source': 'shazam'}
+        artwork.resolve(item, {'title': item.title, 'thumbnail': 'http://video.jpg'}, providers=[lambda q: []])
+        self.assertEqual(('album', 'Lemon (Remix)'), (item.artwork, item.track))
 
     def test_shazam_nothing_heard(self):
         item = FakeURLItem()

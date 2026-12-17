@@ -215,7 +215,7 @@ _SKIP = re.compile(
 _VARIANT = re.compile(
     r'live|现场|演唱会|cover|翻唱|翻自|原唱|remix|inst\b|instrumental|off vocal|伴奏|karaoke|カラオケ|'
     r'piano|钢琴|guitar|吉他|acoustic|女声|男声|\bdj\b|dj版|demo|试听|片段|sped up|speed up|slowed|'
-    r'\b8d\b|music box|八音盒|オルゴール|纯音乐|版\)|\bmix\b|extended|rework|bootleg|mashup|reimagined|'
+    r'\b8d\b|music box|八音盒|オルゴール|纯音乐|版\s*(?:\d{4}年?)?\s*\)|\bmix\b|extended|rework|bootleg|mashup|reimagined|'
     r're-?recorded|recorded at|\bsessions?\b|unplugged|stripped|orchestral|symphonic|lullaby|8-?bit|'
     r'\bcovers?\b|tribute|\bvs\.?\b', re.I)
 
@@ -744,15 +744,34 @@ def ensure(item, info=None, urgent=False):
         _queue.put((0 if urgent else 1, next(_seq), item))
 
 
+def stored_other_version(title, track, album):
+    """以前把标题没提到的版本存了下来("天天" → "天天 (Live)")。"""
+    return bool(track) and is_variant({'title': track, 'album': album}, title)
+
+
+def _forget_version(item):
+    """存着的是另一个版本:歌名、专辑、封面作废,重新认;歌手是对的,认不出新的就留着。"""
+    if item.type not in URL_TYPES or not stored_other_version(item.title, item.track, item.album):
+        return False
+    item.track, item.album, item.artwork, item.artwork_done, item.shazam = None, '', '', False, ''
+    item.version += 1
+    return True
+
+
 def recognise_stored(db, item_id, timeout):
     """给曲库里没在用的条目补做一次认歌(media/artists.py 逐条调用),排在所有正事后面,等它做完。
-    返回是不是真的做了:已经查过的、正在队列里的(自己会走正常流程)不做。"""
+    认成另一个版本的重认。返回是不是真的做了:已经查过的、正在队列里的(自己会走正常流程)不做。"""
     cache = getattr(var, 'cache', None)
+    in_use = cache.get(item_id) if cache is not None else None
+    if in_use is not None:
+        if _forget_version(in_use):
+            ensure(in_use)
+        return False
     record = db.query_music_by_id(item_id)
-    if not record or (cache is not None and item_id in cache):
+    if not record:
         return False
     item = dict_to_item(record)
-    if _done(item):
+    if not _forget_version(item) and _done(item):
         return False
     finished = threading.Event()
     with _lock:
@@ -967,6 +986,12 @@ def _shazam_step(item, providers=None):
         item.shazam = 'pending'  # 没连上:下次校验(播放)时再试
         return False
     if not found:
+        return False
+    if is_variant(found, item.title):
+        # 认成了标题没提到的现场版 / 混音版:歌手是对的,歌名、专辑和封面不是这一版的
+        item.track, item.artist, item.album = '', found['artists'][0], ''
+        item.version += 1
+        log.info("artwork: Shazam heard another version of %s: %s", item.format_title(), found['title'])
         return False
     meta = {'title': item.title, 'duration': getattr(item, 'duration', 0) or 0,
             'track': found['title'], 'artist': found['artists'][0]}

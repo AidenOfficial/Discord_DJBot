@@ -546,6 +546,23 @@ class ClassifierTest(Base):
                          var.music_db.artists.assignments()['a'])
         self.assertNotIn('a', var.cache)
 
+    def test_another_version_is_recognised_again_once(self):
+        self.add('a', '《那一年我們一起聽的陶喆》天天', artist='陶喆', track='天天 (Live)', shazam='done')
+        self.add('b', '陶喆 - 找自己 (Live)', artist='陶喆', track='找自己 (Live)', shazam='done')
+        self.age()
+        seen = []
+
+        def resolve(item, info):
+            seen.append((item.id, item.artist, item.track, item.artwork))
+            item.track, item.artwork_done = '', True
+
+        thread = artwork.threading.Thread(target=artwork._run, daemon=True)
+        with mock.patch.object(artwork, 'resolve', resolve), mock.patch.object(artwork, 'lookup_enabled', lambda: True):
+            thread.start()
+            self.drain()
+            self.drain(artists.Classifier(var.music_db))
+        self.assertEqual([('a', '陶喆', None, '')], seen)
+        self.assertEqual(('', '陶喆'), tuple(var.music_db.query_music_by_id('a')[k] for k in ('track', 'artist')))
 
     def test_an_unreadable_item_does_not_stop_the_rest(self):
         self.add('a', 'bliss', artwork='video', artwork_done=False)
@@ -578,6 +595,14 @@ class RecogniseStoredTest(Base):
             artwork._save_stored(copy)
         ensure.assert_called_once_with(item)
         self.assertFalse(var.music_db.query_music_by_id('a').get('artist'))
+
+    def test_another_version_in_use_goes_through_the_normal_flow(self):
+        self.add('a', '天天', artist='陶喆', track='天天 (Live)', album='Soul Power', shazam='done')
+        item = var.cache.get_item_by_id('a')
+        with mock.patch.object(artwork, 'ensure') as ensure:
+            self.assertFalse(artwork.recognise_stored(var.music_db, 'a', 1))
+        ensure.assert_called_once_with(item)
+        self.assertEqual(('陶喆', None, '', False), (item.artist, item.track, item.album, artwork._done(item)))
 
     def test_a_deleted_item_is_not_brought_back(self):
         self.add('a', 'bliss')
