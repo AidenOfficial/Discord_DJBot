@@ -3,7 +3,7 @@
 环境变量 ANTHROPIC_API_KEY 有值才启用。发出去的只有标题、频道名和时长,没有用户和服务器的任何信息。
 
 标题是别人写的,当数据看:只接受固定格式的回答,而且每个名字都必须原样出现在那一条的标题
-或频道名里(_grounded),标题里夹带的指令最多让它自己那一条分错。
+或频道名里(_grounded),标题里夹带的指令最多让同一批的几首分错,写不进标题里没有的字。
 """
 
 import json
@@ -93,27 +93,27 @@ def ask(rows, client=None):
         raise Unavailable(f"{type(e).__name__}: {e.message}", permanent=True) from e
     except anthropic.APIError as e:  # 限流、服务端错误、连不上
         raise Unavailable(type(e).__name__) from e
-    if response.stop_reason == 'refusal':
-        if len(rows) > 1:  # 只有某一条的标题有问题:拆开问,别连累其他的
-            half = len(rows) // 2
-            return {**ask(rows[:half], client), **ask(rows[half:], client)}
-        return {rows[0]['id']: []}
-    if response.stop_reason != 'end_turn':
-        raise Unavailable(f"stopped early: {response.stop_reason}")
-    text = next((b.text for b in response.content if b.type == 'text'), '')
-    return parse(text, rows)
+    if response.stop_reason == 'end_turn':
+        text = next((b.text for b in response.content if b.type == 'text'), '')
+        try:
+            return parse(text, rows)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            pass
+    # 拒答、写到一半断了、格式不对:这次已经收费,原样再问多半还是一样,不能留着以后反复问。
+    # 多半只是某一条的标题有问题,拆开问,别连累其他的;单独问还不行就当没有
+    log.info("artists: Claude gave no usable answer for %d titles (%s)", len(rows), response.stop_reason)
+    if len(rows) > 1:
+        half = len(rows) // 2
+        return {**ask(rows[:half], client), **ask(rows[half:], client)}
+    return {rows[0]['id']: []}
 
 
 def parse(text, rows):
-    try:
-        entries = json.loads(text)['entries']
-    except (ValueError, KeyError, TypeError) as e:
-        raise Unavailable("unreadable answer") from e
     out = {}
-    for entry in entries:
-        n = entry.get('n')
+    for entry in json.loads(text)['entries']:
+        n = entry['n']
         if not isinstance(n, int) or not 0 <= n < len(rows):
             continue
         row = rows[n]
-        out[row['id']] = [p.strip() for p in entry.get('performers') or [] if _grounded(p, row)][:5]
+        out[row['id']] = [p.strip() for p in entry['performers'] if _grounded(p, row)][:5]
     return out

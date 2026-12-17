@@ -342,9 +342,16 @@ class AITest(unittest.TestCase):
         client = FakeClient('refusal', [(0, ['蕭煌奇'])], 'refusal')
         self.assertEqual({'a': ['蕭煌奇'], 'b': []}, artist_ai.ask(self.rows, client))
 
-    def test_cut_off_answer_is_retried_later(self):
-        with self.assertRaises(artist_ai.Unavailable):
-            artist_ai.ask(self.rows, FakeClient('max_tokens'))
+    def test_an_unusable_answer_is_not_asked_again_forever(self):
+        # 每问一次都收费:拆开问到单条还不行就当没有
+        client = FakeClient('max_tokens', [(0, ['蕭煌奇'])], 'max_tokens')
+        self.assertEqual({'a': ['蕭煌奇'], 'b': []}, artist_ai.ask(self.rows, client))
+        for text in ('not json', '[]', '{"entries": [1]}', '{"entries": null}', '{"entries": [{"n": 0}]}'):
+            with self.subTest(text):
+                client = FakeClient()
+                client.messages.create = lambda **_: types.SimpleNamespace(stop_reason='end_turn',
+                                                                           content=[FakeBlock(text)])
+                self.assertEqual({'a': [], 'b': []}, artist_ai.ask(self.rows, client))
 
     def sdk(self, status, body):
         """真 SDK,网络那一层换成假的。"""
