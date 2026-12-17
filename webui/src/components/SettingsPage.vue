@@ -13,6 +13,7 @@ import { toast } from '../composables/useToast'
 import { selectedGuild } from '../guild'
 import { t, tParts } from '../i18n'
 import type { Key } from '../i18n/en'
+import { swap } from '../motion/turn'
 import AccountPanel from './AccountPanel.vue'
 import ChannelTreeNode from './ChannelTreeNode.vue'
 import GuildAdminPanel from './GuildAdminPanel.vue'
@@ -22,6 +23,9 @@ const { canManage } = useGuilds()
 const tabs = computed<SettingsTab[]>(() => ['me', 'channel', ...(canManage.value ? ['server' as const] : [])])
 const activeTab = computed<SettingsTab>(() => (tabs.value.includes(settingsTab.value) ? settingsTab.value : 'channel'))
 const TAB_LABEL: Record<SettingsTab, Key> = { me: 'set.tabMe', channel: 'set.tabChannel', server: 'set.tabServer' }
+// 顶栏的头像也能换到"我的",所以看的是哪一组变了,不是哪个按钮点了。这时页面上还是旧的一组
+const pageEl = ref<HTMLElement | null>(null)
+watch(activeTab, () => { void swap(pageEl.value, () => {}) })
 
 const data = ref<ChannelOverview | null>(null)
 const error = ref('')
@@ -158,9 +162,9 @@ const modeHint = computed(() => {
 </script>
 
 <template>
-  <section class="page p-set">
-    <h1>{{ t('set.title') }}</h1>
-    <div class="seg" role="group" :aria-label="t('set.sections')">
+  <section ref="pageEl" class="page p-set">
+    <h1 data-stay>{{ t('set.title') }}</h1>
+    <div data-stay class="seg" role="group" :aria-label="t('set.sections')">
       <button v-for="tb in tabs" :key="tb" type="button" :aria-pressed="tb === activeTab" @click="settingsTab = tb">{{ t(TAB_LABEL[tb]) }}</button>
     </div>
 

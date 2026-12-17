@@ -31,6 +31,7 @@ export function play(kind: Kind, e: Element, frames: Keyframe[], options: Keyfra
   flights.add(f)
   if (kind !== 'turn') host?.toggleAttribute('data-flying', true)
   a.onfinish = () => land(f)
+  return a
 }
 
 /** 停掉某一种(不写 = 全部),东西直接到它该在的地方 */

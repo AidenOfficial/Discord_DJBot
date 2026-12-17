@@ -37,6 +37,7 @@ export function useMotion(app: Ref<HTMLElement | null>, page: () => string) {
 
   // ---- 换页、换歌:更新之前量一次,更新之后播 ----
   const state = () => ({
+    ready: !!status.value,
     page: page(),
     uid: status.value?.current?.uid ?? null,
     order: ordered.value.map((e) => e.item.uid),
@@ -45,7 +46,7 @@ export function useMotion(app: Ref<HTMLElement | null>, page: () => string) {
   let last: State | null = null
   const key = () => {
     const s = state()
-    return `${s.page} ${s.uid} ${s.order.join()}`
+    return `${s.ready} ${s.page} ${s.uid} ${s.order.join()}`
   }
   const onNow = (p: string) => p === 'now' || p === 'lyrics'
 
@@ -55,7 +56,11 @@ export function useMotion(app: Ref<HTMLElement | null>, page: () => string) {
     last = next
     const el = app.value
     if (!el || !before || quiet || calm.matches || document.hidden) return settle()
-    if (next.page !== before.page) {
+    if (!before.ready && next.page === 'now') {
+      // 开场时服务器还没回话,翻进来的是空的:现在内容到了,再翻进来一次
+      settle()
+      arrive = () => enter(el, true)
+    } else if (next.page !== before.page) {
       settle()
       arrive = leavePage(el, {
         card: phone.matches && onNow(next.page) !== onNow(before.page),
