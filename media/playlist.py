@@ -356,10 +356,7 @@ class BasePlaylist(list):
     def load(self):
         store, guild_id = self._store()
         current_index, items = store.load_queue(guild_id)
-        if current_index == -1:
-            return
-
-        if items:
+        if items:  # 指针是 -1 也要恢复:暂停着的时候加的歌还没开始放
             music_wrappers = []
             groups = {}  # 同一组的条目共用一个 dict,和入队时一样
             saved_index = current_index
