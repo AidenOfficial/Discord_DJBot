@@ -11,6 +11,7 @@ from constants import tr_cli as tr
 
 from .channels import ChannelMixin
 from .discord_link import CommandContext
+from .executor import default_timers
 from .limits import guild_max_volume
 from .now_playing import NowPlaying
 from .player import PlayerMixin
@@ -19,6 +20,8 @@ from .player import PlayerMixin
 PLAYBACK_MODES = ("one-shot", "repeat", "single", "random", "autoplay")
 #: 服务器设置里的公告频道(频道 id;'' = 不指定)
 ANNOUNCE_KEY = 'announce_channel'
+#: 离开语音后多久看一次是断线重连还是被踢(要早于跟随检查的防抖:跟随会把被踢的 bot 带回去)
+VOICE_CHECK_SECONDS = 1.0
 
 
 def new_queue(mode):
@@ -293,12 +296,34 @@ class DJBot(PlayerMixin, ChannelMixin):
             if new_channel is not None:
                 self.forget_auto_left()  # 又进语音了(有人 /play、跟随、自动回来):不再等人回来
         if new_channel is None and old_channel is not None and time.time() >= self._leaving_until:
-            # 被人从语音里踢出去了:暂停,别在没人听的情况下继续"播"
+            # 语音断线了,或者被人踢出去了:暂停,别在没人听的情况下继续"播"。
+            # 这时还分不清是哪一种,先当断线,过一会儿再看(_check_voice_lost)
             if not self.is_pause and len(self.playlist) > 0:
                 self.log.info("bot: disconnected from voice, pausing playback")
-                self.pause()
+                self.pause('voice')
+            if self.is_pause and self.pause_reason is not None:
+                self._schedule_voice_check()
+        elif new_channel is not None and self.is_pause and self.pause_reason == 'voice':
+            self.log.info("bot: voice connection is back, resuming playback")
+            self.resume()
         self._humans_in_channel = self.get_user_count_in_channel()
         self.schedule_follow_check()
+
+    def _schedule_voice_check(self):
+        timers = getattr(self, 'timers', None) or default_timers()
+        timers.schedule((self.guild_id or id(self), 'voice'), VOICE_CHECK_SECONDS,
+                        (self.guild_id, 'evt'), self._check_voice_lost)
+
+    def _check_voice_lost(self):
+        """离开语音后隔一会儿看一次:discord.py 还在重连就接着等;不重连了就是被踢出去的
+        (或者连不回来了),之后再进频道也不自己继续放,等人点。"""
+        if getattr(self, 'exit', False) or self.link.my_channel_id is not None or self.pause_reason is None:
+            return
+        if self.link.voice_reconnecting:
+            self._schedule_voice_check()
+            return
+        self.pause_reason = None
+        self.log.info("bot: not reconnecting to voice, playback stays paused")
 
     # =======================
     #         Commands

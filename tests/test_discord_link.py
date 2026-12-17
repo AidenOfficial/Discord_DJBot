@@ -923,6 +923,20 @@ class GuildLinkIsolationTest(unittest.TestCase):
         with mock.patch.object(self.link, '_guild', return_value=None):
             self.assertEqual(self.link.text_channels(), [])
 
+    def test_voice_reconnecting_tells_a_drop_from_a_kick(self):
+        self.link._me_id = 99
+        self.link._users = {}
+        guild = types.SimpleNamespace(voice_client=object())
+        with mock.patch.object(self.link, '_guild', return_value=guild):
+            self.assertTrue(self.link.voice_reconnecting)      # 退出了频道,连接还留着:在重连
+            self.link._users = {99: dl.User(session=99, name='bot', channel_id=5)}
+            self.assertFalse(self.link.voice_reconnecting)     # 就在频道里
+            self.link._users = {}
+            guild.voice_client = None
+            self.assertFalse(self.link.voice_reconnecting)     # 被踢了 / 连不回来了
+        with mock.patch.object(self.link, '_guild', return_value=None):
+            self.assertFalse(self.link.voice_reconnecting)
+
     def test_voice_lost_after_reconnect_is_reported(self):
         moved = []
         self.link.on_self_moved = lambda old, new: moved.append((old, new))

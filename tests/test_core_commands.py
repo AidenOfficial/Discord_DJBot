@@ -348,6 +348,71 @@ class AutoPauseTest(CoreBase):
         self.people(1)
         self.assertTrue(b.is_pause)
 
+    def move(self, channel_id):
+        old, self.bot.link.my_channel_id = self.bot.link.my_channel_id, channel_id
+        self.bot._on_self_moved(old, channel_id)
+
+    def drop(self):
+        """语音断线:discord.py 先退出频道,连接还留着。"""
+        b = self.bot
+        b.timers = mock.Mock()
+        b.link.voice_reconnecting = True
+        self.move(None)
+
+    def test_resumes_after_a_voice_reconnect(self):
+        b = self.bot
+        self.drop()
+        self.assertTrue(b.is_pause)
+        b._check_voice_lost()                                                 # 还在重连:接着等
+        self.assertEqual(b.timers.schedule.call_count, 2)
+        self.move(55)
+        self.assertFalse(b.is_pause)
+        self.assertTrue(b.wait_for_ready)                                     # 还是那一首,从断的地方接着放
+        self.assertEqual(b.playhead, 42.0)
+
+    def test_a_second_drop_while_reconnecting_still_resumes(self):
+        b = self.bot
+        self.drop()
+        self.move(55)
+        self.drop()
+        self.move(55)
+        self.assertFalse(b.is_pause)
+
+    def test_stays_paused_after_being_kicked(self):
+        b = self.bot
+        self.drop()
+        b.link.voice_reconnecting = False                                     # 连接随后被清掉:是被踢的
+        b._check_voice_lost()
+        self.assertEqual(b.timers.schedule.call_count, 1)
+        self.move(55)
+        self.assertTrue(b.is_pause)
+
+    def test_kicked_while_paused_for_being_alone_stays_paused(self):
+        b = self.bot
+        b.pause('idle')
+        self.drop()
+        b.link.voice_reconnecting = False
+        b._check_voice_lost()
+        self.assertIsNone(b.pause_reason)
+
+    def test_manual_pause_stop_or_clear_during_a_drop_wins(self):
+        b = self.bot
+        for action in (b.pause, b.stop, b.clear):
+            b.is_pause, b.pause_reason = False, None
+            b.link.my_channel_id = 55
+            self.drop()
+            action()
+            self.move(55)
+            self.assertTrue(b.is_pause, action.__name__)
+
+    def test_paused_by_hand_before_a_drop_stays_paused(self):
+        b = self.bot
+        b.pause()
+        self.drop()
+        b.timers.schedule.assert_not_called()
+        self.move(55)
+        self.assertTrue(b.is_pause)
+
     def test_pause_mode_waits_for_a_person(self):
         b = self.bot
         var.config.set('bot', 'when_nobody_in_channel', 'pause')

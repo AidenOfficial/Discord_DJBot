@@ -1193,6 +1193,13 @@ class GuildLink:
         return me.channel_id if me is not None else None
 
     @property
+    def voice_reconnecting(self):
+        """不在频道里,但 discord.py 还留着语音连接:它在断线重连(先退出频道,再进来)。
+        被踢出去的也会短暂这样:收到踢出的事件之后,它才异步地清掉连接。"""
+        guild = self._guild()
+        return self.my_channel_id is None and guild is not None and guild.voice_client is not None
+
+    @property
     def channels(self):
         """channel_id -> dict(channel_id/name/parent/position/kind/joinable/afk)。0 = 服务器本身(根)。"""
         return dict(self._channels)
