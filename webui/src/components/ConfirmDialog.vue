@@ -54,36 +54,28 @@ function onClose() {
 <template>
   <dialog
     ref="dlg"
-    class="m-auto w-[min(26rem,calc(100vw-2rem))] rounded-2xl border-0 p-0"
-    :style="{ background: 'var(--c-surface)', color: 'var(--c-text)', boxShadow: 'var(--shadow-2)' }"
+    class="ask"
     :aria-labelledby="titleId"
     :aria-describedby="shown?.title ? descId : undefined"
     @close="onClose"
   >
-    <form method="dialog" class="p-5">
-      <h2 :id="titleId" class="text-base font-semibold leading-snug break-words">{{ shown?.title || shown?.message }}</h2>
-      <p
-        v-if="shown?.title"
-        :id="descId"
-        class="mt-2 text-sm leading-relaxed break-words"
-        :style="{ color: 'var(--c-text-muted)' }"
-      >{{ shown.message }}</p>
-      <div class="mt-5 flex flex-wrap justify-end gap-2">
-        <button
-          ref="cancelBtn"
-          value="cancel"
-          autofocus
-          class="min-h-10 cursor-pointer rounded-full border-0 px-4 text-sm font-medium"
-          :style="{ background: 'var(--c-surface-2)', color: 'var(--c-text)' }"
-        >{{ shown?.cancelLabel || t('common.cancel') }}</button>
-        <button
-          value="confirm"
-          class="min-h-10 cursor-pointer rounded-full border-0 px-4 text-sm font-semibold"
-          :style="shown?.destructive
-            ? { background: 'var(--c-danger)', color: 'var(--c-on-danger)' }
-            : { background: 'var(--c-accent)', color: 'var(--c-on-accent)' }"
-        >{{ shown?.confirmLabel || t('common.confirm') }}</button>
+    <form method="dialog">
+      <h2 :id="titleId">{{ shown?.title || shown?.message }}</h2>
+      <p v-if="shown?.title" :id="descId">{{ shown.message }}</p>
+      <div class="do">
+        <button ref="cancelBtn" value="cancel" autofocus class="btn">{{ shown?.cancelLabel || t('common.cancel') }}</button>
+        <button value="confirm" class="btn btn-main" :class="{ 'is-danger': shown?.destructive }">{{ shown?.confirmLabel || t('common.confirm') }}</button>
       </div>
     </form>
   </dialog>
 </template>
+
+<style scoped>
+.ask { width: min(26rem, calc(100vw - 2rem)); margin: auto; padding: 20px; border: 0; border-radius: var(--menu-r); background: var(--menu); color: var(--ink); box-shadow: 0 10px 34px rgb(0 0 0 / .32); }
+h2 { font-size: 1.0625rem; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+p { margin-top: 8px; color: var(--soft); overflow-wrap: anywhere; }
+.do { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+.is-danger { background: var(--danger); }
+.is-danger:hover { background: color-mix(in oklab, var(--danger) 88%, var(--bg)); }
+@media (forced-colors: active) { .ask { border: 1px solid CanvasText; } }
+</style>

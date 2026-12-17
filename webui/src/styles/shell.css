@@ -1,0 +1,212 @@
+/* 外壳和时间表:左边固定的"正在放"、顶上的页签、按时间排的队列、Discord 小窗。
+   宽屏 → 窄(720-1199,Discord 活动窗口多半在这一档)→ 手机(页签在底部,正在放的是一张黄卡片)→ 小窗(高度 ≤ 300)。
+   黄色只标正在放的那一首。motion/ 里的动画按这里的类名取元素;--p 是播放进度(0-1),由 progress.ts 写。 */
+@layer components {
+  .app { display: grid; grid-template: "side head" 64px "side alerts" auto "side main" minmax(0, 1fr) / var(--side) minmax(0, 1fr); height: 100%; }
+  .main { grid-area: main; min-width: 0; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--soft) transparent; }
+
+  .head { grid-area: head; display: flex; align-items: center; gap: 24px; min-width: 0; padding: 0 var(--pad); border-bottom: 1px solid var(--line); }
+  .tabs { display: flex; align-self: stretch; gap: 2px; margin-inline-start: -14px; }
+  .tabs button { padding: 0 14px; border-block: 3px solid transparent; color: var(--soft); font-size: 1rem; white-space: nowrap; }
+  .tabs button:hover { color: var(--ink); }
+  .tabs .ic { display: none; }
+  .tabs [aria-current] { border-block-end-color: var(--ink); color: var(--ink); font-weight: 600; }
+  .head-end { display: flex; align-items: center; gap: 14px; min-width: 0; margin-inline-start: auto; color: var(--soft); }
+  .ch { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .head-btn { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 200px; height: 40px; color: var(--soft); }
+  .head-btn:hover { color: var(--ink); }
+  .head-btn > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .head-btn .ava { width: 26px; height: 26px; font-size: .8125rem; }
+
+  /* ---- 左边固定的这一栏:在哪一页都能看到、控制正在放的歌 ---- */
+  .side { grid-area: side; display: flex; flex-direction: column; min-height: 0; padding: 28px; overflow-y: auto; background: var(--panel); scrollbar-width: thin; }
+  .side > .cv { width: 100%; max-height: 45vh; }
+  .side .cv-none b { font-size: 1.5rem; }
+  .side h2 { display: -webkit-box; margin-top: 20px; overflow: hidden; font-size: 1.5625rem; font-weight: 700; line-height: 1.25; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow-wrap: anywhere; }
+  .meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; margin-top: 8px; color: var(--soft); }
+  .meta > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .prog { margin-top: 14px; }
+  .prog-t { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; color: var(--soft); font-size: .875rem; font-variant-numeric: tabular-nums; }
+  .ctl { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; }
+  .ctl button { display: grid; place-items: center; width: 46px; height: 46px; font-size: 1.25rem; }
+  .ctl .c-play { width: 60px; height: 60px; border-radius: 50%; background: var(--ink); color: var(--bg); font-size: 1.4375rem; }
+  .c-vol { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
+  .c-vol label { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; }
+  .c-vol .slider { flex: 1; min-width: 0; }
+  .c-vol output { width: 1.8em; font-variant-numeric: tabular-nums; }
+  .c-vol button { display: grid; place-items: center; flex: none; width: 40px; height: 40px; margin-block: -8px; border-radius: var(--btn-r); color: var(--soft); }
+  .c-vol button:is(:hover, [aria-pressed="true"]) { background: var(--raised); color: var(--ink); }
+  .c-vol .c-more { display: none; }
+
+  /* ---- 切歌时封面要从右边的队列走过来:这时左边这一栏盖在上面、不裁切;歌名从封面底下滑出来 ---- */
+  [data-flying] .side { position: relative; z-index: 2; overflow: visible; }
+  [data-flying] .side :is(.prog, .ctl, .c-vol) { position: relative; z-index: 1; }
+  [data-flying] .side > .cv { z-index: 2; pointer-events: none; }
+  [data-flying] .side > .cv[data-ghost] { z-index: 1; }
+  [data-flying] .side .ttl { position: relative; }
+  [data-flying] .head { position: relative; z-index: 1; }
+  .side > .cv, .side .ttl > h2, .side .meta > * { transform-origin: 0 0; }
+  /* 歌一首首往上走时位置由动画交代,不让浏览器自己再补一次滚动 */
+  .on-now .main { overflow-anchor: none; }
+  /* 等第一份数据(或者刚回来等最新的):内容先不露出来,到了再翻进来。用透明度,焦点不会丢 */
+  .app[data-wait] > * { opacity: 0; }
+
+  /* ---- 时间表 ---- */
+  .sched { position: relative; padding: 10px 0 32px; }
+  .slot { position: relative; display: grid; grid-template-columns: 78px auto minmax(0, 1fr) 96px 60px auto; align-items: start; gap: 0 18px; min-height: var(--hgt); padding: 8px 20px 8px var(--pad); }
+  .slot > .cv { width: 46px; }
+  .slot > .cv-none { padding: 4px; }
+  .slot > .cv-none b { font-size: .5625rem; line-height: 1.12; -webkit-line-clamp: 4; line-clamp: 4; }
+  .slot::before { content: ""; position: absolute; inset-block: 0; left: calc(var(--pad) + 78px + 8px); width: 2px; background: var(--line); }
+  .slot.long { background: var(--panel); }
+  .slot.long::before { background: var(--track); }
+  .slot time { font-size: 1.5625rem; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 46px; letter-spacing: -.01em; }
+  .slot .mid { display: grid; align-content: center; align-self: start; min-width: 0; min-height: 46px; }
+  .slot-t { display: -webkit-box; overflow: hidden; font-size: 1rem; font-weight: 600; line-height: 1.35; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
+  .slot-s { overflow: hidden; color: var(--soft); font-size: .875rem; text-overflow: ellipsis; white-space: nowrap; }
+  .slot > .who, .slot .len { min-height: 46px; color: var(--soft); font-size: .875rem; }
+  .slot .len { font-variant-numeric: tabular-nums; line-height: 46px; text-align: end; }
+  .dots { display: grid; place-items: center; width: 44px; height: 46px; color: var(--soft); }
+  .dots:hover { color: var(--ink); }
+  .slot[draggable="true"] { cursor: grab; }
+  .slot.drag { opacity: .4; }
+  .slot.over { outline: 2px solid var(--ink); outline-offset: -2px; }
+  .slot.child time { color: var(--soft); font-size: 1.125rem; }
+  .slot.cur { --chip: var(--now-ink); --chip-ink: var(--now); --focus: var(--now-ink); margin-block-end: 4px; padding-block: 12px 15px; background: var(--now); color: var(--now-ink); }
+  .slot.cur::before { display: none; }
+  .slot.cur::after, .plate::after { content: ""; position: absolute; inset: auto 0 0; height: 5px; background: var(--now-ink); transform: scaleX(var(--p, 0)); transform-origin: 0 0; }
+  .slot.cur :is(.slot-s, .who, .len, .dots) { color: inherit; }
+  .plate { position: absolute; inset-inline: 0; background: var(--now); transform-origin: 0 0; }
+  .slot[data-bare] { background: none; }
+  .slot[data-bare]::after { display: none; }
+  /* 歌单折成的一行:中间那一块就是展开按钮 */
+  .grp { display: grid; align-content: center; width: 100%; min-height: 46px; text-align: start; }
+  .grp .ic { margin-inline-end: 8px; color: var(--soft); font-size: .75rem; transition: rotate .18s; }
+  .grp[aria-expanded="true"] .ic { rotate: 90deg; }
+  .slot.rest { min-height: 52px; }
+  .slot.rest .btn { grid-column: 2 / 4; justify-self: start; }
+  .slot.end { align-items: center; min-height: 64px; }
+  .slot.end::before { bottom: auto; height: 12px; }
+  .slot.end :is(time, p) { color: var(--soft); }
+  .slot.end p { grid-column: 2 / 4; }
+  .end-acts { display: flex; grid-column: 4 / -1; align-items: center; justify-content: end; gap: 6px; }
+  .only-s { display: none; }
+
+  .none { max-width: 620px; padding: 14vh var(--pad) 0; }
+  .none h1 { font-size: 2.5rem; font-weight: 700; line-height: 1.15; }
+  .none p { margin: 12px 0 22px; color: var(--soft); font-size: 1.0625rem; }
+
+  /* 提醒:bot 不在语音里、连不上、某首歌放不了。占自己的位置,不盖住内容 */
+  .alerts { grid-area: alerts; display: grid; gap: 8px; max-height: 40vh; padding: 14px var(--pad) 0; overflow-y: auto; }
+  .alert { display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px 10px 14px; border-radius: var(--btn-r); background: var(--raised); }
+  .alert > :first-child { flex: none; margin-top: .25em; color: var(--danger); }
+  .alerts:not(:has(.alert)) { display: none; }
+  .alert > div { flex: 1; min-width: 0; }
+
+  .toast { position: fixed; bottom: 40px; left: 50%; z-index: 30; max-width: min(92vw, 520px); padding: 10px 16px; overflow: hidden; border-radius: 8px; background: var(--ink); color: var(--bg); text-overflow: ellipsis; white-space: nowrap; pointer-events: none; opacity: 0; translate: -50% 12px; transition: opacity .18s, translate .18s; }
+  .toast.on { opacity: 1; translate: -50% 0; }
+
+  .mini { display: none; }
+
+  @media (min-width: 720px) {
+    .app.idle { grid-template-columns: 0 minmax(0, 1fr); }
+  }
+  @media (min-width: 720px) and (max-width: 1199px) {
+    .app { grid-template-rows: 52px auto minmax(0, 1fr); }
+    .head { gap: 12px; }
+    .side { padding: 18px; }
+    .side h2 { margin-top: 14px; font-size: 1.1875rem; -webkit-line-clamp: 2; line-clamp: 2; }
+    .side > .cv { width: min(100%, calc(100dvh - 372px)); min-width: 130px; }
+    .meta { margin-top: 5px; }
+    .prog { margin-top: 8px; }
+    .ctl { margin-top: 4px; }
+    .ctl button { width: 38px; }
+    .ctl .c-play { width: 52px; height: 52px; }
+    .c-vol { gap: 8px; margin-top: 6px; }
+    .tabs { margin-inline-start: -11px; }
+    .tabs button { padding: 0 11px; }
+    .slot { grid-template-columns: 62px auto minmax(0, 1fr) 70px 52px auto; gap: 0 14px; padding-inline-end: 8px; }
+    .slot::before { left: calc(var(--pad) + 62px + 6px); }
+    .slot time { font-size: 1.3125rem; }
+  }
+  @media (min-width: 720px) and (max-width: 899px) {
+    .head-end .ch, .head-btn .who-n { display: none; }
+    .head-btn:has(.who) { flex: none; }
+  }
+  @media (max-width: 719px) {
+    .app { grid-template: "alerts" auto "main" minmax(0, 1fr) "side" auto "head" auto / minmax(0, 1fr); }
+    .app.on-now { grid-template: "alerts" auto "side" auto "main" minmax(0, 1fr) "head" auto / minmax(0, 1fr); }
+    .head { height: calc(58px + env(safe-area-inset-bottom, 0px)); padding: 0 2px env(safe-area-inset-bottom, 0px); border: 0; border-top: 1px solid var(--line); background: var(--panel); }
+    .head-end { display: none; }
+    .tabs { width: 100%; margin: 0; }
+    .tabs button { display: grid; flex: 1; align-content: center; justify-items: center; gap: 4px; min-width: 0; padding: 0; border-block: 0; border-block-start: 3px solid transparent; font-size: .75rem; }
+    .tabs .ic { display: block; font-size: 1.1875rem; }
+    .tabs [aria-current] { border-block-start-color: var(--ink); }
+    .side { --chip: var(--now-ink); --chip-ink: var(--now); --focus: var(--now-ink); position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0 12px; padding: 8px 8px 8px 12px; overflow: visible; background: var(--now); color: var(--now-ink); }
+    .side::after { content: ""; position: absolute; inset: 0 0 auto; height: 3px; background: var(--now-ink); transform: scaleX(var(--p, 0)); transform-origin: 0 0; }
+    .side > .cv { width: 44px; }
+    .side > .cv-none { padding: 4px; }
+    .side .cv-none b { font-size: .5625rem; }
+    .side h2 { margin: 0; font-size: .9375rem; -webkit-line-clamp: 1; line-clamp: 1; }
+    .side .meta { margin: 0; color: inherit; font-size: .8125rem; }
+    .side :is(.meta, .prog, .c-vol) { display: none; }
+    .side .ttl { display: grid; gap: 1px; min-width: 0; }
+    .ctl { margin: 0; }
+    .ctl :is(.c-prev, .c-mode, .c-fav) { display: none; }
+    .ctl button { width: 44px; height: 44px; }
+    .ctl .c-play { width: 44px; height: 44px; background: none; color: inherit; }
+    .on-now .side { --ink: var(--now-ink); --soft: var(--now-ink); --track: #8A6F10; --raised: rgb(26 22 0 / .12); grid-template-columns: 92px minmax(0, 1fr); gap: 0 16px; padding: 16px var(--pad) 10px; }
+    .on-now .side::after { display: none; }
+    .on-now .side > .cv { width: 92px; }
+    .on-now .side .cv-none b { font-size: .8125rem; }
+    .on-now .side h2 { font-size: 1.375rem; -webkit-line-clamp: 2; line-clamp: 2; }
+    .on-now .side .meta { display: flex; justify-content: flex-start; margin-top: 6px; font-size: .9375rem; }
+    .on-now .side .prog { display: block; grid-column: 1 / -1; margin-top: 8px; }
+    .on-now .side .prog-t { margin-top: -2px; }
+    .on-now .ctl { grid-column: 1 / -1; margin-top: 2px; }
+    .on-now .ctl :is(.c-prev, .c-mode, .c-fav) { display: grid; }
+    .on-now .ctl button { width: 48px; height: 48px; }
+    .on-now .ctl .c-play { width: 56px; height: 56px; background: var(--now-ink); color: var(--now); }
+    .on-now .side .c-vol { display: flex; grid-column: 1 / -1; margin-top: 2px; }
+    .c-vol button { width: 44px; height: 44px; }
+    .c-vol .c-more { display: grid; }
+    .sched { padding-top: 6px; }
+    .slot { grid-template-columns: 56px auto minmax(0, 1fr) auto; gap: 0 12px; padding: 7px 4px 7px var(--pad); }
+    .slot.cur, .slot > .who, .slot > .len { display: none; }
+    .slot time { font-size: 1.25rem; }
+    .slot::before { left: calc(var(--pad) + 56px + 5px); }
+    .slot-t { font-size: .9375rem; -webkit-line-clamp: 1; line-clamp: 1; }
+    .only-s { display: inline; }
+    .end-acts { grid-column: 4; gap: 0; }
+    .none { padding-top: 22vh; }
+    .none h1 { font-size: 2rem; }
+    .alerts { padding: 10px 12px; }
+    .toast { bottom: 134px; }
+  }
+
+  /* ---- 在 Discord 里缩成小窗:只剩正在放的歌。小窗点不了,所以没有按钮 ---- */
+  @media (max-height: 300px) {
+    .app, .app.on-now { display: block; }
+    .app > :not(.mini), .toast { display: none; }
+    .mini { position: relative; display: flex; height: 100%; background: var(--now); color: var(--now-ink); }
+    .idle .mini { background: var(--panel); color: var(--ink); }
+    .mini > .cv { height: 100%; max-width: 55%; border-radius: 0; }
+    .mini .cv-none b { font-size: 1rem; }
+    .mini-b { display: flex; flex: 1; flex-direction: column; min-width: 0; padding: 12px; }
+    .mini-t { display: -webkit-box; overflow: hidden; font-size: 1.25rem; font-weight: 600; line-height: 1.2; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow-wrap: anywhere; }
+    .mini-s { margin-top: 4px; overflow: hidden; font-size: .875rem; text-overflow: ellipsis; white-space: nowrap; }
+    .mini-l { display: -webkit-box; margin-top: auto; padding-top: 6px; overflow: hidden; font-size: 1.0625rem; font-weight: 600; line-height: 1.25; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
+    .mini.sings .mini-t { font-size: 1rem; -webkit-line-clamp: 2; line-clamp: 2; }
+    .mini.sings .mini-s { font-size: .75rem; }
+    .mini-p { flex: none; height: 4px; margin-top: auto; overflow: hidden; background: #8A6F10; }
+    .mini.sings .mini-p { margin-top: 8px; }
+    .mini-p::after { content: ""; display: block; height: 100%; background: var(--now-ink); transform: scaleX(var(--p, 0)); transform-origin: 0 0; }
+  }
+  @media (forced-colors: active) {
+    .slot.cur { outline: 2px solid Highlight; outline-offset: -2px; }
+    :is(.slot.cur, .plate, .side, .mini-p)::after { forced-color-adjust: none; background: Highlight; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .grp .ic, .toast { transition: none; }
+  }
+}

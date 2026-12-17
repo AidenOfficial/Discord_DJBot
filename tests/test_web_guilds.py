@@ -433,16 +433,24 @@ def test_me_flags_match_what_the_owner_pages_answer(env, monkeypatch, user_id, a
 
 
 def test_webui_shows_owner_views_only_to_those_who_can_use_them():
-    # 前端没有单独的测试环境:两种外壳都必须用按 can_manage_cache 过滤过的 views,不能直接用完整清单
+    # 前端没有单独的测试环境:缓存、日志两页的入口只能来自 App.vue 里按权限过滤过的 moreViews
     src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'webui', 'src')
     with open(os.path.join(src, 'App.vue'), encoding='utf-8') as f:
-        script, template = f.read().split('</script>', 1)
-    assert "v !== 'cache' || me.value?.can_manage_cache" in script
-    assert 'VIEWS' not in template, 'use the filtered `views` in the template'
-    assert ':views="views"' in template and 'v-for="v in views"' in template
+        app = f.read()
+    for name, flag in (('cache', 'can_manage_cache'), ('logs', 'can_view_logs')):
+        gated = f"...(me.value?.{flag} ? [{{ view: '{name}' as const"
+        assert gated in app, f'offer the {name} page only when {flag} is set'
+        mentions = []
+        for folder, _, files in os.walk(src):
+            for file in files:
+                if file.endswith(('.vue', '.ts')) and 'i18n' not in folder:
+                    with open(os.path.join(folder, file), encoding='utf-8') as f:
+                        mentions += [file] * f.read().count(f"'{name}'")
+        assert mentions == ['App.vue'], f'reach the {name} page only through moreViews: {mentions}'
+    # 打开着的时候没了权限(换了账号):回到队列
+    assert "!inTabs.value && !list.some((x) => x.view === view.value)) view.value = 'now'" in app
     with open(os.path.join(src, 'components', 'SettingsPage.vue'), encoding='utf-8') as f:
         settings = f.read()
-    assert "me.value?.can_view_logs ? ['logs' as const]" in settings
     assert "canManage.value ? ['server' as const]" in settings
     assert ':can-set-default="!locked"' in settings
 

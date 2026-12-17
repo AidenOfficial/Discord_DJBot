@@ -34,23 +34,19 @@ onBeforeUnmount(() => window.removeEventListener('pagehide', revokeOnExit))
 
 <template>
   <App v-if="!embedded || activity.phase === 'ready'" />
-  <div v-else class="flex min-h-full items-center justify-center p-6">
-    <div
-      v-if="activity.phase === 'error'"
-      class="w-full max-w-sm rounded-2xl p-5 text-center"
-      :style="{ background: 'var(--c-surface)', boxShadow: 'var(--shadow-1)' }"
-    >
-      <h1 class="text-base font-medium">{{ t('act.failedTitle') }}</h1>
-      <p class="mt-2 text-sm leading-relaxed" :style="{ color: 'var(--c-text-muted)' }">{{ message }}</p>
-      <button
-        type="button"
-        class="mt-4 cursor-pointer rounded-full border-0 px-4 py-2 text-sm font-semibold"
-        :style="{ background: 'var(--c-accent)', color: 'var(--c-on-accent)' }"
-        @click="retry"
-      >{{ t('act.retry') }}</button>
-    </div>
-    <p v-else class="text-sm" :style="{ color: 'var(--c-text-muted)' }">
-      <Icon icon="music" class="mr-2" aria-hidden="true" />{{ t('act.connecting') }}
-    </p>
-  </div>
+  <main v-else class="gate">
+    <template v-if="activity.phase === 'error'">
+      <h1>{{ t('act.failedTitle') }}</h1>
+      <p>{{ message }}</p>
+      <button type="button" class="btn btn-main" @click="retry">{{ t('act.retry') }}</button>
+    </template>
+    <p v-else>{{ t('act.connecting') }}</p>
+  </main>
 </template>
+
+<style scoped>
+.gate { display: grid; align-content: center; justify-items: start; gap: 12px; max-width: 30rem; min-height: 100%; margin: auto; padding: 24px; }
+h1 { font-size: 1.625rem; font-weight: 700; line-height: 1.2; }
+p { color: var(--soft); }
+.btn { margin-top: 8px; }
+</style>

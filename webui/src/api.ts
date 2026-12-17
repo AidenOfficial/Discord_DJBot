@@ -5,6 +5,8 @@ import { activityToken, embedded, renew } from './activity'
 
 export interface CurrentItem {
   id: string
+  /** 队列里这一条的编号:同一首歌排了两次是两个,移动、放完再放回来都不变 */
+  uid: string
   index: number
   type: string
   title: string
@@ -19,6 +21,8 @@ export interface CurrentItem {
   track: string
   /** 点歌人:网页点的是 Web 昵称(没有就邮箱前缀 / Guest),Discord 点的绑定了是 Web 昵称、否则是 Discord 名 */
   requester: string
+  /** 点歌人的 Discord 头像;没绑定 Discord 或没设头像是 null */
+  requester_avatar: string | null
   /** SponsorBlock 会跳过的片段 [开始, 结束](秒),只有当前曲有 */
   skip_segments?: [number, number][]
   /** 后台下载中(预下载 / 边下边播)才有 */
@@ -98,12 +102,9 @@ export interface BotStatus {
   prep: PrepStatus | null
   /** 这个服务器最近两分钟里的 */
   notices: SongNotice[]
-}
-
-export interface QueueResponse {
-  items: QueueItem[]
-  current_index: number
-  version: number
+  /** 队列变了它就变;请求时带上手里这份的(X-DJ-Queue),不一样时响应里才有 queue */
+  queue_tag: string
+  queue?: { items: QueueItem[]; history: QueueItem[] }
 }
 
 // The app is mounted at /app/ (dev server included, via Vite `base`), so
@@ -130,29 +131,31 @@ export async function apiFetch(input: string, init: RequestInit = {}): Promise<R
  * sends them at low fetch priority so a click's request is not queued behind them.
  * Browsers without fetch priority ignore the option.
  */
-export interface ReadOptions { background?: boolean }
+export interface ReadOptions { background?: boolean; headers?: Record<string, string> }
 
 async function getJson<T>(path: string, opts: ReadOptions = {}): Promise<T> {
   const rv = await apiFetch(`${BASE}${path}`, {
-    headers: { Accept: 'application/json' },
+    headers: { Accept: 'application/json', ...opts.headers },
     ...(opts.background ? { priority: 'low' as const } : {}),
   })
   if (!rv.ok) throw new Error(`${path} -> ${rv.status}`)
   return rv.json()
 }
 
-async function postJson<T>(path: string, body: unknown): Promise<T> {
+const queueHeader = (tag: string) => ({ 'X-DJ-Queue': tag })
+
+async function postJson<T>(path: string, body: unknown, headers: Record<string, string> = {}): Promise<T> {
   const rv = await apiFetch(`${BASE}${path}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...headers },
     body: JSON.stringify(body),
   })
   if (!rv.ok) throw new Error(`${path} -> ${rv.status}`)
   return rv.json()
 }
 
-export const fetchStatus = () => getJson<BotStatus>('/api/status')
-export const fetchQueue = (opts?: ReadOptions) => getJson<QueueResponse>('/api/queue', opts)
+/** queueTag:手里这份队列的 queue_tag('none' = 没有,一定把队列带回来)。下面返回 BotStatus 的都一样 */
+export const fetchStatus = (queueTag: string) => getJson<BotStatus>('/api/status', { headers: queueHeader(queueTag) })
 
 export type ControlAction =
   | { action: 'pause' | 'resume' | 'skip' | 'stop' | 'clear' }
@@ -160,15 +163,17 @@ export type ControlAction =
   | { action: 'volume'; volume: number }
   | { action: 'seek'; position: number }
 
-export const postControls = (body: ControlAction) => postJson<BotStatus>('/api/controls', body)
+export const postControls = (body: ControlAction, queueTag: string) =>
+  postJson<BotStatus>('/api/controls', body, queueHeader(queueTag))
 
 export type QueueAction =
   | { action: 'remove' | 'top' | 'play'; index: number }
   | { action: 'move'; index: number; to: number }
   | { action: 'remove_group'; group: string }
-  | { action: 'clear' }
+  | { action: 'clear' | 'previous' }
 
-export const postQueue = (body: QueueAction) => postJson<BotStatus>('/api/queue', body)
+export const postQueue = (body: QueueAction, queueTag: string) =>
+  postJson<BotStatus>('/api/queue', body, queueHeader(queueTag))
 
 export const fetchLyrics = (id: string) => getJson<Lyrics>(`/api/lyrics/${encodeURIComponent(id)}`)
 export const postLyricsOffset = (id: string, offset: number) =>
@@ -327,10 +332,10 @@ export type PlaylistSource =
   | { source: 'playlist_entry'; playlist_id: number; entry: number }
   | { source: 'url'; url: string; title?: string; duration?: number; provider?: string; id?: string }
 
-async function send<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function send<T>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
   const rv = await apiFetch(`${BASE}${path}`, {
     method,
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   if (!rv.ok) throw new Error(`${path} -> ${rv.status}`)
@@ -358,7 +363,8 @@ export const movePlaylistItem = (id: number, index: number, to: number) =>
 export const playPlaylist = (
   id: number,
   body: { mode: 'append' | 'next' | 'replace'; shuffle?: boolean; item?: number },
-) => send<BotStatus & { queued: number; skipped: number }>('POST', `/api/playlists/${id}/play`, body)
+  queueTag: string,
+) => send<BotStatus & { queued: number; skipped: number }>('POST', `/api/playlists/${id}/play`, body, queueHeader(queueTag))
 
 // ---- 收藏(我喜欢的音乐) ------------------------------------------------
 
@@ -379,6 +385,8 @@ export interface LibraryItem {
   /** 显示用类型名(display_type) */
   type: string
   artist: string
+  /** 秒;还不知道是 0 */
+  duration: number
   /** 本地文件是相对路径,其余是 URL */
   path: string
   /** data: URI;没有封面时为空串 */
@@ -421,6 +429,8 @@ export interface LibraryArtist {
   key: string
   name: string
   count: number
+  /** 拿哪首歌的封面当这位歌手的图;都没有封面是 null */
+  cover: string | null
 }
 
 /** keywords 在这里找的是歌手名(任意一种写法) */
@@ -434,6 +444,49 @@ export const queryLibrary = (q: LibraryQuery) => postJson<LibraryPage>('/api/lib
 export const queryLibraryArtists = (q: LibraryFilter) => postJson<LibraryArtists>('/api/library/artists', q)
 export const enqueueLibraryItem = (id: string, mode: 'append' | 'next') =>
   postJson<{ ok: boolean }>('/api/library/enqueue', { id, mode })
+/** 一位歌手(或未分类)的歌全部加入队列;name 是队列里这一组显示的名字 */
+export const enqueueLibraryAll = (q: Omit<LibraryQuery, 'page'> & { name: string }) =>
+  postJson<{ queued: number }>('/api/library/enqueue_all', q)
+
+// ---- 搜索 ---------------------------------------------------------------
+
+export interface SearchResult {
+  source: 'youtube' | 'bilibili'
+  id: string
+  url: string
+  title: string
+  uploader: string
+  duration: number
+  thumbnail: string
+  /** 入队后的条目 id(看有没有收藏过) */
+  item_id?: string
+}
+
+/** failed:这次没搜成的来源 */
+export const searchSongs = (q: string) =>
+  getJson<{ results: SearchResult[]; failed: string[] }>(`/api/search?q=${encodeURIComponent(q)}`)
+export const searchAdd = ({ source, id, url }: SearchResult, queueTag: string) =>
+  postJson<BotStatus>('/api/search/add', { source, id, url }, queueHeader(queueTag))
+
+// ---- 统计 ---------------------------------------------------------------
+
+interface SongCount { item_id: string; title: string; count: number }
+export interface Stats {
+  total_plays: number
+  total_seconds: number
+  unique_tracks: number
+  by_type: { type: string; count: number }[]
+  top_tracks: SongCount[]
+  top_users: { user: string; count: number; avatar: string | null }[]
+  /** 24 个数,0 点到 23 点 */
+  hours: number[]
+  most_skipped: SongCount[]
+  busiest_day: { date: string; count: number } | null
+}
+
+/** guild:服务器 id,'all' = 全部(bot 主人),空 = 现在选的 */
+export const fetchStats = (guild: string) =>
+  getJson<Stats>(`/api/stats${guild ? `?guild=${encodeURIComponent(guild)}` : ''}`)
 
 // ---- 缓存管理 -----------------------------------------------------------
 
@@ -499,6 +552,8 @@ export function formatBytes(n: number): string {
 export interface ChannelUser {
   session: string
   name: string
+  /** 头像地址;没有是 null */
+  avatar: string | null
   is_me: boolean
   is_bot: boolean
   is_bot_account?: boolean
