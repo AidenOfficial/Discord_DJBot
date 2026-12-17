@@ -505,6 +505,10 @@ class PlayerMixin(SessionQueue):
                 self._sponsorblock_prefetch(item)
                 if item.is_ready():
                     return True
+            except ItemNotCachedError:
+                # 校验期间队列被清空 / 这首被删掉了:没人要了,不用下载,也不算失败
+                self.log.info("bot: %s was removed while it was being checked, not downloading it", item.id[:7])
+                return False
             except BlockedHereError as e:
                 # 本服务器封禁的链接:只从这个队列拿掉,别的服务器还能放
                 self.send_channel_msg(e.msg)
@@ -528,6 +532,8 @@ class PlayerMixin(SessionQueue):
                 if item.version > ver:
                     self.playlist.version += 1
                 return True
+            except ItemNotCachedError:
+                return False  # 同上:开始下载前被删掉了
             except PreparationFailedError as e:
                 self.send_channel_msg(e.msg)
                 return False
