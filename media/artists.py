@@ -376,6 +376,39 @@ class Classifier:
                 time.sleep(60)
 
 
+def apply_readings(db, readings, dry_run=False):
+    """把别处读好的标题({id: {'title': 标题, 'artists': [名字, ...]}},[] = 没有歌手)当成 AI 的回答存下来。
+    和 AI 自己问到的一样:以后认出来了照样换掉,标题变了就作废。bot 开着时也能用,重复用没有影响。
+
+    返回 ([(id, 标题, 原来的歌手, 现在的歌手)], {没用上的 id: 原因})。"""
+    tables = db.artists
+    rows = {r['id']: r for r in tables.rows()}
+    skipped, saved = {}, {}
+    for item_id, reading in readings.items():
+        row = rows.get(item_id)
+        if row is None:
+            skipped[item_id] = 'not in the library'
+        elif row['title'] != reading['title']:
+            skipped[item_id] = 'the title has changed'
+        elif not all(rules.valid_name(name) for name in reading['artists']):
+            skipped[item_id] = 'not a name'
+        elif row['ai'] != reading['artists']:
+            saved[item_id] = reading['artists']
+    before = classify(list(rows.values()), tables.lookups(), tables.labels())[0]
+    for item_id, names in saved.items():
+        rows[item_id]['ai'] = names
+        if not dry_run:
+            tables.save_state(item_id, ai_title=rows[item_id]['title'], ai_names=json.dumps(names, ensure_ascii=False))
+    after = classify(list(rows.values()), tables.lookups(), tables.labels())[0]
+    if not dry_run:
+        Classifier(db).rebuild()
+    for item_id in readings.keys() - skipped.keys():
+        if after[item_id].source in (rules.TAG, rules.RECOGNITION):
+            skipped[item_id] = 'recognised as ' + ', '.join(after[item_id].names)
+    return [(i, row['title'], before[i].names, after[i].names) for i, row in rows.items()
+            if before[i].names != after[i].names], skipped
+
+
 def start():
     """启动后台线程(bot 启动时调用;单测不调用)。"""
     db = var.music_db

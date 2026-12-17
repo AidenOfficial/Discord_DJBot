@@ -700,6 +700,53 @@ class ClassifierTest(Base):
         self.assertIn('Adele', self.asked)
 
 
+class ReadingsTest(Base):
+    """scripts/apply_artist_readings.py 用的 apply_readings()。"""
+
+    def setUp(self):
+        super().setUp()
+        self.add('a', 'Harbor - Lantern (Official Audio)')
+        self.add('b', '搞笑视频')
+        self.add('c', 'Adele - Hello', artist='Adele')
+        self.add('d', '改过的标题')
+        artists.Classifier(var.music_db).rebuild()
+        self.readings = {'a': {'title': 'Harbor - Lantern (Official Audio)', 'artists': ['Lantern', 'Guest']},
+                         'b': {'title': '搞笑视频', 'artists': []},
+                         'c': {'title': 'Adele - Hello', 'artists': ['Hello']},
+                         'd': {'title': '原来的标题', 'artists': ['Someone']},
+                         'gone': {'title': 'x', 'artists': []}}
+
+    def state(self):
+        conn = sqlite3.connect(var.music_db.db_path)
+        try:
+            return [conn.execute(f'SELECT * FROM {t} ORDER BY 1, 2').fetchall()
+                    for t in ('music', 'music_artist', 'artist_alias', 'artist_state')]
+        finally:
+            conn.close()
+
+    def test_dry_run_changes_nothing(self):
+        before = self.state()
+        changed, skipped = artists.apply_readings(var.music_db, self.readings, dry_run=True)
+        self.assertEqual([('a', 'Harbor - Lantern (Official Audio)', ['Harbor'], ['Lantern', 'Guest'])], changed)
+        self.assertEqual({'c', 'd', 'gone'}, set(skipped))
+        self.assertEqual(before, self.state())
+
+    def test_applied_as_the_ai_layer(self):
+        changed, _ = artists.apply_readings(var.music_db, self.readings)
+        self.assertEqual(1, len(changed))
+        found = var.music_db.artists.assignments()
+        self.assertEqual((rules.AI, [('lantern', 'Lantern'), ('guest', 'Guest')]), found['a'])
+        self.assertEqual((rules.NONE, []), found['b'])
+        self.assertEqual(rules.RECOGNITION, found['c'][0])
+        once = self.state()
+        self.assertEqual([], artists.apply_readings(var.music_db, self.readings)[0])
+        self.assertEqual(once, self.state())
+        # 以后认出来了照样换掉
+        self.add('a', 'Harbor - Lantern (Official Audio)', artist='Harbor')
+        artists.Classifier(var.music_db).rebuild()
+        self.assertEqual((rules.RECOGNITION, [('harbor', 'Harbor')]), var.music_db.artists.assignments()['a'])
+
+
 class RecogniseStoredTest(Base):
     def test_an_item_in_use_is_left_to_the_normal_flow(self):
         self.add('a', 'bliss', artwork='video', artwork_done=False)
