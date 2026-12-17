@@ -360,13 +360,15 @@ class URLItem(BaseItem):
         # final path (no .part + rename), so ffmpeg can read it while yt-dlp
         # is still writing. A marker file flags the download as incomplete so
         # a crash can never leave a truncated file that looks finished.
+        # media.bilibili writes to the final path even when streaming is off,
+        # so the marker is always needed.
         streaming = var.config.getboolean('bot', 'stream_while_downloading',
                                           fallback=False)
-        if streaming:
-            try:
-                open(base_path + ".incomplete", 'w').close()
-            except OSError:
-                streaming = False
+        try:
+            open(base_path + ".incomplete", 'w').close()
+            marked = True
+        except OSError:
+            streaming = marked = False
 
         self.log.info("bot: downloading url (%s) %s " % (self.title, self.url))
         # 封面不用 yt-dlp 的 writethumbnail 在下载前同步抓取(会推迟音频开始下载),
@@ -422,7 +424,7 @@ class URLItem(BaseItem):
                                 ydl.cookiejar.set_cookie(c)
                         elif self._is_bilibili():
                             info = ydl.extract_info(self.url, download=False)  # 先看给的是什么地址
-                        if bilibili.handles(info):
+                        if marked and bilibili.handles(info):
                             direct.run(info)
                         elif info is not None:
                             direct.abandon()

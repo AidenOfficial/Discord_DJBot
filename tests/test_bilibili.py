@@ -452,6 +452,18 @@ def test_item_downloads_bilibili_audio_itself(item, monkeypatch):
     assert not os.path.exists(item._incomplete_marker_path())
 
 
+@pytest.mark.parametrize('streaming', ['True', 'False'])
+def test_item_being_downloaded_is_marked_incomplete(item, monkeypatch, streaming):
+    # 下到一半进程没了,留下的半截文件不能被当成下载完成(关掉边下边播时也一样)
+    var.config.set('bot', 'stream_while_downloading', streaming)
+    marked = []
+    use_net(monkeypatch, Net(behave={
+        ORIGINAL: lambda s, e, n: marked.append(os.path.exists(item._incomplete_marker_path()))}))
+    assert item._download()
+    assert marked and all(marked)
+    assert not os.path.exists(item._incomplete_marker_path())
+
+
 def test_item_reads_the_page_again_when_every_node_refuses(item, monkeypatch):
     net = use_net(monkeypatch, Net())
     refused = []
