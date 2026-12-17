@@ -17,7 +17,8 @@ const props = withDefaults(defineProps<{
 }>(), { item: null, src: '', large: false, lazy: false })
 
 const small = computed(() =>
-  props.src || (props.item?.has_thumbnail ? thumbnailUrl(props.item.id, { small: true }) : ''))
+  props.src || (props.item?.has_thumbnail
+    ? thumbnailUrl(props.item.id, { small: true, version: props.item.artwork || undefined }) : ''))
 const big = computed(() => props.large && props.item?.has_thumbnail
   ? thumbnailUrl(props.item.id, { version: props.item.artwork || 'pending' }) : '')
 const failed = ref(false)

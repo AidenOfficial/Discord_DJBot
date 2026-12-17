@@ -43,11 +43,25 @@ def _snapshot():
         # 先取当前曲:one-shot 还没开始时这一步会把指针从 -1 改成 0
         current = (playlist.current_item() if len(playlist) else None) or None
         index, version = playlist.current_index, playlist.version
+        wrappers, history = list(playlist), playlist.history()[-HISTORY_SHOWN:]
         return types.SimpleNamespace(
             current=current, current_index=index, version=version, mode=playlist.mode,
-            wrappers=list(playlist), history=playlist.history()[-HISTORY_SHOWN:],
+            wrappers=wrappers, history=history,
             playhead=bot.playhead if current is not None else 0,
-            tag=f"{getattr(bot, 'guild_id', '')}:{playlist.uid}:{version}:{index}")
+            tag=f"{getattr(bot, 'guild_id', '')}:{playlist.uid}:{version}:{index}"
+                f":{_items_version(wrappers + history)}")
+
+
+def _items_version(wrappers):
+    """封面、歌手是后台查到的(media/artwork.py 只加条目的版本号,不动队列的):
+    算进 tag,队列里那几行才会跟着换,不用另外轮询。"""
+    total = 0
+    for wrapper in wrappers:
+        try:
+            total += _item_of(wrapper).version
+        except Exception:
+            pass
+    return total
 
 
 def _item_of(wrapper):

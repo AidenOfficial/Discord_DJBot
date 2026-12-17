@@ -124,6 +124,23 @@ class SnapshotTest(WebMixin, PreviousBase):
         p.set_playlist(mp.OneshotPlaylist())
         changed('a new queue after a restart')
 
+    def test_rows_follow_covers_and_artists_found_later(self):
+        # 封面、歌手是后台查到的:只加条目的版本号,队列本身不变,行也要跟着换
+        p = self.use(mp.OneshotPlaylist())
+        items = {w.id: w.item() for w in p.playlist}
+        p.skip()
+        status = self.get(tag='old')
+        for item_id in ('B', 'C', 'A'):                         # 正在放的、排着的、放过的
+            with self.subTest(item=item_id):
+                item = items[item_id]
+                item.artist, item.thumbnail = 'Found Artist', 'eHg='
+                item.version += 1
+                status = self.get(tag=status['queue_tag'])
+                rows = status['queue']['items'] + status['queue']['history']
+                row = next(r for r in rows if r['id'] == item_id)
+                self.assertEqual(('Found Artist', True), (row['artist'], row['has_thumbnail']))
+        self.assertNotIn('queue', self.get(tag=status['queue_tag']))
+
     def test_switching_the_mode_keeps_the_song_and_the_queue(self):
         p = self.use(mp.RepeatPlaylist(), index=2)
         thread, before = p.thread, self.get(tag='old')

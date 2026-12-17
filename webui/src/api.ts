@@ -182,9 +182,11 @@ export const fetchLyrics = (id: string) => getJson<Lyrics>(`/api/lyrics/${encode
 export const postLyricsOffset = (id: string, offset: number) =>
   postJson<Lyrics>(`/api/lyrics/${encodeURIComponent(id)}/offset`, { offset })
 
-/** 封面地址。small:队列行用的 100px 小图;否则高清图,带上 artwork 来源当版本号(换图后地址变化,缓存失效)。 */
+/** 封面地址。small:队列行用的 100px 小图;否则高清图。带上 artwork 来源当版本号(换图后地址变化,缓存失效),
+ *  小图也一样:视频封面先到、专辑封面后到时,行里不会一直是缓存着的旧图。 */
 export function thumbnailUrl(id: string, opts: { small?: boolean; version?: string } = {}): string {
-  const q = opts.small ? '?size=small' : `?v=${encodeURIComponent(opts.version || 'pending')}`
+  const v = `v=${encodeURIComponent(opts.version || 'pending')}`
+  const q = opts.small ? (opts.version ? `?size=small&${v}` : '?size=small') : `?${v}`
   return `${BASE}/api/thumbnail/${encodeURIComponent(id)}${q}`
 }
 
