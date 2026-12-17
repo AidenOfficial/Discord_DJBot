@@ -1085,7 +1085,7 @@ class PlayerMixin(SessionQueue):
 
     @contextlib.contextmanager
     def _switching(self):
-        """换歌(play / skip):停掉正在放的,里面改队列指针。同时来几个就一个一个来。
+        """换歌(play / skip / previous):停掉正在放的,里面改队列指针。同时来几个就一个一个来。
 
         interrupt() 让播放循环看到"没声音了";不拿着锁的话,循环会当成自然播完自己 next(),
         和这里改指针撞在一起:one-shot 下 next() 删掉当前曲,point_to 再按旧下标删,
@@ -1104,16 +1104,32 @@ class PlayerMixin(SessionQueue):
         with self._switching():
             if index != -1:
                 self.playlist.point_to(index)
+            self._start_current(start_at)
 
-            current = self.playlist.current_item()
-            if not current:
-                return
-
+    def _start_current(self, start_at=0):
+        current = self.playlist.current_item()
+        if not current:
+            return
+        try:
             self.start_download(current)
-            self.is_pause = False
-            self.song_start_at = -1
-            self.playhead = start_at
-            self.wait_for_ready = True
+        except ItemNotCachedError:
+            pass  # 已经从曲库删掉了:播放循环会说明原因、移出队列,接着放下一首
+        self.is_pause = False
+        self.song_start_at = -1
+        self.playhead = start_at
+        self.wait_for_ready = True
+
+    def previous(self):
+        """回到上一首,从头放;没有更早的,就把当前这首从头放。队列是空的返回 False。"""
+        if len(self.playlist) == 0:
+            return False
+        with self._switching():
+            with self.playlist.playlist_lock:
+                self.playlist.step_back()
+                self.song_start_at = -1
+                self.playhead = 0
+            self._start_current()
+        return True
 
     def skip(self):
         """跳过当前这首。返回时队列已经指向下一首:网页拿返回的状态直接换画面,连按几次就是过几首。

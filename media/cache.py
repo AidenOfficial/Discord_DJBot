@@ -3,7 +3,7 @@ import os
 
 import threading
 
-from bot import notices
+from bot import downloads, notices
 from media.item import SongError, item_builders, item_id_generators, dict_to_item
 import media.file
 import media.url
@@ -190,6 +190,8 @@ class CachedItemWrapper:
         self.group = None
         # 最后见到的条目:缓存里没了也还说得出歌名(bot.notices)
         self.last_item = lib.get(id)
+        # 校验 / 下载完时已经移出缓存,没写进库(见 _sync)
+        self.unsaved = False
 
     @property
     def user_id(self):
@@ -234,6 +236,20 @@ class CachedItemWrapper:
         else:
             # 已被移出缓存(或换成了别的对象):不再写库,免得把刚删掉的条目又写回去
             self.log.debug("library: %s left the cache while preparing, not saved", self.id[:7])
+            self.unsaved = True
+
+    def revive(self):
+        """离开过队列的条目可能已经移出缓存:再放回去,好重新入队。曲库里已经删掉了就返回 False。"""
+        if self.lib.get(self.id) is None:
+            item = self.last_item
+            # 刚点就被跳过的歌还没写进库、可能还在下载:接着用原来那个对象
+            fresh = item is not None and (self.unsaved or getattr(item, 'ready', None) == 'pending')
+            if fresh or (item is not None and downloads.is_active(self.id)):
+                self.lib[self.id] = item
+            elif self.lib.get_item_by_id(self.id) is None:
+                return False
+            self.version, self.unsaved = 0, False  # 换了对象,或者有没存过的改动:下次 _sync 要写库
+        return True
 
     def uri(self):
         return self.item().uri()

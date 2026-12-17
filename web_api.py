@@ -335,7 +335,7 @@ def create_blueprint(requires_auth):
     @api.route('/queue', methods=['POST'])
     @requires_auth
     def api_queue_edit():
-        """Queue edits. Body: {"action": "move"|"top"|"remove"|"play"|"clear"|"remove_group",
+        """Queue edits. Body: {"action": "move"|"top"|"remove"|"play"|"previous"|"clear"|"remove_group",
         with "index" (and "to" for move, "group" for remove_group)}."""
         payload = json_body()
         action = payload.get('action') if payload else None
@@ -359,6 +359,9 @@ def create_blueprint(requires_auth):
             if not (0 <= index < len(web_context.playlist())):
                 abort(400)
             web_context.session().play(index)
+        elif action == 'previous':
+            if not web_context.session().previous():
+                abort(400)
         elif action == 'clear':
             web_context.session().clear()
         elif action == 'remove_group':

@@ -1,3 +1,4 @@
+import collections
 import threading
 import logging
 import random
@@ -11,6 +12,10 @@ from media.item import BlockedHereError, SongError, ValidationFailedError, valid
 from bot import library_scope, notices
 from bot.discord_users import Requester
 from bot.limits import limits_for
+
+
+#: 每个会话记多少首放过的歌
+HISTORY_MAX = 50
 
 
 class QueueFullError(Exception):
@@ -27,6 +32,9 @@ def get_playlist(mode, _list=None, _index=None):
     playlist = _new_playlist(mode, _list, _index)
     playlist.session = getattr(_list, 'session', None)
     playlist._left_ids |= left
+    playlist._played.extend(getattr(_list, '_played', ()))
+    # 版本号接着旧队列往上走:从头数的话会和旧队列的某个版本撞上,网页以为没变
+    playlist.version += getattr(_list, 'version', 0)
     return playlist
 
 
@@ -76,6 +84,8 @@ class BasePlaylist(list):
         self.session = None
         # 离开队列时没释放缓存的条目(换播放模式、自动播放换一批),clear() 时一起释放
         self._left_ids = set()
+        # 放完就离开队列的模式:放过(或跳过)的歌,最近的在最后,"上一首"从这里取。只在内存里
+        self._played = collections.deque(maxlen=HISTORY_MAX)
 
     def is_empty(self):
         return True if len(self) == 0 else False
@@ -172,6 +182,22 @@ class BasePlaylist(list):
             # 刚删掉当前曲、还没来得及往下走:指针已经在下一首上,要跳过的就是它
             self._stay_once = False
 
+    def step_back(self):
+        """指针退回上一首。没有更早的就留在当前这首,由调用方从头放(PlayerMixin.previous)。"""
+        with self.playlist_lock:
+            if len(self) == 0:
+                return
+            self._stay_once = False
+            self.version += 1
+            self._step_back()
+
+    def _step_back(self):
+        self.current_index = max(self.current_index - 1, 0)
+
+    def history(self):
+        """step_back() 会从队列外面放回来的歌,最近的在最后。只有放完就离开队列的模式有。"""
+        return []
+
     def find(self, id):
         with self.playlist_lock:
             for index, wrapper in enumerate(self):
@@ -211,6 +237,13 @@ class BasePlaylist(list):
         next()(主循环播放失败、正在播的歌被删),让那次 next() 原地不动,
         正好落到原来的下一首,而不是跳过它。"""
         with self.playlist_lock:
+            # 走到这里的都是放不了的(失败、封禁、从曲库删掉):也不能再从"上一首"回来
+            if any(wrapper.id == id for wrapper in self._played):
+                kept = [wrapper for wrapper in self._played if wrapper.id != id]
+                self._played.clear()
+                self._played.extend(kept)
+                self.version += 1
+
             to_be_removed = [index for index, wrapper in enumerate(self) if wrapper.id == id]
             if not to_be_removed:
                 return
@@ -293,6 +326,7 @@ class BasePlaylist(list):
             self._stay_once = False
             ids = self._left_ids | {w.id for w in self}
             self._left_ids = set()
+            self._played.clear()
             super().clear()
 
         # 只释放这个队列的条目,而且别的会话的队列还排着的不动(缓存是共用的)
@@ -456,6 +490,7 @@ class OneshotPlaylist(BasePlaylist):
                 self.version += 1
 
                 if self.current_index != -1:
+                    self._played.append(self[self.current_index])
                     super().__delitem__(self.current_index)
                     if len(self) == 0:
                         return False
@@ -489,10 +524,31 @@ class OneshotPlaylist(BasePlaylist):
     def point_to(self, index):
         with self.playlist_lock:
             self.version += 1
+            # 直接点后面的歌:只有正在放的那首算放过,中间越过的不算
+            if index > 0 and self.current_index == 0 and not self._stay_once:
+                self._played.append(self[0])
             self._stay_once = False
             self.current_index = -1
             for i in range(index):
                 super().__delitem__(0)
+
+    def _step_back(self):
+        self.current_index = 0
+        try:
+            self.check_room(1)
+        except QueueFullError:
+            return
+        while self._played:
+            wrapper = self._played.pop()
+            if wrapper.revive():
+                # 不走 insert():入队时的校验早做过了,还没准备好的下载前会再校验一次
+                list.insert(self, 0, wrapper)
+                self.current_index = 0
+                return
+
+    def history(self):
+        with self.playlist_lock:
+            return list(self._played) if len(self) > 0 else []  # 队列空着时没有"上一首"可按
 
 
 class RepeatPlaylist(BasePlaylist):
@@ -514,6 +570,10 @@ class RepeatPlaylist(BasePlaylist):
             else:
                 self.current_index = 0
                 return self[0]
+
+    def _step_back(self):
+        # 从第一首退到最后一首;还没开始(-1)就是第一首
+        self.current_index = (self.current_index - 1) % len(self) if self.current_index >= 0 else 0
 
     def next_index(self):
         with self.playlist_lock:
@@ -555,6 +615,10 @@ class SingleLoopPlaylist(BasePlaylist):
         with self.playlist_lock:
             super().skip_current()
             self._advance_once = True
+
+    def _step_back(self):
+        self._advance_once = False
+        super()._step_back()
 
     def next(self):
         with self.playlist_lock:
