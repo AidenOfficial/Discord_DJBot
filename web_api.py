@@ -11,6 +11,7 @@ import hashlib
 import math
 import os
 import time
+import types
 
 from flask import Blueprint, Response, abort, jsonify, request, send_file
 
@@ -24,21 +25,46 @@ from web_security import json_body, rate_limited
 from media import artwork, lyrics
 from bot import notices
 from bot.limits import limits_for
-from media.cache import get_cached_wrapper_from_scrap
+from media.cache import ItemNotCachedError, get_cached_wrapper_from_scrap
 from web_users import avatar_by_names, current_user_name, requester_avatar, requester_display_name
 
 
-def _current_wrapper():
-    if len(web_context.playlist()) == 0:
-        return None
-    wrapper = web_context.playlist().current_item()
-    return wrapper or None
+#: 前端手上队列的 queue_tag。带了而且和现在的不一样,状态里就附上整个队列,一次换完歌和队列
+QUEUE_HEADER = 'X-DJ-Queue'
+#: 给前端看的放过的歌(按上一首会回来的)最多几首
+HISTORY_SHOWN = 10
+
+
+def _snapshot():
+    """同一时刻的队列:当前曲、指针、条目、放过的歌、tag 互相对得上,播放线程正往下走也一样。"""
+    bot, playlist = web_context.session(), web_context.playlist()
+    with playlist.playlist_lock:
+        # 先取当前曲:one-shot 还没开始时这一步会把指针从 -1 改成 0
+        current = (playlist.current_item() if len(playlist) else None) or None
+        index, version = playlist.current_index, playlist.version
+        return types.SimpleNamespace(
+            current=current, current_index=index, version=version, mode=playlist.mode,
+            wrappers=list(playlist), history=playlist.history()[-HISTORY_SHOWN:],
+            playhead=bot.playhead if current is not None else 0,
+            tag=f"{getattr(bot, 'guild_id', '')}:{playlist.uid}:{version}:{index}")
+
+
+def _item_of(wrapper):
+    try:
+        return wrapper.item()
+    except ItemNotCachedError:
+        # 放过的歌会移出缓存;取快照之后才被切走的也是。用最后见到的资料
+        if wrapper.last_item is None:
+            raise
+        return wrapper.last_item
 
 
 def _item_summary(wrapper, index):
-    item = wrapper.item()
+    item = _item_of(wrapper)
     summary = {
         'id': item.id,
+        # 队列里这一条的编号(media/cache.py):移动、放过再回来都不变,同一首排两次是两个
+        'uid': getattr(wrapper, 'uid', ''),
         'index': index,
         'type': item.display_type(),
         'title': item.format_title(),
@@ -67,6 +93,29 @@ def _item_summary(wrapper, index):
     return summary
 
 
+def _entries(wrappers, first_index=0, current_index=None):
+    entries = []
+    for index, wrapper in enumerate(wrappers, first_index):
+        try:
+            summary = _item_summary(wrapper, index)
+        except Exception:
+            continue
+        summary['is_current'] = index == current_index
+        group = getattr(wrapper, 'group', None)
+        summary['group'] = {'key': group.get('key'), 'name': group.get('name', ''),
+                            'kind': group.get('kind', 'playlist')} if group else None
+        entries.append(summary)
+    return entries
+
+
+def _queue_payload(snapshot):
+    return {
+        'items': _entries(snapshot.wrappers, current_index=snapshot.current_index),
+        # 按上一首会依次回来的歌,最近的在最后;index 是 -1、-2……(倒数第几首)
+        'history': _entries(snapshot.history, first_index=-len(snapshot.history)),
+    }
+
+
 def _voice_channel(bot):
     try:
         cid = bot.my_channel_id()
@@ -79,18 +128,21 @@ def _voice_channel(bot):
 
 def _status_payload():
     bot = web_context.session()
-    current = _current_wrapper()
+    snapshot = _snapshot()
+    current = snapshot.current
     payload = {
-        'version': web_context.playlist().version,
+        'version': snapshot.version,
+        # 队列内容、顺序、指针、放过的歌,换服务器或 bot 重启,任何一样变了它就变
+        'queue_tag': snapshot.tag,
         'empty': current is None,
         'play': not bot.is_pause,
-        'mode': web_context.playlist().mode,
+        'mode': snapshot.mode,
         'volume': bot.volume_helper.plain_volume_set,
         # bot 所在的语音频道;None = 不在语音里(网页上提示去 Settings 选一个)
         'voice_channel': _voice_channel(bot),
-        'playhead': bot.playhead if current is not None else 0,
-        'queue_length': len(web_context.playlist()),
-        'current_index': web_context.playlist().current_index,
+        'playhead': snapshot.playhead,
+        'queue_length': len(snapshot.wrappers),
+        'current_index': snapshot.current_index,
         'server_time': time.time(),
         'current': None,
         'prep': None,
@@ -99,13 +151,13 @@ def _status_payload():
     }
     if current is not None:
         try:
-            payload['current'] = _item_summary(
-                current, web_context.playlist().current_index)
+            payload['current'] = _item_summary(current, snapshot.current_index)
+            item = _item_of(current)
             # 正在播放的那首优先准备封面(已经有了就是一次文件检查)
-            artwork.ensure(current.item(), urgent=True)
+            artwork.ensure(item, urgent=True)
             # 歌词状态(off / waiting / pending / found / none / instrumental),found 时前端再来取
-            lyrics.ensure(current.item(), urgent=True)
-            payload['current']['lyrics'] = lyrics.status(current.item())
+            lyrics.ensure(item, urgent=True)
+            payload['current']['lyrics'] = lyrics.status(item)
             # SponsorBlock 要跳过的片段,前端在进度条上标出来
             skip_for = getattr(bot, 'skip_segments_for', None)
             payload['current']['skip_segments'] = skip_for(current.id) if skip_for else []
@@ -116,6 +168,8 @@ def _status_payload():
         except Exception:
             # an item mid-eviction must not break the poll
             payload['current'] = None
+    if request.headers.get(QUEUE_HEADER, snapshot.tag) != snapshot.tag:
+        payload['queue'] = _queue_payload(snapshot)
     return payload
 
 
@@ -312,25 +366,9 @@ def create_blueprint(requires_auth):
     @api.route('/queue', methods=['GET'])
     @requires_auth
     def api_queue():
-        items = []
-        with web_context.playlist().playlist_lock:
-            wrappers = list(web_context.playlist())
-            current_index = web_context.playlist().current_index
-        for index, wrapper in enumerate(wrappers):
-            try:
-                summary = _item_summary(wrapper, index)
-            except Exception:
-                continue
-            summary['is_current'] = index == current_index
-            group = getattr(wrapper, 'group', None)
-            summary['group'] = {'key': group.get('key'), 'name': group.get('name', ''),
-                                'kind': group.get('kind', 'playlist')} if group else None
-            items.append(summary)
-        return jsonify({
-            'items': items,
-            'current_index': current_index,
-            'version': web_context.playlist().version,
-        })
+        snapshot = _snapshot()
+        return jsonify(dict(_queue_payload(snapshot), current_index=snapshot.current_index,
+                            version=snapshot.version, queue_tag=snapshot.tag))
 
     @api.route('/queue', methods=['POST'])
     @requires_auth

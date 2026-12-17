@@ -4,7 +4,6 @@ import os
 import sys
 import tempfile
 import threading
-import time
 import unittest
 from unittest import mock
 
@@ -16,7 +15,7 @@ from bot.discord_users import Requester  # noqa: E402
 from media import playlist as mp  # noqa: E402
 from media.cache import MusicCache, discard_everywhere, get_cached_wrapper, tag_group  # noqa: E402
 from tests.test_queue_integrity import Base, FakeCache, FakeItem, FakeProc, Player, W, fill, ids  # noqa: E402
-from tests.test_switching import LiveBase, current_id  # noqa: E402
+from tests.test_switching import LiveBase, current_id, nap  # noqa: E402
 
 
 class Library(FakeCache):
@@ -333,7 +332,7 @@ class ConcurrentTest(LiveBase):
         def click(step):
             for n in range(15):
                 step()
-                time.sleep(0.004 * (n % 4))
+                nap(0.004 * (n % 4))
 
         threads = [threading.Thread(target=click, args=(step,)) for step in (p.skip, p.previous)]
         for t in threads:

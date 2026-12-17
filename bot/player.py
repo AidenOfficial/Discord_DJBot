@@ -560,7 +560,7 @@ class PlayerMixin(SessionQueue):
             try:
                 item.prepare()
                 if item.version > ver:
-                    self.playlist.version += 1
+                    self.playlist.touch()
                 return True
             except ItemNotCachedError:
                 return False  # 同上:开始下载前被删掉了

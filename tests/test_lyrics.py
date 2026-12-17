@@ -486,13 +486,12 @@ class WebApiTest(StoreTestCase):
         super().setUp()
         from flask import Flask
         import web_api
-        from tests.test_web_api import FakeBot, FakeCache, FakeWrapper
+        from tests.test_web_api import FakeBot, FakeCache, FakePlaylist, FakeWrapper
         self._saved_web = {n: getattr(var, n, None) for n in ('bot', 'cache', 'db')}
         var.bot = FakeBot()
         self.item = UrlItem()
         self.item.display_type = lambda: 'url'
-        var.playlist = type('P', (list,), {'version': 1, 'mode': 'one-shot', 'current_index': 0,
-                                           'current_item': lambda self: self[0]})([FakeWrapper(self.item)])
+        var.playlist = FakePlaylist([FakeWrapper(self.item)])
         var.cache = FakeCache({self.item.id: self.item})
         self._ensure = lyrics.ensure
         lyrics.ensure = lambda item, urgent=False: None  # 不起后台任务

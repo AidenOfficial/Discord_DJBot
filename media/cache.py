@@ -2,6 +2,7 @@ import logging
 import os
 
 import threading
+import uuid
 
 from bot import downloads, notices
 from media.item import SongError, item_builders, item_id_generators, dict_to_item
@@ -186,6 +187,8 @@ class CachedItemWrapper:
         self.type = type
         self.log = logging.getLogger("bot")
         self.version = 0
+        # 队列里这一条的编号:移动、放过之后再回来都不变,同一首排两次是两个。网页靠它认出"还是那一条"
+        self.uid = uuid.uuid4().hex[:12]
         # 整张歌单一起入队时打的分组标记(队列里折叠成一个歌单显示),见 tag_group()
         self.group = None
         # 最后见到的条目:缓存里没了也还说得出歌名(bot.notices)
@@ -237,6 +240,12 @@ class CachedItemWrapper:
             # 已被移出缓存(或换成了别的对象):不再写库,免得把刚删掉的条目又写回去
             self.log.debug("library: %s left the cache while preparing, not saved", self.id[:7])
             self.unsaved = True
+
+    def again(self):
+        """同一首、同一个人点的,再排一条。"""
+        other = CachedItemWrapper(self.lib, self.id, self.type, self.user)
+        other.version, other.group = self.version, self.group
+        return other
 
     def revive(self):
         """离开过队列的条目可能已经移出缓存:再放回去,好重新入队。曲库里已经删掉了就返回 False。"""
@@ -313,7 +322,6 @@ def get_cached_wrapper(item, user):
 def tag_group(wrappers, name, kind='playlist', ref=None):
     """把一批一起入队的条目标成同一组:Web 队列里折叠成一个歌单,而不是一长串单曲。
     每次入队都是新的一组(同一歌单播两次就是两组)。"""
-    import uuid
     group = {'key': uuid.uuid4().hex[:12], 'name': str(name or '')[:200], 'kind': kind, 'ref': ref}
     for wrapper in wrappers:
         wrapper.group = group

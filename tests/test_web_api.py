@@ -48,6 +48,7 @@ class FakePlaylist(list):
         super().__init__(wrappers)
         import threading
         self.version = 7
+        self.uid = 'fake'
         self.mode = mode
         self.current_index = 0 if wrappers else -1
         self.playlist_lock = threading.RLock()
@@ -65,6 +66,9 @@ class FakePlaylist(list):
 
     def skip_current(self):
         pass
+
+    def history(self):
+        return []
 
     def remove(self, index):
         self.version += 1

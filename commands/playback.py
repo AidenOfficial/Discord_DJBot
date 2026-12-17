@@ -248,7 +248,7 @@ def cmd_repeat(bot, user, text, command, parameter):
         for _ in range(repeat):
             bot.playlist.insert(
                 bot.playlist.current_index + 1,
-                music
+                music.again()
             )
             log.info("bot: add to playlist: " + music.format_debug_string())
 

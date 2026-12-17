@@ -20,6 +20,9 @@ from media.item import ValidationFailedError  # noqa: E402
 from tests.test_queue_integrity import Base, FakeProc, Player, W, fill, ids  # noqa: E402
 
 
+nap = time.sleep  # 用例里 bot 的 sleep 会被换掉,这里留一个真的
+
+
 def current_id(p):
     current = p.playlist.current_item()
     return current.id if current else None
@@ -170,7 +173,7 @@ class Song:
         self.stdout = self
 
     def read(self, n):
-        time.sleep(0.001)
+        nap(0.001)
         return b'' if self.killed else b'\0' * n
 
     def wait(self, timeout=None):
@@ -192,7 +195,7 @@ class LivePlayer(Player):
 
     def launch_music(self, wrapper, start_from=0):
         wrapper.uri()
-        time.sleep(self.LAUNCH_SECONDS)
+        nap(self.LAUNCH_SECONDS)
         wrapper.uri()                               # 启动到一半被切走的话,这里已经不在缓存里了
         self.launched.append(wrapper.id)
         self.thread = Song(wrapper.id)
@@ -211,8 +214,7 @@ class LivePlayer(Player):
 class LiveBase(Base):
     def setUp(self):
         super().setUp()
-        real_sleep = time.sleep
-        patcher = mock.patch('bot.player.time.sleep', lambda s: real_sleep(min(s, 0.1) / 20))
+        patcher = mock.patch('bot.player.time.sleep', lambda s: nap(min(s, 0.1) / 20))
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -236,7 +238,7 @@ class LiveBase(Base):
             song = p.thread
             if song is not None and not song.killed and not p.wait_for_ready and not p.on_interrupting:
                 return song.name
-            time.sleep(0.002)
+            nap(0.002)
         self.fail('nothing is playing')
 
 
@@ -251,7 +253,7 @@ class ConcurrentSkipTest(LiveBase):
                 def click():
                     for n in range(20):
                         p.skip()
-                        time.sleep(0.004 * (n % 4))  # 有时紧接着,有时正碰上下一首在启动
+                        nap(0.004 * (n % 4))  # 有时紧接着,有时正碰上下一首在启动
 
                 threads = [threading.Thread(target=click) for _ in range(2)]
                 for t in threads:
@@ -269,7 +271,7 @@ class ConcurrentSkipTest(LiveBase):
         p.LAUNCH_SECONDS = 0.1
         self.settle(p)
         p.skip()
-        time.sleep(0.05)                            # B 正在启动
+        nap(0.05)                                   # B 正在启动
         started = time.monotonic()
         p.skip()
         self.assertLess(time.monotonic() - started, 0.05)  # 不等它启动完

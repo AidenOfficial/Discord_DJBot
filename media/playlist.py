@@ -3,6 +3,7 @@ import threading
 import logging
 import random
 import time
+import uuid
 
 import variables as var
 from media.cache import (CachedItemWrapper, ItemNotCachedError, discard_everywhere,
@@ -73,6 +74,8 @@ class BasePlaylist(list):
         super().__init__()
         self.current_index = -1
         self.version = 0  # increase by one after each change
+        # 每个队列对象一个:重启、会话休眠后重建的队列版本号从头数,靠它和以前的分开
+        self.uid = uuid.uuid4().hex[:8]
         self.mode = "base"  # "repeat", "random"
         self.pending_items = []
         self.log = logging.getLogger("bot")
@@ -99,6 +102,11 @@ class BasePlaylist(list):
         self.current_index = current_index
 
         return self
+
+    def touch(self):
+        """队列里某首的资料变了(校验、下载完成)。从别的线程来,要拿锁:和别的改动撞上会把版本号退回去。"""
+        with self.playlist_lock:
+            self.version += 1
 
     def check_room(self, adding):
         """加歌前看队列长度限额(bot.limits);放不下就抛 QueueFullError,一首都不加。"""
@@ -427,7 +435,7 @@ class BasePlaylist(list):
                 continue
 
             if item.version > ver:
-                self.version += 1
+                self.touch()
             # 曲库按服务器分开时:这首算这个服务器加过的
             library_scope.note(item.id, getattr(self.session, 'guild_id', ''))
 
