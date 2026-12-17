@@ -332,6 +332,9 @@ def main():
     # 歌词(lyrics_lookup 打开时才会排进任务)
     from media import lyrics
     lyrics.start()
+    # 曲库按歌手分类(后台慢慢补,不影响播放)
+    from media import artists
+    artists.start()
 
     # ============================
     #   Crash safety / watchdog

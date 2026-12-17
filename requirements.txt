@@ -23,4 +23,6 @@ pyradios
 # 听歌识曲(Shazam)的音频指纹,Rust 实现,amd64/arm64 都有 abi3 轮子。
 # 只用它算指纹,请求自己发(不装 shazamio:它会带上 numpy/pydub/aiohttp)。2.x 刚发布,接口变了再放开
 shazamio-core>=1.1.2,<2
+# 按歌手分类曲库:标题按规则拆不出歌手时让 Claude 读(设了 ANTHROPIC_API_KEY 才会用到)
+anthropic>=2.22,<3
 spotdl

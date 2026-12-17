@@ -63,6 +63,7 @@ class URLItem(BaseItem):
             self.album = ""
             self.track = None  # 曲库里的正式歌名;None = 还没查过,'' = 查过但没匹配到
             self.shazam = ''  # 听歌识曲:'' = 不需要,'pending' = 等音频下载好,'done' = 试过了
+            self.uploader = ''  # 频道 / UP 主
         else:
             super().__init__(from_dict)
             self.url = from_dict['url']
@@ -77,6 +78,7 @@ class URLItem(BaseItem):
             self.album = from_dict.get('album', '')
             self.track = from_dict.get('track')
             self.shazam = from_dict.get('shazam')  # 旧记录没有(None):见 artwork._done
+            self.uploader = from_dict.get('uploader', '')
 
         self.downloading = False
         self._preparing = False  # prepare() 已认领(可能还在校验,downloading 尚未置位)
@@ -284,6 +286,7 @@ class URLItem(BaseItem):
                     self.duration = 0
                 self.title = str(info.get('title') or self.url).strip()
                 self.keywords = self.title
+                self.uploader = str(info.get('uploader') or info.get('channel') or '')
                 if info.get('_type', 'video') == 'video':
                     # 直链可能绑定了读取时拿到的 cookie(B 站 buvid 等),一起留着给下载用
                     self._info, self._info_at = info, time.time()
@@ -645,6 +648,7 @@ class URLItem(BaseItem):
         dict['album'] = self.album
         dict['track'] = self.track
         dict['shazam'] = self.shazam
+        dict['uploader'] = self.uploader
 
         return dict
 

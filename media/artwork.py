@@ -30,6 +30,7 @@ from PIL import Image
 
 import variables as var
 from bot.executor import KeyedExecutor
+from media.item import dict_to_item
 
 log = logging.getLogger("bot")
 
@@ -669,6 +670,7 @@ _queued = set()
 _urgent = set()
 _active = set()
 _quick = set()
+_stored = {}  # 补认歌的条目 -> 做完时通知(recognise_stored)
 _infos = {}
 _lock = threading.Lock()
 _apply_lock = threading.Lock()
@@ -731,12 +733,45 @@ def ensure(item, info=None, urgent=False):
                 _quick.discard(item.id)
         if item.id in _active:
             return
-        if item.id in _queued and (not urgent or item.id in _urgent):
+        stored = _stored.pop(item.id, None)
+        if stored is not None:
+            stored.set()  # 正在排队补认歌的这首有人点了:改走正常流程,排前面
+        elif item.id in _queued and (not urgent or item.id in _urgent):
             return
         _queued.add(item.id)
         if urgent:
             _urgent.add(item.id)
         _queue.put((0 if urgent else 1, next(_seq), item))
+
+
+def recognise_stored(db, item_id, timeout):
+    """给曲库里没在用的条目补做一次认歌(media/artists.py 逐条调用),排在所有正事后面,等它做完。
+    返回是不是真的做了:已经查过的、正在队列里的(自己会走正常流程)不做。"""
+    cache = getattr(var, 'cache', None)
+    record = db.query_music_by_id(item_id)
+    if not record or (cache is not None and item_id in cache):
+        return False
+    item = dict_to_item(record)
+    if _done(item):
+        return False
+    finished = threading.Event()
+    with _lock:
+        if item_id in _queued or item_id in _active:
+            return False
+        _queued.add(item_id)
+        _stored[item_id] = finished
+        _queue.put((2, next(_seq), item))
+    return finished.wait(timeout)
+
+
+def _save_stored(item):
+    """补认歌的结果直接写库。期间有人点了这首:缓存里的是另一个对象,它会自己走一遍,别覆盖它。"""
+    cache, db = getattr(var, 'cache', None), getattr(var, 'music_db', None)
+    in_use = cache.get(item.id) if cache is not None else None
+    if in_use is not None:
+        ensure(in_use)
+    elif db is not None and db.query_music_by_id(item.id):
+        db.insert_music(item.to_dict())
 
 
 def start():
@@ -758,15 +793,23 @@ def _run():
             _urgent.discard(item.id)
             _active.add(item.id)
             info = _infos.pop(item.id, None)
+            stored = _stored.pop(item.id, None)
         try:
             resolve(item, info)
-            _persist(item)
-            _notify_lyrics(item)
+            if stored is None:
+                _persist(item)
+                _notify_lyrics(item)
         except Exception:
             log.warning("artwork: failed for %s", getattr(item, 'id', '?'), exc_info=True)
         finally:
             with _lock:
                 _active.discard(item.id)
+        if stored is not None:
+            try:
+                _save_stored(item)
+            except Exception:
+                log.warning("artwork: could not save %s", item.id, exc_info=True)
+            stored.set()
 
 
 def _notify_lyrics(item):
@@ -866,6 +909,7 @@ def resolve(item, info=None, providers=None):
         'track': info.get('track') or '',
         'artist': info.get('artist') or ', '.join(info.get('artists') or []) or info.get('creator') or '',
     }
+    item.uploader = meta['uploader'] or getattr(item, 'uploader', '')  # 按歌手分类用(media/artists.py)
     # "xxx - Topic" 是 YouTube 自动生成的歌手频道
     meta['uploader'] = re.sub(r'\s*-\s*topic$|vevo$', '', meta['uploader'], flags=re.I)
 

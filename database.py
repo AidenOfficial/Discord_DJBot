@@ -1,3 +1,4 @@
+import contextlib
 import os
 import re
 import sqlite3
@@ -182,6 +183,30 @@ class Condition:
         self.filler.append(str(guild_id))
         return self
 
+    def _and(self, clause, *filler):
+        self._sql = f"({self._sql}) AND {clause}" if self._sql else clause
+        self.filler.extend(filler)
+        return self
+
+    def and_artist(self, key):
+        """只要这位歌手的歌(key 是他任意一种写法的 key)。"""
+        return self._and("id IN (SELECT a.item_id FROM music_artist a LEFT JOIN artist_alias g ON g.key = a.key "
+                         "WHERE COALESCE(g.grp, a.key) = "
+                         "COALESCE((SELECT grp FROM artist_alias WHERE key = ?), ?))", str(key), str(key))
+
+    def and_no_artist(self):
+        """只要没有歌手的(未分类)。"""
+        return self._and("id NOT IN (SELECT item_id FROM music_artist)")
+
+    def and_keyword(self, keyword, artist_key=''):
+        """歌名里有 keyword,或者歌手名(任意一种写法)里有。"""
+        if not artist_key:
+            return self._and("LOWER(keywords) LIKE ?", f"%{keyword.lower()}%")
+        return self._and("(LOWER(keywords) LIKE ? OR id IN ("
+                         "SELECT a.item_id FROM music_artist a LEFT JOIN artist_alias g ON g.key = a.key "
+                         "WHERE a.key LIKE ? OR g.grp IN (SELECT grp FROM artist_alias WHERE key LIKE ?)))",
+                         f"%{keyword.lower()}%", f"%{artist_key}%", f"%{artist_key}%")
+
     def limit(self, limit):
         self._limit = limit
 
@@ -282,9 +307,196 @@ class SettingsDatabase:
         conn.close()
 
 
+class ArtistTables:
+    """曲库按歌手分类用的表(和 music 表在同一个库)。怎么判断见 media/artists.py。
+
+      music_artist   每首歌的歌手,position 0 是主要的那位
+      artist_alias   同一位歌手的不同写法 → 同一组
+      artist_state   每首歌由哪一层定的,以及问过的结果(频道名、AI),不重复问
+      artist_lookup  查过的歌手名,同样不重复查
+
+    前两张随时能从后两张和 music 表重新算出来。music 表里删掉的歌,这里的行留着不影响
+    (查询都从 music 表出发),同一首再加回来时不用重新问。
+    """
+
+    def __init__(self, db_path):
+        self.db_path = db_path
+
+    @staticmethod
+    def ensure(conn):
+        conn.execute("CREATE TABLE IF NOT EXISTS music_artist ("
+                     "item_id TEXT NOT NULL, "
+                     "position INTEGER NOT NULL, "
+                     "key TEXT NOT NULL, "
+                     "name TEXT NOT NULL, "
+                     "PRIMARY KEY (item_id, position))")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_music_artist_key ON music_artist (key)")
+        conn.execute("CREATE TABLE IF NOT EXISTS artist_alias ("
+                     "key TEXT PRIMARY KEY, "
+                     "grp TEXT NOT NULL)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_artist_alias_grp ON artist_alias (grp)")
+        conn.execute("CREATE TABLE IF NOT EXISTS artist_state ("
+                     "item_id TEXT PRIMARY KEY, "
+                     "source TEXT NOT NULL DEFAULT '', "
+                     "uploader TEXT, "                          # NULL = 还没问过
+                     "ai_names TEXT, "                          # JSON 数组,NULL = 还没问过
+                     "ai_title TEXT, "                          # 问的时候的标题,标题变了要重新问
+                     "recognised INTEGER NOT NULL DEFAULT 0)")  # 补做过认歌了
+        conn.execute("CREATE TABLE IF NOT EXISTS artist_lookup ("
+                     "key TEXT PRIMARY KEY, "
+                     "name TEXT NOT NULL, "
+                     "found TEXT NOT NULL, "                    # JSON:[[写法, ...], ...],空 = 没有这个歌手
+                     "checked_at REAL NOT NULL)")
+
+    def _connect(self):
+        return sqlite3.connect(self.db_path, timeout=30)
+
+    def rows(self):
+        """判断要用的字段,不带缩略图。"""
+        conn = self._connect()
+        try:
+            found = conn.execute(
+                "SELECT m.id, m.type, m.title, CAST(strftime('%s', m.create_at) AS INTEGER), "
+                "json_extract(m.metadata, '$.artist'), json_extract(m.metadata, '$.track'), "
+                "json_extract(m.metadata, '$.uploader'), json_extract(m.metadata, '$.url'), "
+                "json_extract(m.metadata, '$.duration'), s.source, s.uploader, s.ai_names, s.ai_title, "
+                "COALESCE(s.recognised, 0) FROM music m LEFT JOIN artist_state s ON s.item_id = m.id "
+                "WHERE m.id != 'info' ORDER BY m.create_at, m.id").fetchall()
+        finally:
+            conn.close()
+        names = ('id', 'type', 'title', 'added_at', 'artist', 'track', 'uploader', 'url', 'duration',
+                 'source', 'asked_uploader', 'ai', 'ai_title', 'recognised')
+        out = []
+        for values in found:
+            row = dict(zip(names, values))
+            row['title'] = row['title'] or ''
+            row['uploader'] = row['uploader'] or row['asked_uploader'] or ''
+            row['ai'] = json.loads(row['ai']) if row['ai'] is not None and row['ai_title'] == row['title'] else None
+            out.append(row)
+        return out
+
+    def lookups(self):
+        conn = self._connect()
+        try:
+            return {key: json.loads(found) for key, found in
+                    conn.execute("SELECT key, found FROM artist_lookup").fetchall()}
+        finally:
+            conn.close()
+
+    def save_lookup(self, key, name, found):
+        with self._write() as conn:
+            conn.execute("INSERT OR REPLACE INTO artist_lookup (key, name, found, checked_at) VALUES (?, ?, ?, ?)",
+                         (key, name, json.dumps(found, ensure_ascii=False), time.time()))
+
+    def save_state(self, item_id, **fields):
+        """只改给出的字段(uploader / ai_names / ai_title / recognised)。"""
+        allowed = ('uploader', 'ai_names', 'ai_title', 'recognised')
+        if any(name not in allowed for name in fields):
+            raise ValueError(fields)
+        with self._write() as conn:
+            conn.execute("INSERT OR IGNORE INTO artist_state (item_id) VALUES (?)", (item_id,))
+            conn.execute(f"UPDATE artist_state SET {', '.join(f'{n}=?' for n in fields)} WHERE item_id=?",
+                         (*fields.values(), item_id))
+
+    @contextlib.contextmanager
+    def _write(self):
+        conn = self._connect()
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
+
+    def assignments(self):
+        """{item_id: (来源, [(key, name), ...])},只含还在曲库里的歌。"""
+        conn = self._connect()
+        try:
+            out = {item_id: (source, []) for item_id, source in conn.execute(
+                "SELECT s.item_id, s.source FROM artist_state s JOIN music m ON m.id = s.item_id WHERE s.source != ''")}
+            for item_id, key, name in conn.execute(
+                    "SELECT item_id, key, name FROM music_artist ORDER BY item_id, position"):
+                if item_id in out:
+                    out[item_id][1].append((key, name))
+        finally:
+            conn.close()
+        return out
+
+    def save_assignments(self, changed, aliases):
+        """changed:{item_id: (来源, [(key, name), ...])};aliases:{key: 组},整张换掉。"""
+        with self._write() as conn:
+            for item_id, (source, names) in changed.items():
+                conn.execute("INSERT INTO artist_state (item_id, source) VALUES (?, ?) "
+                             "ON CONFLICT (item_id) DO UPDATE SET source=excluded.source", (item_id, source))
+                conn.execute("DELETE FROM music_artist WHERE item_id=?", (item_id,))
+                conn.executemany("INSERT INTO music_artist (item_id, position, key, name) VALUES (?, ?, ?, ?)",
+                                 [(item_id, i, key, name) for i, (key, name) in enumerate(names)])
+            if dict(conn.execute("SELECT key, grp FROM artist_alias").fetchall()) != aliases:
+                conn.execute("DELETE FROM artist_alias")
+                conn.executemany("INSERT INTO artist_alias (key, grp) VALUES (?, ?)", aliases.items())
+
+    def summary(self, visible, chosen=None, words=()):
+        """按歌手汇总 → ([{key, name, count}], 未分类的数量)。
+
+        visible:这个人看得到的歌;chosen:其中要数的(筛选之后的),不给就是全部。
+        words:只要名字(任意一种写法)里有这些字的歌手,artist_key 的形式。
+        一位歌手在看得到的歌里至少当过一次主要歌手才单独成组,只客串过的不另开一组;成组之后,
+        他参与的歌都算进去。key 和名字也只取自看得到的歌(最常用的写法),不露出别处有过什么。"""
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                "SELECT m.id, a.position, a.key, a.name, COALESCE(g.grp, a.key) FROM "
+                f"(SELECT id FROM music WHERE id != 'info' AND {visible.sql(conn)}) m "
+                "LEFT JOIN music_artist a ON a.item_id = m.id LEFT JOIN artist_alias g ON g.key = a.key",
+                visible.filler).fetchall()
+            counted = None if chosen is None else {i for i, in conn.execute(
+                f"SELECT id FROM music WHERE id != 'info' AND {chosen.sql(conn)}", chosen.filler)}
+            spellings = {}
+            if words:
+                for key, group in conn.execute("SELECT key, grp FROM artist_alias"):
+                    spellings.setdefault(group, []).append(key)
+        finally:
+            conn.close()
+        groups, unclassified = {}, 0
+        for item_id, position, key, name, group in rows:
+            wanted = counted is None or item_id in counted
+            if group is None:
+                unclassified += wanted
+                continue
+            entry = groups.setdefault(group, {'items': set(), 'names': {}, 'main': False})
+            if wanted:
+                entry['items'].add(item_id)
+            entry['names'][key, name] = entry['names'].get((key, name), 0) + 1
+            entry['main'] = entry['main'] or position == 0
+        artists = []
+        for group, entry in groups.items():
+            if entry['main'] and entry['items'] and all(
+                    any(word in key for key in spellings.get(group, [group])) for word in words):
+                key, name = min(entry['names'], key=lambda n: (-entry['names'][n], n[1].isascii(), n[1]))
+                artists.append({'key': key, 'name': name, 'count': len(entry['items'])})
+        artists.sort(key=lambda a: (-a['count'], a['name'].lower()))
+        return artists, unclassified
+
+    def names_of(self, item_ids):
+        """{item_id: [歌手名, ...]}。"""
+        item_ids = list(item_ids)
+        out = {}
+        if item_ids:
+            conn = self._connect()
+            try:
+                for item_id, name in conn.execute(
+                        "SELECT item_id, name FROM music_artist WHERE item_id IN "
+                        f"({','.join('?' * len(item_ids))}) ORDER BY item_id, position", item_ids):
+                    out.setdefault(item_id, []).append(name)
+            finally:
+                conn.close()
+        return out
+
+
 class MusicDatabase:
     def __init__(self, db_path):
         self.db_path = db_path
+        self.artists = ArtistTables(db_path)
+        self.on_change = None  # 有条目写进来时通知(media/artists.py 在后台分类)
 
     def insert_music(self, music_dict, _conn=None):
         conn = sqlite3.connect(self.db_path) if _conn is None else _conn
@@ -334,6 +546,8 @@ class MusicDatabase:
         if not _conn:
             conn.commit()
             conn.close()
+            if self.on_change is not None:
+                self.on_change()
 
     def query_music_ids(self, condition: Condition):
         conn = sqlite3.connect(self.db_path)
@@ -640,6 +854,8 @@ class DatabaseMigration:
             self.create_music_table_version_4(conn)
 
         self.origin_table_migrate(conn)
+        # 只加表,不动 music 表:换回旧镜像照样能用
+        ArtistTables.ensure(conn)
         conn.commit()
         conn.close()
 
