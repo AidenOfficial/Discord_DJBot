@@ -27,6 +27,7 @@ from flask import Blueprint, abort, g, jsonify, make_response, request
 import util
 import variables as var
 import web_context
+from bot import discord_users
 from bot.limits import limits_for
 from web_security import json_body as _payload, rate_limited
 
@@ -164,7 +165,7 @@ def _discord_login_fields(ident):
     return {
         'discord_id': ident.discord_id,
         'discord_username': user.get('username') if user else None,
-        'discord_avatar': web_auth_discord.avatar_url(user) if user else None,
+        'discord_avatar': discord_users.avatar_url(user),
         'discord_login_available': web_auth_discord.configured(),
     }
 

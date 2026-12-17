@@ -40,7 +40,6 @@ log = logging.getLogger("bot")
 AUTHORIZE_URL = 'https://discord.com/oauth2/authorize'
 API_BASE = 'https://discord.com/api/v10'
 TOKEN_URL = API_BASE + '/oauth2/token'
-CDN_BASE = 'https://cdn.discordapp.com'
 SCOPES = 'identify guilds'
 HTTP_TIMEOUT = 10
 GUILDS_TTL = 600
@@ -110,18 +109,6 @@ def _safe_next(value):
     if not value or not value.startswith('/') or value.startswith('//') or value.startswith('/\\'):
         return None
     return value
-
-
-def avatar_url(user):
-    if not user or not user.get('id'):
-        return None
-    if user.get('avatar'):
-        return f"{CDN_BASE}/avatars/{user['id']}/{user['avatar']}.png?size=128"
-    try:
-        index = (int(user['id']) >> 22) % 6
-    except (TypeError, ValueError):
-        index = 0
-    return f"{CDN_BASE}/embed/avatars/{index}.png"
 
 
 # =====================================================================
