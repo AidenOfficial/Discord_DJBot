@@ -123,7 +123,8 @@ class WebLibraryTestCase(unittest.TestCase):
         self.assertEqual(3, len(data['items']))
         self.assertEqual(1, data['total_pages'])
         item = data['items'][0]
-        self.assertEqual({'id', 'title', 'type', 'tags', 'thumb', 'path', 'artist'}, set(item))
+        self.assertEqual({'id', 'title', 'type', 'tags', 'thumb', 'path', 'artist', 'duration'}, set(item))
+        self.assertEqual(30, item['duration'])
         self.assertIsInstance(item['tags'], list)
         self.assertEqual('', item['thumb'])
 
@@ -139,11 +140,11 @@ class WebLibraryTestCase(unittest.TestCase):
         self.assertEqual(400, rv.status_code)
 
     def test_pagination(self):
-        for i in range(12):
+        for i in range(52):
             var.music_db.insert_music(file_row(f'many/{i:02d}.mp3'))
         first, second = self.query(page=1), self.query(page=2)
         self.assertEqual(2, first['total_pages'])
-        self.assertEqual(10, len(first['items']))
+        self.assertEqual(50, len(first['items']))
         self.assertEqual(5, len(second['items']))
         self.assertEqual(1, self.query(page=99)['active_page'])
 

@@ -445,19 +445,21 @@ class ArtistTables:
                 conn.executemany("INSERT INTO artist_alias (key, grp) VALUES (?, ?)", aliases.items())
 
     def summary(self, visible, chosen=None, words=()):
-        """按歌手汇总 → ([{key, name, count}], 未分类的数量)。
+        """按歌手汇总 → ([{key, name, count, cover}], 未分类的数量)。
 
         visible:这个人看得到的歌;chosen:其中要数的(筛选之后的),不给就是全部。
         words:只要名字(任意一种写法)里有这些字的歌手,artist_key 的形式。
         一位歌手在看得到的歌里至少当过一次主要歌手才单独成组,只客串过的不另开一组;成组之后,
-        他参与的歌都算进去。key 和名字也只取自看得到的歌(最常用的写法),不露出别处有过什么。"""
+        他参与的歌都算进去。key 和名字也只取自看得到的歌(最常用的写法),不露出别处有过什么。
+        cover:要数的歌里最新一首有封面的 id,都没有封面是 None。"""
         conn = self._connect()
         try:
             rows = conn.execute(
-                "SELECT m.id, a.position, a.key, a.name, COALESCE(g.grp, a.key) FROM "
-                f"(SELECT id FROM music WHERE id != 'info' AND {visible.sql(conn)}) m "
-                "LEFT JOIN music_artist a ON a.item_id = m.id LEFT JOIN artist_alias g ON g.key = a.key",
-                visible.filler).fetchall()
+                "SELECT m.id, a.position, a.key, a.name, COALESCE(g.grp, a.key), m.cover FROM "
+                "(SELECT id, create_at, COALESCE(json_extract(metadata, '$.thumbnail'), '') != '' AS cover "
+                f"FROM music WHERE id != 'info' AND {visible.sql(conn)}) m "
+                "LEFT JOIN music_artist a ON a.item_id = m.id LEFT JOIN artist_alias g ON g.key = a.key "
+                "ORDER BY m.create_at DESC, m.id, a.position", visible.filler).fetchall()
             counted = None if chosen is None else {i for i, in conn.execute(
                 f"SELECT id FROM music WHERE id != 'info' AND {chosen.sql(conn)}", chosen.filler)}
             spellings = {}
@@ -467,14 +469,16 @@ class ArtistTables:
         finally:
             conn.close()
         groups, unclassified = {}, 0
-        for item_id, position, key, name, group in rows:
+        for item_id, position, key, name, group, has_cover in rows:
             wanted = counted is None or item_id in counted
             if group is None:
                 unclassified += wanted
                 continue
-            entry = groups.setdefault(group, {'items': set(), 'names': {}, 'main': False})
+            entry = groups.setdefault(group, {'items': set(), 'names': {}, 'main': False, 'cover': None})
             if wanted:
                 entry['items'].add(item_id)
+                if has_cover and not entry['cover']:
+                    entry['cover'] = item_id
             entry['names'][key, name] = entry['names'].get((key, name), 0) + 1
             entry['main'] = entry['main'] or position == 0
         artists = []
@@ -482,7 +486,7 @@ class ArtistTables:
             if entry['main'] and entry['items'] and all(
                     any(word in key for key in spellings.get(group, [group])) for word in words):
                 key, name = min(entry['names'], key=lambda n: (-entry['names'][n], n[1].isascii(), n[1]))
-                artists.append({'key': key, 'name': name, 'count': len(entry['items'])})
+                artists.append({'key': key, 'name': name, 'count': len(entry['items']), 'cover': entry['cover']})
         artists.sort(key=lambda a: (-a['count'], a['name'].lower()))
         return artists, unclassified
 

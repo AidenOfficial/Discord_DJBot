@@ -1,6 +1,7 @@
 # coding=utf-8
 """曲库的歌手列表和按歌手筛选:/api/library/artists、/api/library/query,以及可见范围。"""
 import os
+import sqlite3
 import sys
 import unittest
 from unittest import mock
@@ -108,6 +109,33 @@ class ArtistApiTest(unittest.TestCase):
             self.assertEqual(({}, 0), self.artists(type='url'))
             self.assertEqual([], self.titles(artist='hiddenartist'))
             self.assertEqual([], self.titles(uncategorised=True))
+
+    def test_cover_is_the_newest_song_that_has_one(self):
+        def cover(**body):
+            data = self.client.post('/api/library/artists', json=body).get_json()
+            return next(a['cover'] for a in data['artists'] if a['name'] == 'Bruno Mars')
+
+        self.assertIsNone(cover())
+        with sqlite3.connect(var.music_db.db_path) as conn:
+            conn.execute("UPDATE music SET create_at='2026-01-0' || id")
+            conn.execute("UPDATE music SET metadata=json_set(metadata, '$.thumbnail', 'x') WHERE id='1'")
+        self.assertEqual('1', cover())
+
+    def test_enqueue_all_songs_of_an_artist(self):
+        rv = self.client.post('/api/library/enqueue_all',
+                              json={'artist': self.key('Bruno Mars'), 'name': 'Bruno Mars'})
+        self.assertEqual({'queued': 2}, rv.get_json())
+        self.assertEqual({'1', '2'}, {w.id for w in var.playlist})
+        self.assertEqual(1, len({w.group['key'] for w in var.playlist}))
+        self.assertEqual({'Bruno Mars'}, {w.group['name'] for w in var.playlist})
+
+    def test_enqueue_all_only_reaches_visible_songs(self):
+        library_scope.set_scope('g1', 'guild')
+        rv = self.client.post('/api/library/enqueue_all', json={'artist': 'hiddenartist'})
+        self.assertEqual({'queued': 0}, rv.get_json())
+        rv = self.client.post('/api/library/enqueue_all', json={'uncategorised': True})
+        self.assertEqual(({'queued': 1}, ['3']), (rv.get_json(), [w.id for w in var.playlist]))
+        self.assertEqual(400, self.client.post('/api/library/enqueue_all', json={}).status_code)
 
     def test_bad_type(self):
         self.assertEqual(400, self.client.post('/api/library/artists', json={'type': 'evil'}).status_code)

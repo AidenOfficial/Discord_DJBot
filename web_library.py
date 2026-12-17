@@ -21,14 +21,14 @@ import web_context
 from bot import library_scope
 from database import Condition
 from media.artist_rules import artist_key
-from media.cache import get_cached_wrapper_by_id
+from media.cache import get_cached_wrapper_by_id, get_cached_wrappers, tag_group
 from media.item import dicts_to_items
 from web_security import json_body as _payload, rate_limited
 from web_users import current_user_name, enqueue
 
 log = logging.getLogger("bot")
 
-ITEM_PER_PAGE = 10
+ITEM_PER_PAGE = 50
 ITEM_TYPES = ('file', 'url', 'radio')
 
 
@@ -103,10 +103,24 @@ def _visible_condition(scoped):
     return condition
 
 
+def _listed_condition(payload, scoped):
+    """/query 列出来的那些:build_query_condition 的条件,加上 artist(/artists 里的 key)或 uncategorised。"""
+    condition = build_query_condition(payload, visible_types(scoped))
+    if condition is None:
+        return None
+    if payload.get('uncategorised'):
+        condition.and_no_artist()
+    elif payload.get('artist'):
+        condition.and_artist(payload['artist'])
+    if scoped:
+        condition.and_from_guild(scoped)
+    return condition
+
+
 def _item_payload(item, artists=()):
     """artists:分类得到的歌手(media/artists.py)。"""
     result = {'id': item.id, 'title': item.title, 'type': item.display_type(),
-              'tags': list(item.tags), 'thumb': ''}
+              'duration': getattr(item, 'duration', 0) or 0, 'tags': list(item.tags), 'thumb': ''}
     if item.type != 'radio' and item.thumbnail:
         result['thumb'] = f"data:image/PNG;base64,{item.thumbnail}"
     if item.type == 'file':
@@ -153,18 +167,8 @@ def create_blueprint(requires_auth):
     @api.route('/query', methods=['POST'])
     @requires_auth
     def library_query():
-        """除了 build_query_condition 的条件,还可以给 artist(/artists 里的 key)或 uncategorised。"""
         payload = _payload()
-        scoped = _scoped_guild()
-        condition = build_query_condition(payload, visible_types(scoped))
-        if condition is not None:
-            if payload.get('uncategorised'):
-                condition.and_no_artist()
-            elif payload.get('artist'):
-                condition.and_artist(payload['artist'])
-            if scoped:
-                condition.and_from_guild(scoped)
-
+        condition = _listed_condition(payload, _scoped_guild())
         total_count = 0
         try:
             if condition is not None:
@@ -211,5 +215,22 @@ def create_blueprint(requires_auth):
         log.info(f"web: add to playlist({mode}): {music_wrapper.format_debug_string()}")
         enqueue([music_wrapper], mode)
         return jsonify({'ok': True})
+
+    @api.route('/enqueue_all', methods=['POST'])
+    @requires_auth
+    @rate_limited('enqueue')
+    def library_enqueue_all():
+        """把一位歌手(或未分类)的歌全部加入队列。Body 和 /query 一样,另加 name(队列里这一组叫什么)。"""
+        payload = _payload()
+        if not payload.get('artist') and not payload.get('uncategorised'):
+            abort(400)
+        condition = _listed_condition(payload, _scoped_guild())
+        rows = var.music_db.query_music(condition) if condition is not None else []
+        wrappers = get_cached_wrappers(dicts_to_items(rows), current_user_name())
+        if len(wrappers) > 1:
+            tag_group(wrappers, payload.get('name'), 'artist')
+        enqueue(wrappers, 'append')
+        log.info("web: %s queued %d library item(s) of %r", current_user_name(), len(wrappers), payload.get('name'))
+        return jsonify({'queued': len(wrappers)})
 
     return api
