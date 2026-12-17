@@ -387,6 +387,77 @@ class AutoplayTest(QueueBase):
         self.assertEqual((picked.first_asked, picked.user), ((BOB, 300), 'AutoPlay'))
         self.assertEqual((mine.first_asked, mine.user), (None, 'Bob'))  # 他自己点的那条照常
 
+    OTHER_MODES = ('one-shot', 'repeat', 'single', 'random')
+    EVERYONE = {'a': ALICES, 'b': NOBODYS, 'c': NOBODYS}
+
+    def start(self, mode, *wrappers):
+        """换一个新队列,这个会话就用它。"""
+        self.queue = self.new_queue(mode=mode)
+        self.queue.session = self.session
+        self.session.playlist = self.queue
+        self.queue.extend(wrappers)
+
+    def test_every_way_into_autoplay_after_a_switch(self):
+        client = self.client()
+        ways = {
+            'nothing queued': lambda q: q.next(),
+            'the last song ends': lambda q: (q.append(self.ask(BOB)), q.next(), q.next()),
+            'cleared': lambda q: (q.append(self.ask(BOB)), q.next(), q.clear()),
+            'cleared, then played': lambda q: (q.clear(), q.next()),
+        }
+        for mode in self.OTHER_MODES:
+            for way, walk in ways.items():
+                with self.subTest(mode=mode, way=way):
+                    self.start(mode)
+                    self.queue.switch_mode('autoplay')
+                    walk(self.queue)
+                    self.assertEqual(self.shown(client), self.EVERYONE)
+
+    def test_songs_of_people_keep_their_names_in_autoplay(self):
+        client = self.client()
+        for mode in self.OTHER_MODES:
+            with self.subTest(mode=mode):
+                self.start(mode, get_cached_wrapper_by_id('a', BOB))
+                self.queue.switch_mode('autoplay')
+                self.assertEqual(self.shown(client), {'a': ('Bob', None, None)})
+
+    def test_picked_songs_keep_the_name_after_autoplay(self):
+        client = self.client()
+        for mode in self.OTHER_MODES:
+            with self.subTest(mode=mode):
+                library_scope.note('a', 'g1', ALICE, 100)
+                self.start('autoplay')
+                self.queue.next()
+                self.queue.switch_mode(mode)
+                self.assertEqual(self.shown(client), self.EVERYONE)
+
+                # 换了模式再重启
+                self.queue.save()
+                self.start(mode)
+                self.queue.load()
+                self.assertEqual(self.shown(client), self.EVERYONE)
+
+                # 换了模式之后才有人点
+                mine = get_cached_wrapper_by_id('c', BOB)
+                mine.asked_at = 300
+                self.queue.append(mine)
+                self.queue._validate_pending()
+                self.assertEqual(self.entry('c').first_asked, (BOB, 300))
+                with sqlite3.connect(var.music_db.db_path) as conn:
+                    conn.execute("DELETE FROM music_origin WHERE item_id='c'")
+                conn.close()
+
+    def test_a_visitor_is_never_shown_as_the_first_asker(self):
+        for user in (Requester('Guest'), Requester('Discord')):
+            with self.subTest(user=user):
+                self.start('autoplay')
+                self.queue.refresh()
+                self.queue.append(get_cached_wrapper_by_id('c', user))
+                self.queue._validate_pending()
+                self.assertIsNone(self.entry('c').first_asked)
+                self.queue.clear()  # 再挑一批
+                self.assertEqual(self.shown(), self.EVERYONE)
+
     def test_repeating_keeps_it_and_people_are_never_replaced(self):
         self.queue.refresh()
         self.assertEqual(self.entry('a').again().first_asked, (ALICE, 100))
