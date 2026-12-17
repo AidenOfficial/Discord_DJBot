@@ -376,8 +376,9 @@ const modeHint = computed(() => {
             :current-id="data.current_channel_id"
             :default-id="data.settings.default_channel_id"
             :busy="busy"
+            :can-set-default="!locked"
             @move="(id: string) => apply(joinChannel(id), t(data?.settings.follow === 'off' ? 'set.moving' : 'set.movingFollow'))"
-            @set-default="(id: string) => locked ? say(t('set.manageOnly'), false) : apply(saveChannelSettings({ default_channel_id: id }), t('set.defaultSaved'))"
+            @set-default="(id: string) => apply(saveChannelSettings({ default_channel_id: id }), t('set.defaultSaved'))"
           />
         </ul>
         <p v-else class="px-2 py-4 text-sm" :style="{ color: 'var(--c-text-muted)' }">{{ t('set.notConnected') }}</p>

@@ -9,6 +9,8 @@ const props = defineProps<{
   currentId: string | null
   defaultId: string | null
   busy: boolean
+  /** 能改这个服务器的频道设置:不能的话不显示"设为默认" */
+  canSetDefault: boolean
   depth?: number
 }>()
 const emit = defineEmits<{ move: [id: string]; setDefault: [id: string] }>()
@@ -62,7 +64,7 @@ const isCategory = computed(() => props.node.kind === 'category')
           @click="emit('move', node.id)"
         >{{ t('ch.move') }}</button>
         <button
-          v-if="!isDefault"
+          v-if="canSetDefault && !isDefault"
           type="button"
           class="cursor-pointer rounded-md border-0 px-2 py-0.5 text-[11px]"
           :style="{ background: 'var(--c-surface-2)', color: 'var(--c-text)' }"
@@ -107,6 +109,7 @@ const isCategory = computed(() => props.node.kind === 'category')
         :current-id="currentId"
         :default-id="defaultId"
         :busy="busy"
+        :can-set-default="canSetDefault"
         :depth="depth + 1"
         @move="(id: string) => emit('move', id)"
         @set-default="(id: string) => emit('setDefault', id)"
