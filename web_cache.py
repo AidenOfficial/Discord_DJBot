@@ -2,16 +2,13 @@
 
 import logging
 
-from flask import Blueprint, abort, jsonify, request
+from flask import Blueprint, abort, jsonify
 
 from bot import cache_store
+from web_security import json_body as _payload
 from web_users import current_user_name
 
 log = logging.getLogger("bot")
-
-
-def _payload():
-    return request.get_json(silent=True) or request.form or {}
 
 
 def _item_id():

@@ -12,10 +12,11 @@ import logging
 import threading
 import time
 
-from flask import Blueprint, abort, jsonify, request
+from flask import Blueprint, abort, jsonify
 
 import web_context
 from bot.channels import FOLLOW_MODES
+from web_security import json_body as _payload
 from web_users import current_identity, current_user_name
 
 log = logging.getLogger("bot")
@@ -23,10 +24,6 @@ log = logging.getLogger("bot")
 PERMS_TTL = 30  # 频道树轮询很勤;成员不在缓存里时要走一次 REST
 _perms_lock = threading.Lock()
 _perms_cache = {}
-
-
-def _payload():
-    return request.get_json(silent=True) or request.form or {}
 
 
 def _sid(value):

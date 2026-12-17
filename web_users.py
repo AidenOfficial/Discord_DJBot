@@ -28,7 +28,7 @@ import util
 import variables as var
 import web_context
 from bot.limits import limits_for
-from web_security import rate_limited
+from web_security import json_body as _payload, rate_limited
 
 log = logging.getLogger("bot")
 
@@ -756,10 +756,6 @@ def _validate_name(name):
     if not name or len(name) > NAME_MAX_LEN:
         abort(400)
     return name
-
-
-def _payload():
-    return request.get_json(silent=True) or request.form or {}
 
 
 def _owner():

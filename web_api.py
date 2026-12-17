@@ -20,7 +20,7 @@ import variables as var
 import web_activity
 import web_context
 import web_search
-from web_security import rate_limited
+from web_security import json_body, rate_limited
 from media import artwork, lyrics
 from bot import notices
 from bot.limits import limits_for
@@ -297,7 +297,7 @@ def create_blueprint(requires_auth):
         """Transport and bot controls. Body: {"action": ..., ...extras}.
         Mirrors the semantics of the legacy /post endpoint so both UIs
         behave identically."""
-        payload = request.get_json(silent=True) or request.form
+        payload = json_body()
         action = payload.get('action') if payload else None
         if not action:
             abort(400)
@@ -357,7 +357,7 @@ def create_blueprint(requires_auth):
     def api_queue_edit():
         """Queue edits. Body: {"action": "move"|"top"|"remove"|"play"|"clear"|"remove_group",
         with "index" (and "to" for move, "group" for remove_group)}."""
-        payload = request.get_json(silent=True) or request.form
+        payload = json_body()
         action = payload.get('action') if payload else None
         if not action:
             abort(400)
@@ -414,7 +414,7 @@ def create_blueprint(requires_auth):
     def api_search_add():
         """Add a search result to the queue. Bilibili results go through the
         av/BV normalization every other entry point uses."""
-        payload = request.get_json(silent=True) or request.form
+        payload = json_body()
         if not payload:
             abort(400)
         url = _search_result_url(payload.get('source'), payload.get('url'), payload.get('id'))
@@ -470,7 +470,7 @@ def create_blueprint(requires_auth):
     def api_lyrics_offset(item_id):
         """手动调时间轴:offset 是条目时间比歌词时间晚多少秒,所有人共用。"""
         item = var.cache.get_item_by_id(item_id)
-        payload = request.get_json(silent=True) or {}
+        payload = json_body()
         try:
             offset = float(payload.get('offset'))
         except (TypeError, ValueError):

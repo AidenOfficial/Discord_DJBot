@@ -20,6 +20,7 @@ import util
 import variables as var
 import web_context
 from bot import library_scope
+from web_security import json_body as _payload
 from web_users import current_identity, current_user_name
 
 log = logging.getLogger("bot")
@@ -27,10 +28,6 @@ log = logging.getLogger("bot")
 CDN_BASE = 'https://cdn.discordapp.com'
 BAN_KINDS = ('user_ban', 'url_ban')
 NOTE_MAX_LEN = 100
-
-
-def _payload():
-    return request.get_json(silent=True) or request.form or {}
 
 
 def icon_url(guild_id, icon):

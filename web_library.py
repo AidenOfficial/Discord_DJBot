@@ -14,7 +14,7 @@ import math
 import sqlite3
 import time
 
-from flask import Blueprint, abort, jsonify, request
+from flask import Blueprint, abort, jsonify
 
 import variables as var
 import web_context
@@ -22,17 +22,13 @@ from bot import library_scope
 from database import Condition
 from media.cache import get_cached_wrapper_by_id
 from media.item import dicts_to_items
-from web_security import rate_limited
+from web_security import json_body as _payload, rate_limited
 from web_users import current_user_name, enqueue
 
 log = logging.getLogger("bot")
 
 ITEM_PER_PAGE = 10
 ITEM_TYPES = ('file', 'url', 'radio')
-
-
-def _payload():
-    return request.get_json(silent=True) or request.form or {}
 
 
 def _scoped_guild():

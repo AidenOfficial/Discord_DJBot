@@ -237,6 +237,23 @@ class ApiTest(unittest.TestCase):
             web_logs._client_window[:] = [0.0, 0]
         self.assertIn('TypeError: x is undefined', captured[0].getMessage())
 
+    def test_json_that_is_not_an_object_is_a_bad_request(self):
+        import web_logs
+        web_logs._client_window[:] = [0.0, 0]
+        for path in ('/api/logs/client', '/api/logs/debug'):
+            for body in ([{'message': 'x'}], 'x', 1):
+                self.assertEqual(self.client.post(path, json=body).status_code, 400, (path, body))
+
+    def test_json_bodies_are_read_through_json_body(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        # 这两个自己判断了是不是对象,要回各自的错误代码
+        allowed = {'web_security.py', 'web_activity.py', 'web_companion.py'}
+        for name in os.listdir(root):
+            if name.endswith('.py') and name not in allowed:
+                with open(os.path.join(root, name), encoding='utf-8') as f:
+                    self.assertNotIn('request.get_json', f.read(),
+                                     f'{name}: use web_security.json_body(), a JSON list makes .get() fail with a 500')
+
 
 if __name__ == '__main__':
     unittest.main()

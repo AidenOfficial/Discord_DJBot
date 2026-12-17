@@ -21,6 +21,7 @@ from flask import Blueprint, Response, abort, jsonify, request
 import variables as var
 import web_context
 from bot.logbuffer import buffer
+from web_security import json_body
 from web_users import current_identity
 
 log = logging.getLogger("bot")
@@ -102,8 +103,8 @@ def create_blueprint(requires_auth):
     @requires_auth
     def set_debug():
         _require_viewer()
-        payload = request.get_json(silent=True) or {}
-        enabled = bool(payload.get('enabled'))
+        payload = json_body()
+        enabled =bool(payload.get('enabled'))
         log.info("web: %s turned debug logging %s", current_identity().display_name, 'on' if enabled else 'off')
         buffer.set_debug(enabled)
         return jsonify(buffer.state())
@@ -148,8 +149,8 @@ def create_blueprint(requires_auth):
             _client_window[1] += 1
             if _client_window[1] > CLIENT_REPORTS_PER_MINUTE:
                 return jsonify({'ok': False, 'throttled': True}), 429
-        payload = request.get_json(silent=True) or {}
-        message = str(payload.get('message') or '')[:1000]
+        payload = json_body()
+        message =str(payload.get('message') or '')[:1000]
         if not message:
             abort(400)
         stack = str(payload.get('stack') or '')[:4000]
