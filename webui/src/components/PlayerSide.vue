@@ -10,6 +10,7 @@ import { useSeek } from '../composables/useSeek'
 import { useSongMenu } from '../composables/useSongMenu'
 import { useStatus } from '../composables/useStatus'
 import { toast } from '../composables/useToast'
+import { selectedGuild } from '../guild'
 import { modeLabel, t } from '../i18n'
 import { aim } from '../motion/glide'
 import { vProgress } from '../progress'
@@ -49,11 +50,24 @@ const MODE_ICON: Record<string, string> = {
   'one-shot': 'arrow-right', repeat: 'repeat', single: 'rotate-right', random: 'shuffle', autoplay: 'infinity',
 }
 const mode = ref('')
-watch(() => status.value?.mode, (m) => { mode.value = m ?? '' }, { immediate: true })
+// 换到想要的模式常常要连点几下:一次只发一个,它回来后只发最后选中的,中间经过的不发;
+// 发完之前状态里带回来的是旧模式,不拿来改按钮
+let sendingMode = false
+const showRealMode = () => { if (!sendingMode) mode.value = status.value?.mode ?? '' }
+watch(() => status.value?.mode, showRealMode, { immediate: true })
 async function nextMode() {
   mode.value = MODES[(MODES.indexOf(mode.value) + 1) % MODES.length]!
   toast(t('ctl.modeNow', { mode: modeLabel(mode.value) }))
-  if (!(await control({ action: 'mode', mode: mode.value }))) mode.value = status.value?.mode ?? ''
+  if (sendingMode) return
+  sendingMode = true
+  const guild = selectedGuild.value
+  let sent = ''
+  while (sent !== mode.value && guild === selectedGuild.value) {
+    sent = mode.value
+    if (!(await control({ action: 'mode', mode: sent }))) break
+  }
+  sendingMode = false
+  showRealMode()
 }
 
 // ---- 音量 ----
