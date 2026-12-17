@@ -281,6 +281,11 @@ class Classifier:
             log.warning("artists: %s unavailable, retrying later: %s", kind, e)
             self._resting[kind] = float('inf') if getattr(e, 'permanent', False) else now + RETRY_AFTER
             self._dirty = True
+        except Exception:
+            # 没料到的错误:这件事还排在最前面,不歇的话每分钟撞一次。补认歌的已经记成试过了,接着下一首
+            if kind != 'recognise':
+                self._resting[kind] = now + RETRY_AFTER
+            raise
         return True
 
     def _channel(self, row):

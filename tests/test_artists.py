@@ -529,6 +529,17 @@ class ClassifierTest(Base):
             self.drain(classifier)
         self.assertEqual(1, ask.call_count)
 
+    def test_an_unexpected_error_rests_that_source_only(self):
+        self.add('a', 'bliss')
+        self.add('b', 'Adele - Hello (Official Audio)', artist='Adele')
+        classifier = artists.Classifier(var.music_db)
+        with mock.patch.object(artists, 'youtube_channel', side_effect=KeyError('x')) as channel:
+            with self.assertRaises(KeyError):  # run() 记日志后接着来
+                classifier.step()
+            self.drain(classifier)
+            self.assertEqual(1, channel.call_count)
+        self.assertEqual(['Adele'], self.asked)
+
     def test_saving_an_item_wakes_the_worker(self):
         classifier = self.drain()
         var.music_db.on_change = classifier.changed
