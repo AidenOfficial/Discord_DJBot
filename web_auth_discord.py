@@ -34,6 +34,7 @@ from flask import g as request_globals
 from markupsafe import Markup, escape
 
 import variables as var
+from bot import discord_users
 
 log = logging.getLogger("bot")
 
@@ -422,8 +423,10 @@ def identity_key_for(user):
 
 
 def _link_on_login(user):
-    """登录时:没绑定过就把 discord:<id> 记成自己的身份;新身份顺便用 Discord 名字当别名。"""
+    """登录时(网页和 Activity 都走这里):记下头像;没绑定过就把 discord:<id> 记成自己的身份;
+    新身份顺便用 Discord 名字当别名。"""
     key = discord_key(user['id'])
+    discord_users.remember(user['id'], display_name(user), user.get('avatar') or '')
     if var.user_db is None:
         return key
     try:

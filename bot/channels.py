@@ -33,6 +33,7 @@ import logging
 import threading
 import time
 
+from . import discord_users
 from .executor import default_timers
 from .session_queue import SessionQueue
 
@@ -196,6 +197,7 @@ class ChannelMixin(SessionQueue):
             by_channel.setdefault(u.channel_id, []).append({
                 'session': u.session,
                 'name': u.name,
+                'avatar': discord_users.avatar_of(getattr(u, 'user_id', None), seen=getattr(u, 'avatar', None)),
                 'is_me': myself is not None and u.session == myself.session,
                 'is_bot': self._is_ignored(u),
                 'is_bot_account': bool(getattr(u, 'bot', False)),

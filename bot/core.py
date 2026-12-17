@@ -9,6 +9,7 @@ import util
 import variables as var
 from constants import tr_cli as tr
 
+from . import discord_users
 from .channels import ChannelMixin
 from .discord_link import CommandContext
 from .executor import default_timers
@@ -419,7 +420,7 @@ class DJBot(PlayerMixin, ChannelMixin):
             self.send_msg(tr('bad_command', command=ctx.command), ctx)
             return
         spec = entry['spec']
-        user = ctx.name
+        user = discord_users.Requester(ctx.name, ctx.actor)
         self.log.info(f'bot: received /{entry["name"]} "{ctx.argument}" from {user} ({ctx.actor})')
 
         # 预检查之外再查一遍权限:管理员 / bot 主人命令的 handler 自己不检查,不能只靠预检查
@@ -428,6 +429,7 @@ class DJBot(PlayerMixin, ChannelMixin):
             self.send_msg(refusal, ctx)
             return
         self._refresh_discord_link(ctx)
+        discord_users.remember(ctx.actor, ctx.name, ctx.avatar, from_gateway=True)
 
         # 点歌类命令:bot 不在语音里就先进发命令的人所在的频道
         if spec.joins_voice and self.link.my_channel_id is None and ctx.voice_channel_id is not None:

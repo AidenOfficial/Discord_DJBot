@@ -25,7 +25,7 @@ from media import artwork, lyrics
 from bot import notices
 from bot.limits import limits_for
 from media.cache import get_cached_wrapper_from_scrap
-from web_users import current_user_name, requester_display_name
+from web_users import avatar_by_names, current_user_name, requester_avatar, requester_display_name
 
 
 def _current_wrapper():
@@ -53,6 +53,8 @@ def _item_summary(wrapper, index):
         'track': getattr(item, 'track', '') or '',
         # 点歌人:网页点的是 Web 显示名,聊天点的绑定了就换成 Web 显示名、否则是 Discord 名
         'requester': requester_display_name(getattr(wrapper, 'user', '') or ''),
+        # 他的 Discord 头像;不知道是哪个账号(没关联的网页用户、自动播放、以前存的队列)是 None
+        'requester_avatar': requester_avatar(getattr(wrapper, 'user', None)),
     }
     if getattr(item, 'downloading', False):
         # 后台下载中(预下载/边下边播):队列里显示进度,播放条上画"已缓冲"部分
@@ -440,15 +442,16 @@ def create_blueprint(requires_auth):
         if var.play_history is None:
             abort(503)
         stats = var.play_history.stats(**_stats_scope())
+        # 绑定了 Discord 的人:聊天点歌(记的是 Discord 名)和网页点歌(记的是别名)合并成一行
+        names, accounts = {}, {}
         if var.user_db is not None:
-            # 绑定了 Discord 的人:聊天点歌(记的是 Discord 名)和网页点歌(记的是别名)合并成一行
-            names = var.user_db.requester_display_names()
-            merged = {}
-            for row in stats.get('top_users', []):
-                name = names.get(row['user'], row['user'])
-                merged[name] = merged.get(name, 0) + row['count']
-            stats['top_users'] = [{'user': u, 'count': c}
-                                  for u, c in sorted(merged.items(), key=lambda kv: -kv[1])]
+            names, accounts = var.user_db.requester_display_names(), var.user_db.accounts_by_name()
+        merged = {}  # 显示名 -> {记录里的名字: 次数}
+        for row in stats.get('top_users', []):
+            merged.setdefault(names.get(row['user'], row['user']), {})[row['user']] = row['count']
+        stats['top_users'] = sorted(({'user': user, 'count': sum(counts.values()),
+                                      'avatar': avatar_by_names(counts, accounts)}
+                                     for user, counts in merged.items()), key=lambda row: -row['count'])
         return jsonify(stats)
 
     @api.route('/lyrics/<item_id>', methods=['GET'])

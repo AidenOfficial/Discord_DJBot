@@ -39,6 +39,7 @@ import audioop  # Python 3.13+ 由 audioop-lts 提供
 import discord
 from discord import app_commands
 
+from . import discord_users
 from .discord_format import html_to_markdown, split_message
 
 log = logging.getLogger("bot")
@@ -76,6 +77,7 @@ class User:
     channel_id: Optional[int]
     user_id: int = 0
     username: str = ''
+    avatar: str = ''                # 账号头像的 hash,没设是 ''
     bot: bool = False
     self_mute: bool = False
     self_deaf: bool = False
@@ -96,6 +98,7 @@ class CommandContext:
     channel_id: Optional[int] = None        # 发命令的文字频道
     voice_channel_id: Optional[int] = None  # 发命令的人当时所在的语音频道
     guild_id: Optional[int] = None
+    avatar: Optional[str] = None    # 账号头像的 hash('' = 没设,None = 不知道)
     role_ids: Tuple[int, ...] = ()
     is_admin: bool = False
     #: bot 主人([bot] admin 里的用户 ID);服务器管理员只是 is_admin,不是主人
@@ -1146,10 +1149,16 @@ class GuildLink:
                         continue
                     users[uid] = User(
                         session=uid, user_id=uid, name=member.display_name, username=member.name,
-                        channel_id=vc.id, bot=member.bot,
+                        avatar=_avatar_hash(member), channel_id=vc.id, bot=member.bot,
                         self_mute=bool(state.self_mute), self_deaf=bool(state.self_deaf),
                         mute=bool(state.mute), deaf=bool(state.deaf))
+        old = self._users
         self._users = users  # 整体替换:其他线程读到的总是一份完整快照
+        people = [u for uid, u in users.items() if not u.bot and
+                  (uid not in old or (old[uid].name, old[uid].avatar) != (u.name, u.avatar))]
+        if people:
+            # 要写库,不能在事件循环里;也不排在语音事件那一队里,免得拖住跟随
+            self._dc.emit((self.guild_id, 'users'), discord_users.remember_voice, people)
 
     def _rebuild_channels(self):
         guild = self._guild()
@@ -1753,6 +1762,7 @@ class GuildLink:
             channel_id=interaction.channel_id,
             voice_channel_id=voice.channel.id if voice is not None and voice.channel is not None else None,
             guild_id=interaction.guild_id,
+            avatar=_avatar_hash(member),
             role_ids=role_ids,
             is_admin=bool(is_admin),
             is_owner=bool(is_owner),
@@ -1796,6 +1806,11 @@ class GuildLink:
         self._emit(self.on_command, ctx)
         if silent and self.on_panel_pressed is not None:
             self.on_panel_pressed()
+
+
+def _avatar_hash(member):
+    # Member.avatar 是账号的头像;单独给某个服务器设的是 guild_avatar,不用
+    return getattr(getattr(member, 'avatar', None), 'key', None) or ''
 
 
 def _clip(text, limit):

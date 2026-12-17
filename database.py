@@ -791,7 +791,18 @@ class DatabaseMigration:
 
     def migrate(self):
         self.settings_database_migrate()
+        self.queue_requester_migrate()
         self.music_database_migrate()
+
+    def queue_requester_migrate(self):
+        """存的队列里加上点歌人的 Discord 账号 id,以前存的是 NULL。
+        只加一列、不升库版本:旧镜像照样能读写这张表,换回去再换回来也不用重新迁移。"""
+        conn = sqlite3.connect(self.settings_db.db_path)
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(guild_queue)")}
+        if columns and 'user_id' not in columns:
+            conn.execute("ALTER TABLE guild_queue ADD COLUMN user_id TEXT")
+            conn.commit()
+        conn.close()
 
     def settings_database_migrate(self):
         conn = sqlite3.connect(self.settings_db.db_path)

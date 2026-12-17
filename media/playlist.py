@@ -9,6 +9,7 @@ from media.cache import (CachedItemWrapper, ItemNotCachedError, discard_everywhe
 from database import Condition
 from media.item import BlockedHereError, SongError, ValidationFailedError, validating_for
 from bot import library_scope, notices
+from bot.discord_users import Requester
 from bot.limits import limits_for
 
 
@@ -302,6 +303,8 @@ class BasePlaylist(list):
             entries = []
             for music in self:
                 record = {'id': music.id, 'user': music.user}
+                if music.user_id:
+                    record['user_id'] = music.user_id
                 if getattr(music, 'group', None):
                     record['group'] = music.group
                 entries.append(record)
@@ -319,7 +322,7 @@ class BasePlaylist(list):
             groups = {}  # 同一组的条目共用一个 dict,和入队时一样
             saved_index = current_index
             for position, item in enumerate(items):
-                music_wrapper = get_cached_wrapper_by_id(item['id'], item['user'])
+                music_wrapper = get_cached_wrapper_by_id(item['id'], Requester(item['user'], item.get('user_id')))
                 if not music_wrapper:
                     if position < saved_index:
                         current_index -= 1  # 前面有歌已经不在曲库里了:指针还要指着原来那首

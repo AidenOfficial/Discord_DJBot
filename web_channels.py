@@ -17,7 +17,7 @@ from flask import Blueprint, abort, jsonify
 import web_context
 from bot.channels import FOLLOW_MODES
 from web_security import json_body as _payload
-from web_users import current_identity, current_user_name
+from web_users import current_identity, current_user_name, for_client
 
 log = logging.getLogger("bot")
 
@@ -31,12 +31,13 @@ def _sid(value):
 
 
 def _node(node):
-    """频道树节点里的 ID 转字符串。"""
+    """频道树节点里的 ID 转字符串,头像登记给 Activity 用。"""
     if node is None:
         return None
     out = dict(node)
     out['id'] = _sid(node['id'])
-    out['users'] = [dict(u, session=_sid(u['session'])) for u in node.get('users', [])]
+    out['users'] = [dict(u, session=_sid(u['session']), avatar=for_client(u.get('avatar')))
+                    for u in node.get('users', [])]
     out['children'] = [_node(c) for c in node.get('children', [])]
     return out
 

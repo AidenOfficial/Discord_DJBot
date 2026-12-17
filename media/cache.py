@@ -191,6 +191,11 @@ class CachedItemWrapper:
         # 最后见到的条目:缓存里没了也还说得出歌名(bot.notices)
         self.last_item = lib.get(id)
 
+    @property
+    def user_id(self):
+        """点歌人的 Discord 账号 id(user 是 bot.discord_users.Requester);不知道是谁就是 None。"""
+        return getattr(self.user, 'discord_id', None)
+
     def item(self):
         item = self.lib.get(self.id)
         if item is None:
