@@ -432,7 +432,7 @@ export interface LibraryArtists {
 export const fetchLibraryInfo = () => getJson<LibraryInfo>('/api/library/info')
 export const queryLibrary = (q: LibraryQuery) => postJson<LibraryPage>('/api/library/query', q)
 export const queryLibraryArtists = (q: LibraryFilter) => postJson<LibraryArtists>('/api/library/artists', q)
-export const enqueueLibraryItem =(id: string, mode: 'append' | 'next') =>
+export const enqueueLibraryItem = (id: string, mode: 'append' | 'next') =>
   postJson<{ ok: boolean }>('/api/library/enqueue', { id, mode })
 
 // ---- 缓存管理 -----------------------------------------------------------
