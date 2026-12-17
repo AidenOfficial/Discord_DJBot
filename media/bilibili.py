@@ -214,9 +214,9 @@ class _Transfer:
         if self.total is not None and self.written >= self.total:
             hook({'status': 'finished', 'downloaded_bytes': self.total, 'total_bytes': self.total})
             return
-        for i in range(WORKERS):
-            threading.Thread(target=self._work, name=f'Bili-{i}', daemon=True).start()
         try:
+            for i in range(WORKERS):
+                threading.Thread(target=self._work, name=f'Bili-{i}', daemon=True).start()
             with open(path, 'ab') as f:
                 self._collect(f, hook)
         finally:

@@ -347,6 +347,24 @@ def test_hook_exception_stops_everything(tmp_path):
     assert not [t for t in threading.enumerate() if t.name.startswith('Bili-')]
 
 
+def test_threads_already_started_stop_when_no_more_can_start(tmp_path, monkeypatch):
+    # 容器有线程数上限:开到一半开不出来时,已经开了的不能一直留着
+    real = threading.Thread.start
+
+    def start(self):
+        if self.name == 'Bili-3':
+            raise RuntimeError("can't start new thread")
+        real(self)
+
+    monkeypatch.setattr(threading.Thread, 'start', start)
+    with pytest.raises(RuntimeError):
+        fetch(Net(behave={ORIGINAL: fine}), tmp_path / 'song')
+    deadline = time.monotonic() + 5
+    while any(t.name.startswith('Bili-') for t in threading.enumerate()) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert not [t for t in threading.enumerate() if t.name.startswith('Bili-')]
+
+
 def test_fresh_address_resumes_the_same_file(tmp_path):
     path = tmp_path / 'song'
     net = Net()
