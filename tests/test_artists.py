@@ -235,6 +235,15 @@ class LayerTest(unittest.TestCase):
         self.assertEqual((rules.AI, ['Someone']),
                          self.decide(row('Weekend', 'Big Label', 'Weekend', ai=['Someone']), labels=['Big Label']))
 
+    def test_topic_channel_without_an_artist(self):
+        for channel in ('Big Label - Topic', 'Various Artists - Topic'):
+            with self.subTest(channel):
+                item = row('Weekend', uploader=channel)
+                self.assertEqual((rules.NONE, []), self.decide(item, labels=['Big Label']))
+                self.assertEqual((rules.AI, ['Someone']), self.decide({**item, 'ai': ['Someone']}, labels=['Big Label']))
+                item = row('Harbor - Lantern (Official Audio)', uploader=channel)
+                self.assertEqual((rules.TITLE, ['Harbor']), self.decide(item, labels=['Big Label']))
+
     def test_recognised_as_something_named_like_the_track(self):
         item = row('Blue7 - 林小雨【Baby I love you】', 'Blue', 'Blue 7')
         known = {'known': ['林小雨', 'Blue'], 'missing': ['林小雨'], 'exists': ['Blue']}

@@ -473,9 +473,8 @@ def recognised(row, names):
         if found:
             return (TAG if row.get('type') == 'file' else RECOGNITION), found
     topic = channel_artist(row.get('uploader'))
-    if topic:
-        return RECOGNITION, unique(split_joint(topic, names), names)
-    return NONE, []
+    found = unique(split_joint(topic, names), names) if topic else []
+    return (RECOGNITION, found) if found else (NONE, [])
 
 
 def _mentioned(found, row, names):
