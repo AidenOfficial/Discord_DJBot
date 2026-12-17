@@ -1,0 +1,60 @@
+# coding=utf-8
+"""歌放不了时告诉点歌的人:发到这个服务器的 Discord 频道,同时留一条给网页和 Activity
+(/api/status 的 notices,前端弹提示)。每个会话(服务器)各记各的,互相看不到。
+
+会话不需要准备任何东西,能 send_channel_msg 就行;记录挂在会话对象的 _notices 上。"""
+
+import html
+import itertools
+import logging
+import threading
+import time
+from collections import deque
+
+from constants import tr_cli as tr
+
+log = logging.getLogger("bot")
+
+# 网页 3 秒轮询一次;留长一点,切到别的标签页、刚从 Discord 打开 Activity 的人也能看到
+KEEP_SECONDS = 120
+KEEP_COUNT = 10
+
+# 从当前时间起编号:bot 重启后也不会和网页已经看过的编号重复
+_ids = itertools.count(int(time.time() * 1000))
+_lock = threading.Lock()
+
+
+def report(session, wrapper, error):
+    """wrapper 这次点歌放不了了。校验线程、下载线程和播放循环可能先后发现同一件事,只说一次。"""
+    with _lock:
+        if session is None or wrapper.__dict__.get('_failure_told'):
+            return
+        wrapper._failure_told = True
+    title = _title(wrapper)
+    log.warning("bot: cannot play %s: %s %s", title, error.reason, error.msg or '')
+    notice = {'id': next(_ids), 'title': title, 'reason': error.reason, 'params': error.params}
+    board = session.__dict__.setdefault('_notices', deque(maxlen=KEEP_COUNT))
+    board.append((time.time(), notice))
+    session.send_channel_msg(error.msg or _message(title, getattr(wrapper, 'user', ''), error))
+
+
+def recent(session):
+    """这个会话最近的提示,旧的在前。"""
+    since = time.time() - KEEP_SECONDS
+    return [notice for at, notice in list(getattr(session, '_notices', ())) if at >= since]
+
+
+def _message(title, user, error):
+    reason = tr('fail_' + error.reason, **error.params)
+    if user and user != 'AutoPlay':
+        return tr('cannot_play_requested', item=html.escape(title), user=html.escape(user), reason=reason)
+    return tr('cannot_play', item=html.escape(title), reason=reason)
+
+
+def _title(wrapper):
+    try:
+        return wrapper.format_title()
+    except Exception:
+        # 条目已经不在缓存里了:用最后见到的那个
+        last = getattr(wrapper, 'last_item', None)
+        return last.format_title() if last is not None else wrapper.id

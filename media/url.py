@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 import base64
 
 from constants import tr_cli as tr
-from media import artwork
+from media import artwork, failure
 import variables as var
 from media.item import BaseItem, item_builders, item_loaders, item_id_generators, ValidationFailedError, \
     PreparationFailedError, BlockedHereError, validation_guild
@@ -100,6 +100,7 @@ class URLItem(BaseItem):
         self._info = None
         self._info_at = 0.0
         self._info_cookies = []
+        self._failed_at = 0.0       # 上次校验失败(self.failure)的时间
 
     def uri(self):
         return self.path
@@ -116,13 +117,17 @@ class URLItem(BaseItem):
         return True
 
     def validate(self):
+        asked_at = time.time()
         try:
             self.validating_lock.acquire()
+            if self.failure is not None and self._failed_at >= asked_at:
+                # 等锁的时候另一个线程刚校验失败:结论一样,不用再读一遍
+                raise self.failure
             # 本服务器封禁了这个链接:条目是各服务器共用的,下载好了也不能在这里放(全局封禁见下面)
             guild_id = validation_guild()
             if guild_id and var.store is not None \
                     and var.store.has_rule('url_ban', self.url, guild_id, include_global=False):
-                raise BlockedHereError(tr('url_ban', url=self.url))
+                raise BlockedHereError(reason='banned')
             if self.ready in ['yes', 'validated']:
                 artwork.ensure(self)
                 return True
@@ -150,11 +155,11 @@ class URLItem(BaseItem):
 
             # Check if this url is banned globally (the bot owner's /globalban)
             if var.store is not None and var.store.has_rule('url_ban', self.url):
-                raise ValidationFailedError(tr('url_ban', url=self.url))
+                raise ValidationFailedError(reason='banned')
 
             # 入口查过,但条目可能是以前存下来的(个人歌单、重启恢复的队列):要联网之前再查一次
             if not util.is_public_url(self.url):
-                raise ValidationFailedError(tr('bad_url'))
+                raise ValidationFailedError(reason='unreadable')
 
             # avoid multiple process validating in the meantime
             info = self._get_info_from_url()
@@ -170,13 +175,16 @@ class URLItem(BaseItem):
                     self.duration > max_duration:
                 log.info(
                     "url: " + self.url + " has a duration of " + str(self.duration / 60) + " min -- too long")
-                raise ValidationFailedError(tr('too_long', song=self.format_title(),
-                                               duration=format_time(self.duration),
-                                               max_duration=format_time(max_duration)))
+                raise ValidationFailedError(reason='too_long', duration=format_time(self.duration),
+                                            max=format_time(max_duration))
             else:
                 self.ready = "validated"
                 self.version += 1  # notify wrapper to save me
                 return True
+        except ValidationFailedError as e:
+            if not isinstance(e, BlockedHereError):  # 只在一个服务器封禁的,别的服务器还能放
+                self.failure, self._failed_at = e, time.time()
+            raise
         finally:
             self.validating_lock.release()
 
@@ -250,12 +258,14 @@ class URLItem(BaseItem):
             youtube_dl.utils.std_headers['User-Agent'] = var.config.get('youtube_dl', 'user_agent')\
 
         succeed = False
+        error = ''
         with youtube_dl.YoutubeDL(ydl_opts) as ydl:
             attempts = var.config.getint('bot', 'download_attempts')
             for i in range(attempts):
                 try:
                     info = ydl.extract_info(self.url, download=False)
-                except youtube_dl.utils.DownloadError:
+                except youtube_dl.utils.DownloadError as e:
+                    error = str(e)
                     continue
                 except Exception:
                     self.log.warning("url: metadata extraction crashed for %s", self.url, exc_info=True)
@@ -265,7 +275,7 @@ class URLItem(BaseItem):
                 if info.get('_type') in ('playlist', 'multi_video'):
                     self._set_stage('failed')
                     self.log.info("url: %s is a playlist, refusing it as a single item", self.url)
-                    raise ValidationFailedError(tr('unable_download', item=self.format_title()))
+                    raise ValidationFailedError(reason='collection')
                 # 直播/首映/部分 B 站条目没有时长或标题,yt-dlp 给 None;
                 # 以前直接拿 None 去和 max_duration 比较,TypeError 打死线程。
                 try:
@@ -287,7 +297,7 @@ class URLItem(BaseItem):
             self.ready = 'failed'
             self._set_stage('failed')
             self.log.error("url: error while fetching info from the URL")
-            raise ValidationFailedError(tr('unable_download', item=self.format_title()))
+            raise ValidationFailedError(reason=failure.classify(error))
 
     def _incomplete_marker_path(self):
         return self.path + ".incomplete"
@@ -390,6 +400,7 @@ class URLItem(BaseItem):
         with youtube_dl.YoutubeDL(ydl_opts) as ydl:
             attempts = max(1, var.config.getint('bot', 'download_attempts'))
             download_succeed = False
+            reason = 'network'
             failed_clients = set()
             for i in range(attempts):
                 self.log.info("bot: download attempts %d / %d" % (i + 1, attempts))
@@ -416,17 +427,23 @@ class URLItem(BaseItem):
                         # yt-dlp 遇到 Content-Length 超过 max_filesize 时不报错,只是不写文件;
                         # 当成成功会让 is_ready() 判"文件丢失"后反复重下
                         self._download_abort = 'no file written (larger than max_download_mb?)'
+                        self._abort_reason = 'too_big' if self._download_cap else 'error'
                     if self._download_abort:  # 也防 yt-dlp 吞掉了进度钩子抛的异常
                         raise youtube_dl.utils.DownloadError(self._download_abort)
                     download_succeed = True
                     break
-                except:
+                except Exception as e:
                     error_traceback = traceback.format_exc().split("During")[0]
                     error = error_traceback.rstrip().split("\n")[-1]
                     if self._download_abort:
                         # 超大小/超时重试也一样,直接放弃(下面会删掉已下载的部分)
                         self.log.error("bot: download aborted: %s", self._download_abort)
+                        reason = self._abort_reason
                         break
+                    if isinstance(e, youtube_dl.utils.YoutubeDLError):
+                        reason = failure.classify(str(e), default='network')
+                    else:
+                        reason = 'error'
                     # 还有重试机会时只记 WARNING:YouTube 偶发 403 换备用客户端基本都能下来,
                     # 不该在日志里堆一串 ERROR;最后一次也失败才算错误
                     if i + 1 < attempts:
@@ -454,6 +471,7 @@ class URLItem(BaseItem):
                     pass
                 self.path = save_path
                 self.ready = "yes"
+                self.failure = None
                 self._set_stage('ready')
                 self.log.info(
                     "bot: finished downloading url (%s) %s, saved to %s." % (self.title, self.url, self.path))
@@ -474,10 +492,12 @@ class URLItem(BaseItem):
                         os.remove(f)
                     except OSError:
                         pass  # 清理线程可能已经删掉了
+                params = {'max': '%d MB' % (self._download_cap // 1024 ** 2)} if reason == 'too_big' else {}
+                self.failure = PreparationFailedError(reason=reason, **params)
                 self.ready = "failed"
                 self._set_stage('failed')
                 self.downloading = False
-                raise PreparationFailedError(tr('unable_download', item=self.format_title()))
+                raise self.failure
 
     # 默认客户端拿到的音频直链对个别视频固定 403,换客户端就好。2026-12 在服务器上实测:
     # web_embedded 多数能下(个别视频 404),mweb / web_music 都能下(360p 带声音的视频);
@@ -568,8 +588,10 @@ class URLItem(BaseItem):
             cap = getattr(self, '_download_cap', 0)
             if cap and max(done or 0, d.get('total_bytes') or 0) > cap:
                 self._download_abort = 'larger than max_download_mb (%d bytes)' % cap
+                self._abort_reason = 'too_big'
             elif time.time() > getattr(self, '_download_deadline', float('inf')):
                 self._download_abort = 'took longer than the download time limit'
+                self._abort_reason = 'too_slow'
             if getattr(self, '_download_abort', None):
                 # 不能抛 DownloadError:HLS/DASH 分片下载器把它当成"这个分片坏了",跳过后接着下一个分片,
                 # 整个 feed 照样一片片拉完。DownloadCancelled 是 yt-dlp 给钩子用来中止的,会一路抛出来

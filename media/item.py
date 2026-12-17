@@ -36,9 +36,19 @@ def dict_to_item(music_dict):
     type = music_dict['type']
     return item_loaders[type](music_dict)
 
-class ValidationFailedError(Exception):
-    def __init__(self, msg = None):
+class SongError(Exception):
+    """这首歌放不了。reason 是 media.failure.REASONS 里的代码(params 填进那句话里),
+    由 bot.notices 告诉点歌的人;给了 msg 就在 Discord 频道原样用 msg。"""
+
+    def __init__(self, msg=None, reason='error', **params):
+        super().__init__(msg or reason)
         self.msg = msg
+        self.reason = reason
+        self.params = params
+
+
+class ValidationFailedError(SongError):
+    pass
 
 
 class BlockedHereError(ValidationFailedError):
@@ -64,13 +74,14 @@ def validation_guild():
     return _validating_for.get()
 
 
-class PreparationFailedError(Exception):
-    def __init__(self, msg = None):
-        self.msg = msg
+class PreparationFailedError(SongError):
+    pass
+
 
 class BaseItem:
     def __init__(self, from_dict=None):
         self.log = logging.getLogger("bot")
+        self.failure = None  # ready == 'failed' 时的 SongError:播放循环把它移出队列时说明原因
         self.type = "base"
         self.title = ""
         self.path = ""

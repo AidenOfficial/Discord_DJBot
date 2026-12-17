@@ -3,7 +3,8 @@ import os
 
 import threading
 
-from media.item import item_builders, item_id_generators, dict_to_item
+from bot import notices
+from media.item import SongError, item_builders, item_id_generators, dict_to_item
 import media.file
 import media.url
 import media.url_from_playlist
@@ -151,8 +152,8 @@ def queued_ids():
     return ids
 
 
-def drop_everywhere(item_id, done=None):
-    """把这首从每个会话的队列里移出(done = 调用方已经自己处理过的队列)。
+def drop_everywhere(item_id, error, done=None):
+    """把这首从每个会话的队列里移出(done = 调用方已经自己处理过的队列),并告诉那边的人为什么(error)。
 
     有会话的队列交给会话的 drop_from_queue(由它决定删掉当前曲后指针怎么走),否则直接 remove_by_id。"""
     for playlist in var.all_playlists():
@@ -161,15 +162,19 @@ def drop_everywhere(item_id, done=None):
         session = getattr(playlist, 'session', None)
         drop = getattr(session, 'drop_from_queue', None)
         if drop is not None and getattr(session, 'playlist', None) is playlist:
+            wrapper = next((w for w in list(playlist) if w.id == item_id), None)
+            if wrapper is not None:
+                notices.report(session, wrapper, error)
             drop(item_id)
         else:
             playlist.remove_by_id(item_id)
 
 
-def discard_everywhere(item_id, done=None):
+def discard_everywhere(item_id, done=None, error=None):
     """播放 / 下载 / 校验失败、被封禁、从曲库删除:先移出所有队列,再删文件、缓存和库记录。
-    只删缓存不管别的队列的话,那边排着的 wrapper 就成了悬空引用(ItemNotCachedError)。"""
-    drop_everywhere(item_id, done=done)
+    只删缓存不管别的队列的话,那边排着的 wrapper 就成了悬空引用(ItemNotCachedError)。
+    error 是给别的服务器看的原因,不给就是"从曲库删掉了"。"""
+    drop_everywhere(item_id, error or SongError(reason='removed'), done=done)
     var.cache.free_and_delete(item_id)
 
 
@@ -183,12 +188,15 @@ class CachedItemWrapper:
         self.version = 0
         # 整张歌单一起入队时打的分组标记(队列里折叠成一个歌单显示),见 tag_group()
         self.group = None
+        # 最后见到的条目:缓存里没了也还说得出歌名(bot.notices)
+        self.last_item = lib.get(id)
 
     def item(self):
-        if self.id in self.lib:
-            return self.lib[self.id]
-        else:
+        item = self.lib.get(self.id)
+        if item is None:
             raise ItemNotCachedError(f"Uncached item of id {self.id}, type {self.type}.")
+        self.last_item = item
+        return item
 
     def to_dict(self):
         dict = self.item().to_dict()
