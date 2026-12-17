@@ -110,8 +110,8 @@ export async function apiFetch(input: string, init: RequestInit = {}): Promise<R
     return fetch(input, { ...init, headers })
   }
   const rv = await send()
-  // Activity 令牌过期 / 被撤销:重新登录一次再试(请求体是流的不能重发,比如上传分片——它自己会重试)
-  if (embedded && rv.status === 401 && !(init.body instanceof ReadableStream) && await renew()) return send()
+  // Activity 令牌过期 / 被撤销:重新登录一次再试
+  if (embedded && rv.status === 401 && await renew()) return send()
   return rv
 }
 
@@ -378,8 +378,6 @@ export interface LibraryItem {
 export interface LibraryInfo {
   dirs: string[]
   tags: string[]
-  upload_enabled: boolean
-  max_upload_file_size: number
   /** guild = 这个服务器只看自己加过的歌 */
   scope?: LibraryScope
 }

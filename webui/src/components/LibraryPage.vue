@@ -1,13 +1,11 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
-import { enqueueLibraryItem, fetchLibraryInfo, formatBytes, queryLibrary, type LibraryItem } from '../api'
-import { uploadFile, UploadError } from '../upload'
+import { onMounted, ref } from 'vue'
+import { enqueueLibraryItem, fetchLibraryInfo, queryLibrary, type LibraryItem } from '../api'
 import { useStatus } from '../composables/useStatus'
 import { announce } from '../composables/useAnnounce'
 import AddToPlaylist from './AddToPlaylist.vue'
 import FavButton from './FavButton.vue'
 import { t, typeLabel } from '../i18n'
-import type { Key } from '../i18n/en'
 
 const { refresh } = useStatus()
 
@@ -15,7 +13,6 @@ const keywords = ref('')
 const typeFilter = ref<'file' | 'url' | 'radio' | ''>('')
 const tagFilter = ref('')
 const allTags = ref<string[]>([])
-const uploadEnabled = ref(false)
 const guildOnly = ref(false)
 const items = ref<LibraryItem[]>([])
 const totalPages = ref(0)
@@ -27,7 +24,6 @@ onMounted(async () => {
   try {
     const info = await fetchLibraryInfo()
     allTags.value = info.tags ?? []
-    uploadEnabled.value = !!info.upload_enabled
     guildOnly.value = info.scope === 'guild'
   } catch { /* non-fatal */ }
   query()
@@ -87,78 +83,6 @@ function goPage(to: number) {
   query(to)
 }
 
-interface UploadRow {
-  key: number
-  name: string
-  sent: number
-  total: number
-  phase: 'uploading' | 'processing' | 'done' | 'error'
-  message: string
-  itemId?: string
-  queued?: boolean
-  queueFailed?: boolean
-  ctrl: AbortController
-}
-const uploads = ref<UploadRow[]>([])
-let uploadSeq = 0
-
-const UPLOAD_ERRORS = ['too_large', 'unsupported_type', 'no_space', 'network', 'aborted']
-
-async function onUpload(e: Event) {
-  const input = e.target as HTMLInputElement
-  const files = Array.from(input.files ?? [])
-  input.value = ''
-  // 依次上传,避免多个大文件同时抢带宽
-  for (const file of files) {
-    const row = reactive<UploadRow>({
-      key: ++uploadSeq, name: file.name, sent: 0, total: file.size, phase: 'uploading',
-      message: '', ctrl: new AbortController(),
-    })
-    uploads.value.unshift(row)
-    try {
-      const rv = await uploadFile(file, (p) => {
-        row.sent = p.sent
-        row.phase = p.phase
-      }, { signal: row.ctrl.signal })
-      if (rv.status === 'done') {
-        row.phase = 'done'
-        row.itemId = rv.item_id
-        row.message = rv.extracted
-          ? t('lib.savedAudio', { size: formatBytes(rv.final_size ?? 0) })
-          : t('lib.savedAs', { path: rv.path ?? '' })
-        query(page.value)
-        announce(`${row.name}: ${row.message}`)
-      } else {
-        row.phase = 'error'
-        row.message = rv.error ?? t('lib.processFailed')
-        announce(`${row.name}: ${row.message}`, { assertive: true })
-      }
-    } catch (err) {
-      row.phase = 'error'
-      row.message = !(err instanceof UploadError) ? t('lib.uploadFailed')
-        : UPLOAD_ERRORS.includes(err.code) ? t(`upload.${err.code}` as Key)
-        : t('lib.uploadFailedCode', { code: err.code })
-      const cancelled = err instanceof UploadError && err.code === 'aborted'
-      announce(`${row.name}: ${row.message}`, { assertive: !cancelled })
-    }
-  }
-}
-
-async function queueUpload(row: UploadRow) {
-  if (!row.itemId) return
-  row.queueFailed = false
-  try {
-    await enqueueLibraryItem(row.itemId, 'append')
-    row.queued = true
-    announce(t('lib.queuedItem', { verb: t('pl.verbAppend'), title: row.name }))
-    refresh()
-  } catch {
-    row.queueFailed = true
-    row.message = t('lib.queueFailed')
-    announce(t('lib.queueFailed'), { assertive: true })
-  }
-}
-
 const TYPES = ['', 'file', 'url', 'radio'] as const
 </script>
 
@@ -200,48 +124,10 @@ const TYPES = ['', 'file', 'url', 'radio'] as const
           <option value="">{{ t('lib.allTags') }}</option>
           <option v-for="tag in allTags" :key="tag" :value="tag">{{ tag }}</option>
         </select>
-        <!-- The input stays in the tab order (sr-only, not display:none); the label shows its focus ring. -->
-        <label
-          v-if="uploadEnabled"
-          class="relative ml-auto cursor-pointer rounded-full px-3 py-1.5 text-xs font-medium has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-[var(--c-accent)]"
-          :style="{ background: 'var(--c-accent-soft)', color: 'var(--c-accent)' }"
-        >
-          <Icon icon="upload" class="mr-1" />{{ t('lib.upload') }}
-          <input type="file" accept="audio/*,video/*,.mkv,.flv" multiple class="sr-only" @change="onUpload" />
-        </label>
       </div>
       <p v-if="guildOnly" class="text-xs" :style="{ color: 'var(--c-text-muted)' }">
         <Icon icon="server" class="mr-1" aria-hidden="true" />{{ t('lib.guildOnly') }}
       </p>
-      <!-- 上传进度 -->
-      <ul v-if="uploads.length" role="list" class="flex flex-col gap-1.5">
-        <li v-for="u in uploads" :key="u.key" class="rounded-xl px-3 py-2"
-            :style="{ background: 'var(--c-surface)', boxShadow: 'var(--shadow-1)' }">
-          <div class="flex items-center gap-2 text-xs">
-            <span class="min-w-0 flex-1 truncate font-medium" :title="u.name">{{ u.name }}</span>
-            <span class="shrink-0 tabular-nums" :style="{ color: 'var(--c-text-muted)' }">
-              <template v-if="u.phase === 'uploading'">{{ formatBytes(u.sent) }} / {{ formatBytes(u.total) }}</template>
-              <template v-else-if="u.phase === 'processing'">{{ t('lib.processing') }}</template>
-            </span>
-            <button v-if="u.phase === 'uploading'" class="shrink-0 cursor-pointer border-0 bg-transparent p-0 text-xs"
-                    :style="{ color: 'var(--c-text-faint)' }" :title="t('common.cancel')"
-                    :aria-label="t('common.itemAction', { action: t('common.cancel'), title: u.name })"
-                    @click="u.ctrl.abort()"><Icon icon="xmark" aria-hidden="true" /></button>
-            <button v-if="u.phase === 'done' && u.itemId && !u.queued"
-                    class="shrink-0 cursor-pointer rounded-md border-0 px-2 py-0.5 text-xs font-semibold"
-                    :style="{ background: 'var(--c-accent)', color: 'var(--c-on-accent)' }"
-                    :aria-label="t('common.itemAction', { action: t('common.queue'), title: u.name })"
-                    @click="queueUpload(u)"><Icon icon="plus" class="mr-1" aria-hidden="true" />{{ t('common.queue') }}</button>
-            <span v-if="u.queued" class="shrink-0" :style="{ color: 'var(--c-accent)' }"><Icon icon="check" class="mr-1" />{{ t('common.queued') }}</span>
-          </div>
-          <progress v-if="u.phase === 'uploading'" class="bar mt-1.5" :value="u.sent" :max="Math.max(u.total, 1)"
-                    :aria-label="u.name" />
-          <!-- no value = indeterminate while the server extracts audio -->
-          <progress v-else-if="u.phase === 'processing'" class="bar mt-1.5" :aria-label="u.name" />
-          <p v-if="u.message" class="mt-1 text-xs"
-             :style="{ color: u.phase === 'error' || u.queueFailed ? 'var(--c-danger)' : 'var(--c-success)' }">{{ u.message }}</p>
-        </li>
-      </ul>
     </div>
 
     <!-- results -->
@@ -320,61 +206,3 @@ const TYPES = ['', 'file', 'url', 'radio'] as const
     </div>
   </section>
 </template>
-
-<style scoped>
-/* Native <progress> (exposes role=progressbar and its value), restyled as the thin accent bar. */
-.bar {
-  appearance: none;
-  border: 0 solid;
-  overflow: clip;
-  display: block;
-  inline-size: 100%;
-  block-size: 0.25rem;
-  border-radius: 1e5px;
-  background: var(--c-surface-2);
-  /* lets the indeterminate fill move in track units (cqi) */
-  container-type: inline-size;
-  --bar-indeterminate-duration: 1.5s;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .bar {
-    --bar-indeterminate-duration: 10s;
-  }
-}
-
-.bar:indeterminate {
-  --bar-animation: lib-bar-indeterminate var(--bar-indeterminate-duration) infinite linear;
-}
-
-.bar::-webkit-progress-bar {
-  background: transparent;
-}
-
-.bar::-webkit-progress-value {
-  background: var(--c-accent);
-  border-radius: 1e5px;
-  transition: inline-size 0.3s;
-  animation: var(--bar-animation, revert-rule);
-}
-
-.bar::-moz-progress-bar {
-  background: var(--c-accent);
-  border-radius: 1e5px;
-  transition: inline-size 0.3s;
-  animation: var(--bar-animation, revert-rule);
-}
-</style>
-
-<style>
-/* Unscoped on purpose: the name is referenced from a custom property, which
-   Vue's scoped keyframe renaming does not rewrite. */
-@keyframes lib-bar-indeterminate {
-  from, to {
-    inline-size: 30%;
-    margin-right: auto;
-  }
-  from { translate: -100%; }
-  to { translate: 100cqi; }
-}
-</style>

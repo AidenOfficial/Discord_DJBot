@@ -93,9 +93,7 @@ class WebLibraryTestCase(unittest.TestCase):
         var.cache = FakeCache()
         var.playlist = FakePlaylist()
         var.bot = FakeBot()
-        config = configparser.ConfigParser(interpolation=None, allow_no_value=True)
-        config.read_dict({'webinterface': {'upload_enabled': 'True', 'max_upload_file_size': '10M'}})
-        var.config = config
+        var.config = configparser.ConfigParser(interpolation=None, allow_no_value=True)
 
         var.music_db.insert_music(file_row('rock/a.mp3', tags=['fav']))
         var.music_db.insert_music(file_row('rock/b.mp3'))
@@ -119,8 +117,6 @@ class WebLibraryTestCase(unittest.TestCase):
         data = self.client.get('/api/library/info').get_json()
         self.assertEqual({'.', 'rock', 'jazz'}, set(data['dirs']))
         self.assertEqual({'fav', 'night'}, set(data['tags']))
-        self.assertTrue(data['upload_enabled'])
-        self.assertEqual(10 * 1024 * 1024, data['max_upload_file_size'])
 
     def test_query_all(self):
         data = self.query(page=1)

@@ -52,8 +52,8 @@ def _log_field(value, limit):
     return text if len(text) <= limit else text[:limit] + '...'
 
 
-# 上传按 32 MiB 分片(web_upload),别的请求体都是小 JSON
-MAX_REQUEST_BODY = 33 * 1024 * 1024
+# 请求体都是小 JSON,Flask 那层只放 1 MiB(interface.py);这里略大一点,让超限的请求拿到 Flask 的 JSON 413
+MAX_REQUEST_BODY = 2 * 1024 * 1024
 SESSION_LIFETIME = datetime.timedelta(days=7)
 
 

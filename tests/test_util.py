@@ -99,6 +99,14 @@ class TestCheckExtraConfig:
         assert sorted(obsolete) == [('bot', 'auto_check_update'), ('bot', 'pip3_path'),
                                     ('bot', 'target_version')]
 
+    def test_removed_upload_options_are_tolerated(self):
+        extra, obsolete = util.check_extra_config(*self._configs(
+            '[webinterface]\nupload_enabled = True\nmax_upload_file_size = 4G\n'
+            'upload_extract_audio = True\nuploaders =\n'))
+        assert extra == []
+        assert sorted(obsolete) == [('webinterface', 'max_upload_file_size'), ('webinterface', 'upload_enabled'),
+                                    ('webinterface', 'upload_extract_audio'), ('webinterface', 'uploaders')]
+
 
 class TestUpgradeExtractors:
     @staticmethod

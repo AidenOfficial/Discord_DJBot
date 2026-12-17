@@ -541,7 +541,7 @@ def test_web_interface_uses_waitress(config, monkeypatch):
     try:
         startup.start_web_interface('0.0.0.0', 8181)
         assert served['host'] == '0.0.0.0' and served['port'] == 8181
-        assert served['max_request_body_size'] == 33 * 1024 * 1024  # 分片上传每片 32 MiB
+        assert served['max_request_body_size'] == 2 * 1024 * 1024
         assert served['trusted_proxy'] is None
         # is_web_proxified 照旧装上 ReverseProxied
         assert isinstance(interface.web.wsgi_app, interface.ReverseProxied)

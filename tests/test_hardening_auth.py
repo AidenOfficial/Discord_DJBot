@@ -349,7 +349,6 @@ def test_rules_registered():
     assert rules['activity_token_fail'] == (('ip', 10, 60),)
     assert rules['activity_login'] == (('client', 10, 60),)
     assert rules['activity_refresh'] == (('client', 6, 60),)
-    assert rules['upload'] == (('client', 20, 60),)
     assert 'activity_token' not in rules
 
 

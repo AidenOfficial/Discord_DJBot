@@ -6,7 +6,7 @@ import '@fortawesome/fontawesome-svg-core/styles.css'
 import {
   faAngleLeft, faAngleRight, faArrowTurnUp, faCaretRight, faCheck, faChevronDown, faChevronRight,
   faCircle, faCircleHalfStroke, faCopy, faDownload, faEarDeaf, faHashtag, faServer, faFileImport, faFloppyDisk, faForwardStep,
-  faGlobe, faGripVertical, faMagnifyingGlass, faUpload, faHeadphones, faHeart, faListUl, faLock, faMoon, faMusic, faPause,
+  faGlobe, faGripVertical, faMagnifyingGlass, faHeadphones, faHeart, faListUl, faLock, faMoon, faMusic, faPause,
   faPen, faPlay, faPlus, faShuffle, faStar, faSun, faThumbtack, faTrashCan, faUser,
   faVolumeLow, faVolumeXmark, faXmark,
   faFolder, faVolumeHigh, faRightFromBracket, faRobot, faMicrophone, faTriangleExclamation,
@@ -20,7 +20,7 @@ config.autoAddCss = false
 library.add(
   faAngleLeft, faAngleRight, faArrowTurnUp, faCaretRight, faCheck, faChevronDown, faChevronRight,
   faCircle, faCircleHalfStroke, faCopy, faDownload, faEarDeaf, faHashtag, faServer, faFileImport, faFloppyDisk, faForwardStep,
-  faGlobe, faGripVertical, faMagnifyingGlass, faUpload, faHeadphones, faHeart, faListUl, faLock, faMoon, faMusic, faPause,
+  faGlobe, faGripVertical, faMagnifyingGlass, faHeadphones, faHeart, faListUl, faLock, faMoon, faMusic, faPause,
   faPen, faPlay, faPlus, faShuffle, faStar, faSun, faThumbtack, faTrashCan, faUser,
   faVolumeLow, faVolumeXmark, faXmark,
   faFolder, faVolumeHigh, faRightFromBracket, faRobot, faMicrophone, faTriangleExclamation,

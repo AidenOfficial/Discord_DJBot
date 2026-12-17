@@ -35,9 +35,8 @@ def test_trusted_proxies_default_is_loopback_and_private(defaults):
 
 def test_new_webinterface_and_bot_defaults(defaults):
     assert defaults.getboolean('webinterface', 'honor_script_name') is False
-    assert defaults.get('webinterface', 'uploaders') == ''
     assert defaults.getint('bot', 'max_download_mb') == 300
-    for key in ('trusted_proxies', 'honor_script_name', 'uploaders'):
+    for key in ('trusted_proxies', 'honor_script_name'):
         assert not defaults.has_option('bot', key)
     assert not defaults.has_option('webinterface', 'max_download_mb')
 
@@ -59,7 +58,7 @@ def _commented_keys_by_section(text):
 
 def test_example_documents_new_keys_in_the_right_section():
     keys = _commented_keys_by_section(_read('configuration.example.ini'))
-    assert {'trusted_proxies', 'honor_script_name', 'uploaders'} <= keys['webinterface']
+    assert {'trusted_proxies', 'honor_script_name'} <= keys['webinterface']
     assert 'max_download_mb' in keys['bot']
 
 
@@ -125,7 +124,7 @@ def test_web_port_is_not_published(services):
 def test_webui_doc_covers_public_checklist():
     doc = _read('deploy', 'WEBUI.md')
     for needle in ('Always Use HTTPS', 'HSTS', 'trusted_proxies', 'honor_script_name', 'SameSite=Lax',
-                   'uploaders', 'max_download_mb', 'allowed_guilds', 'max_active_sessions',
+                   'max_download_mb', 'allowed_guilds', 'max_active_sessions',
                    'Public Bot', 'POST /auth/logout', 'application/json', '/userban'):
         assert needle in doc, needle
     assert 'GET 显示页面' not in doc

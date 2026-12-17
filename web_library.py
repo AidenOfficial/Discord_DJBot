@@ -3,7 +3,7 @@
 取代旧 jQuery 界面的 /library/info、/library(action=query)和 /post(add_item_*)。
 
 曲库是所有服务器共用的。多服务器(有 Hub)时缓存下来的网址 / 电台条目(type=url / radio,
-都是有人播过才进库的)会暴露别的服务器放过什么,只有 bot 主人能看到;本地文件 / 上传的照常对所有人可见。
+都是有人播过才进库的)会暴露别的服务器放过什么,只有 bot 主人能看到;本地文件照常对所有人可见。
 
 服务器把曲库范围设成"只看本服务器"(bot.library_scope)时,只列这个服务器加过的条目;
 这些本来就是这里的人放的,网址 / 电台也对所有人可见。
@@ -16,10 +16,8 @@ import time
 
 from flask import Blueprint, abort, jsonify, request
 
-import util
 import variables as var
 import web_context
-import web_upload
 from bot import library_scope
 from database import Condition
 from media.cache import get_cached_wrapper_by_id
@@ -126,11 +124,6 @@ def create_blueprint(requires_auth):
             'dirs': get_all_dirs(scoped),
             'tags': var.music_db.query_all_tags(scoped),
             'scope': 'guild' if scoped else 'all',
-            # 前端据此显示上传按钮:多服务器时只有能上传的人才显示
-            'upload_enabled': var.config.getboolean("webinterface", "upload_enabled")
-            and web_upload.may_upload(),
-            'max_upload_file_size': util.parse_file_size(
-                var.config.get("webinterface", "max_upload_file_size")),
         })
 
     @api.route('/query', methods=['POST'])

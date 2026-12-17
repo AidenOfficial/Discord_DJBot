@@ -441,7 +441,7 @@ class MusicDatabase:
 
     @staticmethod
     def ensure_origin_table(conn):
-        """music_origin:(item_id, guild_id) 表示这首在这个服务器加过(进过队列、放过、上传、存进曲库)。
+        """music_origin:(item_id, guild_id) 表示这首在这个服务器加过(进过队列、放过、存进曲库)。
         返回是不是这次才建的。"""
         existed = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='music_origin'").fetchone()
         conn.execute("CREATE TABLE IF NOT EXISTS music_origin ("

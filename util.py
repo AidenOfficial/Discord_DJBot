@@ -313,19 +313,6 @@ def format_time(seconds):
     return f"{hours:d}:{minutes:02d}:{seconds:02d}"
 
 
-def parse_file_size(human):
-    units = {"B": 1, "KB": 1024, "MB": 1024 * 1024, "GB": 1024 * 1024 * 1024, "TB": 1024 * 1024 * 1024 * 1024,
-             "K": 1024, "M": 1024 * 1024, "G": 1024 * 1024 * 1024, "T": 1024 * 1024 * 1024 * 1024}
-    match = re.search(r"(\d+(?:\.\d*)?)\s*([A-Za-z]+)", human, flags=re.IGNORECASE)
-    if match:
-        num = float(match[1])
-        unit = match[2].upper()
-        if unit in units:
-            return int(num * units[unit])
-
-    raise ValueError("Invalid file size given.")
-
-
 def get_salted_password_hash(password):
     salt = os.urandom(10)
     hashed = hashlib.pbkdf2_hmac('sha1', password.encode("utf-8"), salt, 100000)
@@ -430,6 +417,11 @@ OBSOLETE_CONFIG = {
     ('bot', 'pip3_path'),          # !update 改用当前解释器的 pip
     ('commands', 'url_ban_list'),        # 并入 /banlist(本服务器)和 /globalbanlist
     ('commands', 'url_whitelist_list'),  # 并入 /globalbanlist
+    # 网页上传已删除
+    ('webinterface', 'upload_enabled'),
+    ('webinterface', 'max_upload_file_size'),
+    ('webinterface', 'upload_extract_audio'),
+    ('webinterface', 'uploaders'),
 }
 
 

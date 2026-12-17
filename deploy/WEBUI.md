@@ -150,7 +150,6 @@ is_web_proxified = True
 public_url = https://music.example.com
 ; trusted_proxies 保持默认(本机 + 私有网段,包含 cloudflared 的容器地址)
 ; honor_script_name 保持 False(Tunnel 回源到根路径,不需要 X-Script-Name)
-; uploaders =           ; 留空 = 服务多个服务器时只有 bot 主人能上传
 
 [bot]
 max_download_mb = 300   ; 单个链接下载上限(MB),0 = 不限
@@ -174,10 +173,8 @@ allowed_guilds = <你自己的服务器 ID>   ; bot 不打算给陌生人用时�
       Developer Portal → Bot 关掉 **Public Bot**,别人就没法把 bot 邀请进他们的服务器。
       `allowed_guilds` 之外的服务器,Discord 命令、网页和 Activity 都用不了。
 - [ ] `flask_secret` 不是默认值(或者不写,让 bot 自己生成并存进 settings 库)。
-- [ ] `uploaders`:上传的文件进本地曲库,所有服务器共用。服务多个服务器时只有 bot 主人和 `uploaders` 里的
-      Discord 用户 ID 能上传,其他人调上传接口返回 403。
 - [ ] `max_download_mb`:YouTube / B 站等链接的单个下载超过这个大小就不下载,防止有人点几十 GB 的视频
-      把磁盘写满。和上传上限 `max_upload_file_size` 是两回事。
+      把磁盘写满。
 
 **应用会自动做的(默认开着,一般不用改)**
 
@@ -391,7 +388,7 @@ public_url = https://<PUBLIC_HOST>
 
 - 默认勾着"使用所有服务器共用的整个曲库",和以前一样。
 - 取消勾选后,这个服务器的曲库页、`/search`、按标签加歌、文件命令、自动补全和 autoplay 只看
-  在本服务器加过的歌(进过队列、放过、在这里上传、从缓存存进曲库时选的是这个服务器)。
+  在本服务器加过的歌(进过队列、放过、从缓存存进曲库时选的是这个服务器)。
   这些本来就是这里的人点的,网址 / 电台条目也对本服务器所有人可见。
 - 归属记在 music 库的 `music_origin` 表;第一次升级时按播放记录补上以前各服务器放过的歌
   (加服务器字段之前的旧记录不算)。个人歌单和已经在队列里的歌不受影响。
@@ -442,16 +439,11 @@ public_url = https://<PUBLIC_HOST>
 - 按 Discord 用户 ID 识别,改昵称不影响绑定。
 - 绑定码输错 5 次锁 10 分钟。
 
-## 缓存与上传
+## 缓存
 
 - **Cache** 页:下载缓存占用、每首的大小/播放次数/最后使用时间。📌 固定 = 自动清理永不删除;
   💾 = 复制进本地曲库(`music_folder/saved/`);超过 `tmp_folder_max_size`(默认 4GB)时
   按"最久没用"淘汰,播放 ≥3 次的歌最后才淘汰。
-- **上传**(Library 页 Upload):分片上传(每片 32MB),不受 Cloudflare 单请求 100MB 限制,
-  断网会自动续传;单文件上限 `max_upload_file_size`(默认 4G)。视频默认只保留音轨
-  (`upload_extract_audio`),上传完直接进曲库,不用 rescan。
-  曲库是所有服务器共用的,服务多个服务器时只有 bot 主人和 `[webinterface] uploaders` 里的人能上传;
-  上传的文件算在当时选中的服务器名下(见上面的曲库范围)。
 - **链接下载上限**:`[bot] max_download_mb`(默认 300MB),单个视频 / 音频超过就不下载。
 
 ## 界面语言(i18n)
@@ -485,7 +477,6 @@ public_url = https://<PUBLIC_HOST>
 - [ ] 域名打开即 Web UI,未登录时被 Access 拦截。
 - [ ] 直连 NAS IP:8181 从公网不可达(仅 Tunnel 出站)。
 - [ ] `/api/status` 轮询正常、控件/队列/搜索/统计各页可用。
-- [ ] 上传大小上限 `max_upload_file_size` 符合预期;上传一个 >100MB 的视频能成功并只剩音轨。
 - [ ] 右上角显示的是自己的 Access 邮箱;设置别名后点一首歌,队列里显示别名。
 - [ ] bot 不在语音频道时,Now Playing 顶部有提示;Settings 里能让 bot 进出频道。
 - [ ] 开了 Discord Activity 的话:按上面"Discord Activity → 上线前检查清单"逐项过一遍。

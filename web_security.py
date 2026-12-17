@@ -125,8 +125,6 @@ RULES = {
     'activity_login': (('client', 10, 60),),
     # Activity 续期 / 登出(按令牌里的身份)
     'activity_refresh': (('client', 6, 60),),
-    # 上传文件
-    'upload': (('client', 20, 60),),
     # Activity 里的外部图片代理(搜索结果封面等):每张图都是一次出站请求
     'image_proxy': (('client', 240, 60),),
     # 电脑小程序上报正在放的歌(只在换歌 / 暂停 / 继续时报,按 Discord 账号)

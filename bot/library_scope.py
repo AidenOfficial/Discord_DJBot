@@ -1,7 +1,7 @@
 """曲库范围:每个服务器自己选看整个曲库,还是只看本服务器加过的。
 
   all    整个曲库(默认,和以前一样):所有服务器加过的、本地音乐文件夹里的都在
-  guild  只有本服务器加过的:在这里进过队列、放过、上传的、从这里的缓存存进曲库的
+  guild  只有本服务器加过的:在这里进过队列、放过、从这里的缓存存进曲库的
 
 设置存在服务器设置 library.scope。条目和服务器的关系记在 music 库的 music_origin 表
 (database.MusicDatabase.add_origin);第一次启动时按播放记录补上以前各服务器放过的。
@@ -68,7 +68,7 @@ def in_scope(item_id, guild_id, store=None):
 
 
 def note(item_id, guild_id):
-    """记下这首是这个服务器加的。从不抛异常(校验线程、播放循环、上传线程里调用)。"""
+    """记下这首是这个服务器加的。从不抛异常(校验线程、播放循环里调用)。"""
     db = getattr(var, 'music_db', None)
     if db is None or not item_id or not guild_id:
         return
