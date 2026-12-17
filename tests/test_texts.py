@@ -80,6 +80,37 @@ def literal_keys(node):
     return [node.value] if isinstance(node, ast.Constant) and isinstance(node.value, str) else []
 
 
+def test_no_emoji_in_the_code():
+    """直接写在代码里的符号也算,例如语音频道状态里的 ⏸。面板按钮的图标除外:那是 Discord 自己画的,处处一样。"""
+    found = []
+    for path in source_files():
+        tree = parse(path)
+        skip = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Expr)}  # 文档字符串
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and getattr(node.targets[0], 'id', None) == 'PANEL_BUTTONS':
+                skip |= {id(n) for n in ast.walk(node)}
+        found += [f'{path}:{n.lineno}: {n.value.strip()}' for n in ast.walk(tree)
+                  if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in skip
+                  and EMOJI.search(n.value)]
+    assert not found, '代码里有每个平台画得都不一样的符号,换成文字或颜文字:\n' + '\n'.join(found)
+
+
+def test_suggestions_name_the_current_song():
+    """队列建议里正在放的那首用文字标出来。"""
+    import types
+
+    import constants
+    from commands import autocomplete
+
+    class Queue(list):
+        current_index = 1
+
+    constants.load_lang('en_US')
+    songs = Queue(types.SimpleNamespace(format_title=lambda t=t: t) for t in ('One', 'Two'))
+    out = autocomplete._queue(types.SimpleNamespace(playlist=songs), None, '')
+    assert out == [('1. One', 1), ('2. Now playing · Two', 2)]
+
+
 def test_every_text_used_in_the_code_exists():
     """少一条,用到它的命令会直接报错。"""
     with open(os.path.join(ROOT, 'lang', 'en_US.json'), encoding='utf-8') as f:

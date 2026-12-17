@@ -151,12 +151,12 @@ def snapshot(bot):
 
 
 def voice_status(snap):
-    """语音频道状态文字:♪ 歌名 — 歌手(暂停时 ⏸)。没在放返回 ''(清除)。"""
+    """语音频道状态文字:♪ 歌名 — 歌手,暂停时"已暂停 · 歌名 — 歌手"。没在放返回 ''(清除)。"""
     if snap is None:
         return ''
     name = snap['title'] + (f" — {snap['artist']}" if snap['artist'] else '')
-    icon = '⏸' if snap['status'] == 'paused' else '♪'
-    return f"{icon} {name}"[:VOICE_STATUS_MAX]
+    lead = f"{tr('np_status_paused')} ·" if snap['status'] == 'paused' else '♪'
+    return f"{lead} {name}"[:VOICE_STATUS_MAX]
 
 
 def build_panel(snap):

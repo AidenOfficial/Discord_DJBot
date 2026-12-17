@@ -162,7 +162,7 @@ class PureTest(_VarCase):
         bot = FakeBot()
         self.assertEqual(np.voice_status(np.snapshot(bot)), '♪ Cherry Candy — Lunak')
         bot.is_pause = True
-        self.assertEqual(np.voice_status(np.snapshot(bot)), '⏸ Cherry Candy — Lunak')
+        self.assertEqual(np.voice_status(np.snapshot(bot)), 'Paused · Cherry Candy — Lunak')
         self.assertEqual(np.voice_status(None), '')
         var.playlist = FakePlaylist([FakeItem('b', 'x' * 900)])
         self.assertEqual(len(np.voice_status(np.snapshot(FakeBot()))), np.VOICE_STATUS_MAX)
@@ -267,7 +267,7 @@ class ControllerTest(_VarCase):
         n.tick(now=112)                                     # 暂停:立刻更新
         self.assertEqual(len(link.shows), 3)
         self.assertIn('Paused', link.shows[2][0]['author'])
-        self.assertEqual(link.statuses[-1], '⏸ One — A')
+        self.assertEqual(link.statuses[-1], 'Paused · One — A')
         n.tick(now=200)                                     # 暂停中不刷新进度
         self.assertEqual(len(link.shows), 3)
 
@@ -293,7 +293,7 @@ class ControllerTest(_VarCase):
         self.bot.thread = None                              # 没暂停,但 ffmpeg 没在跑:还没开始放
         self.np.tick(now=2)
         self.assertEqual(self.link.shows, [])
-        self.assertEqual(self.link.statuses, ['⏸ One — A', '♪ One — A'])  # 频道状态照常
+        self.assertEqual(self.link.statuses, ['Paused · One — A', '♪ One — A'])  # 频道状态照常
         self.bot.thread = object()
         self.np.tick(now=3)
         self.assertEqual(len(self.link.shows), 1)

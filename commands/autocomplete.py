@@ -7,6 +7,7 @@ import logging
 
 import variables as var
 from bot import library_scope
+from constants import tr_cli as tr
 from database import Condition
 
 log = logging.getLogger("bot")
@@ -34,7 +35,7 @@ def _queue(bot, ctx, current):
             continue
         if not _matches(current, title, str(i + 1)):
             continue
-        marker = '▶ ' if i == current_index else ''
+        marker = f"{tr('np_status_playing')} · " if i == current_index else ''
         out.append((f"{i + 1}. {marker}{title}", i + 1))
         if len(out) >= LIMIT:
             break
