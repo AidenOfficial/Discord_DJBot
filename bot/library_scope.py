@@ -13,6 +13,7 @@
 import logging
 
 import variables as var
+from bot.discord_users import NOBODY
 
 log = logging.getLogger("bot")
 
@@ -74,8 +75,8 @@ def note(item_id, guild_id, requester=None, asked_at=None):
     if db is None or not item_id or not guild_id:
         return
     discord_id = getattr(requester, 'discord_id', None)
-    if requester == 'AutoPlay' and not discord_id:
-        requester = None  # 自动播放挑的,不是谁点的
+    if requester in NOBODY and not discord_id:
+        requester = None  # 认不出是谁:空着,不然以后点它的人永远记不上
     try:
         db.add_origin(item_id, guild_id, asked_at, requester, discord_id)
     except Exception:

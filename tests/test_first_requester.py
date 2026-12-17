@@ -50,9 +50,16 @@ class RecordTest(Base):
         library_scope.note('a', 'g1', 'AutoPlay', 200)
         self.assertEqual(first('a'), ('carol', None, 300))
 
-    def test_someone_really_called_autoplay(self):
-        library_scope.note('a', 'g1', Requester('AutoPlay', 5), 100)
-        self.assertEqual(first('a'), ('AutoPlay', '5', 100))
+    def test_visitors_without_a_login_do_not_take_the_place_of_a_person(self):
+        library_scope.note('a', 'g1', Requester('Guest'), 100)
+        self.assertIsNone(first('a'))
+        library_scope.note('a', 'g1', ALICE, 200)
+        self.assertEqual(first('a'), ('Alice', '42', 200))
+
+    def test_someone_really_called_like_that(self):
+        for guild, name in (('g1', 'AutoPlay'), ('g2', 'Guest')):
+            library_scope.note('a', guild, Requester(name, 5), 100)
+            self.assertEqual(first('a', guild), (name, '5', 100))
 
     def test_each_guild_has_its_own(self):
         library_scope.note('a', 'g1', ALICE, 100)

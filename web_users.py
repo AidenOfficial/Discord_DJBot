@@ -229,14 +229,10 @@ def requester_avatar(user):
     return for_client(discord_users.avatar_of(getattr(user, 'discord_id', None)))
 
 
-# 不是某个人的名字:没登录的访客、自动播放、没有名字时的代称
-_NOBODY = {'Guest', 'AutoPlay', 'Discord'}
-
-
 def avatar_by_names(names, accounts):
     """播放记录里只有名字:这些名字合起来只对得上一个 Discord 账号时给他的头像,否则 None(不猜)。
     accounts:UserDatabase.accounts_by_name() 的结果。"""
-    if _NOBODY.intersection(names):
+    if discord_users.NOBODY.intersection(names):
         return None
     found = set().union(*(accounts.get(name, ()) for name in names))
     return for_client(discord_users.avatar_of(found.pop())) if len(found) == 1 else None
