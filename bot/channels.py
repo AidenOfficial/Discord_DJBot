@@ -384,7 +384,7 @@ class ChannelMixin(SessionQueue):
         if self.move_to_channel(target, 'people are back' if left else 'following users'):
             self._last_leaver = None
             if left is not None:
-                self._after_rejoin(left['resume'])
+                self._after_rejoin()
 
     def follow_would_move(self):
         """when_nobody_in_channel 用:跟随马上要带 bot 去别的频道时,就别暂停/清空了。"""
@@ -439,12 +439,13 @@ class ChannelMixin(SessionQueue):
             return info['channel']
         return max(crowd, key=lambda cid: (len(crowd[cid]), -cid))
 
-    def _after_rejoin(self, resume):
+    def _after_rejoin(self):
         self.forget_auto_left()
         self._empty_since = None
-        if resume and self.channel_settings()['idle_resume'] and self.is_pause and len(self.playlist) > 0:
+        # 离开期间有人手动暂停 / 停止过的(网页、/pause),pause_reason 已经是 None
+        if self.is_pause and self.pause_reason is not None and self.channel_settings()['idle_resume'] \
+                and len(self.playlist) > 0:
             log.info("channel: back with listeners, resuming playback")
-            self._idle_paused = False
             self.resume()
 
     def _auto_leave(self, minutes):
@@ -452,11 +453,10 @@ class ChannelMixin(SessionQueue):
         mine = self.my_channel_id()
         log.info("channel: nobody here for %d min, leaving the voice channel", minutes)
         if len(self.playlist) > 0:
-            # 手动暂停着的,回来后也别替人点继续
-            resume = not self.is_pause or getattr(self, '_idle_paused', False)
             if not self.is_pause:
-                self.pause()
-            self._idle_paused = True
+                self.pause('idle')
+            # 手动暂停着的,回来后也别替人点继续
+            resume = self.pause_reason is not None
             if self.channel_settings()['auto_rejoin'] and mine is not None:
                 present = [[str(u.session), str(cid)]
                            for cid, users in self.humans_by_channel().items() for u in users]
@@ -488,17 +488,14 @@ class ChannelMixin(SessionQueue):
             return
         humans = self.humans_by_channel().get(mine)
 
-        if not self.is_pause:
-            if getattr(self, '_idle_paused', False):
-                self._idle_paused = False  # 有人手动恢复了
-            if getattr(self, '_idle_was_paused', False):
-                self._empty_since = now   # 刚从暂停恢复,重新计时
+        if not self.is_pause and getattr(self, '_idle_was_paused', False):
+            self._empty_since = now   # 刚从暂停恢复,重新计时
 
         if humans:
             self._empty_since = None
-            if getattr(self, '_idle_paused', False):
-                self._idle_paused = False
-                if settings['idle_resume'] and self.is_pause:
+            if self.is_pause and self.pause_reason == 'idle':
+                self.pause_reason = None  # 关着自动继续的话,之后再打开也不补放
+                if settings['idle_resume']:
                     log.info("channel: someone is back, resuming playback")
                     self.resume()
             return
@@ -514,5 +511,4 @@ class ChannelMixin(SessionQueue):
             return
         if now - self._empty_since >= minutes * 60 and not self.follow_would_move():
             log.info("channel: nobody here for %d min, pausing playback", minutes)
-            self.pause()
-            self._idle_paused = True
+            self.pause('idle')

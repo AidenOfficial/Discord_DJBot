@@ -1049,11 +1049,13 @@ class PlayerMixin(SessionQueue):
         self.interrupt()
         self.playlist.clear()
         self.wait_for_ready = False
+        self.pause_reason = None
         self.log.info("bot: music stopped. playlist trashed.")
 
     def stop(self):
         self.interrupt()
         self.is_pause = True
+        self.pause_reason = None
         if len(self.playlist) > 0:
             self.wait_for_ready = True
         else:
@@ -1072,10 +1074,13 @@ class PlayerMixin(SessionQueue):
             self.song_start_at = -1
             self.read_pcm_size = 0
 
-    def pause(self):
+    def pause(self, reason=None):
+        """reason:bot 自己暂停时写明起因(见 SessionQueue.pause_reason);有人手动暂停不传。
+        自动暂停前先看 is_pause:已经手动暂停着的不能改成自动的,否则回头会被自动继续。"""
         # Kill the ffmpeg thread
         self.interrupt()
         self.is_pause = True
+        self.pause_reason = reason
         self.song_start_at = -1
         current = self.playlist.current_item() if len(self.playlist) > 0 else None
         if current:

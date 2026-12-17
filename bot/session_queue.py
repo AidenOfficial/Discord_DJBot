@@ -15,6 +15,12 @@ import variables as var
 
 
 class SessionQueue:
+    is_pause = False
+    #: 正暂停着的话,是谁停的:None = 有人手动暂停 / 停止,只有人能继续;其余是 bot 自己停的
+    #: ('idle' 频道没人太久、'empty' when_nobody_in_channel),起因过去后自己继续。
+    #: 只在 is_pause 为 True 时有意义,每次 pause() / stop() 都重新记
+    pause_reason = None
+
     @property
     def playlist(self):
         playlist = self.__dict__.get('_playlist')

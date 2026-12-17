@@ -368,9 +368,10 @@ class IdleBot(Bot):
         self.is_pause = False
         self.calls = []
 
-    def pause(self):
+    def pause(self, reason=None):
         self.calls.append('pause')
         self.is_pause = True
+        self.pause_reason = reason
 
     def resume(self):
         self.calls.append('resume')
@@ -540,6 +541,20 @@ class AutoLeaveTest(Base):
         self.assertEqual(b.link.moves, [None, 3])
         self.assertEqual(b.calls, [])
         self.assertIsNone(b.auto_left_channel())
+        self.tick(3)                                  # 回来之后播放循环照常检查有没有人
+        self.tick(3)
+        self.assertEqual(b.calls, [])
+        self.assertTrue(b.is_pause)
+
+    def test_paused_by_hand_while_away_is_kept_after_coming_back(self):
+        b = self.bot
+        self.leave_after_ten_minutes()
+        b.pause()                                     # 离开期间有人用 /pause
+        b.link.users.add(2, 'alice', 3)
+        b.follow_check()
+        self.tick(3)
+        self.assertEqual(b.link.moves, [None, 3])
+        self.assertTrue(b.is_pause)
 
     def test_never_rejoins_into_afk(self):
         b = self.bot

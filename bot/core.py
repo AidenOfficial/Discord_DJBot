@@ -177,7 +177,10 @@ class DJBot(PlayerMixin, ChannelMixin):
         """启动后不在语音里:恢复的队列先暂停(/play 或 Web 上点播放再继续,从当前这首开头放)。"""
         if self.link.my_channel_id is not None or len(self.playlist) == 0:
             return
+        left = self._auto_left()
         self.is_pause = True
+        # 没人时自己离开、之后休眠了的会话:离开时在放的,有人回来就继续
+        self.pause_reason = 'idle' if left and left['resume'] else None
         self.pause_at_id = ""
         self.wait_for_ready = self.playlist.current_index != -1
         self.log.info("bot: not in a voice channel, the restored queue of %s waits paused", self.guild_id or '-')
@@ -486,7 +489,8 @@ class DJBot(PlayerMixin, ChannelMixin):
 
         if humans > self._humans_in_channel and humans == 1:
             if var.config.get("bot", "when_nobody_in_channel") == "pause_resume":
-                self.resume()
+                if self.is_pause and self.pause_reason is not None:
+                    self.resume()
             elif var.config.get("bot", "when_nobody_in_channel") == "pause" and self.is_pause:
                 self.send_channel_msg(tr("auto_paused"))
         elif humans == 0 and self.link.my_channel_id is not None and len(self.playlist) != 0:
@@ -497,9 +501,11 @@ class DJBot(PlayerMixin, ChannelMixin):
             elif var.config.get("bot", "when_nobody_in_channel") == "stop":
                 self.log.info('bot: No user in my channel. Stop music now.')
                 self.clear()
-            else:
+            elif not self.is_pause:
                 self.log.info('bot: No user in my channel. Pause music now.')
-                self.pause()
+                # "pause" 模式要有人自己点继续,和手动暂停一样
+                resumes = var.config.get("bot", "when_nobody_in_channel") == "pause_resume"
+                self.pause('empty' if resumes else None)
 
         self._humans_in_channel = humans
 

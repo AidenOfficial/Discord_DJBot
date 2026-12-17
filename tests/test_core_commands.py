@@ -41,7 +41,7 @@ class FakeLink:
     channels = {}
 
 
-class CoreTest(unittest.TestCase):
+class CoreBase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self._saved = (var.db, var.config, var.user_db, var.store)
@@ -90,6 +90,8 @@ class CoreTest(unittest.TestCase):
         return CommandContext(actor=actor, name='Aiden', username='aiden', command=command,
                               argument=argument, voice_channel_id=voice, is_admin=admin)
 
+
+class CoreTest(CoreBase):
     def test_precheck_admin_and_ban(self):
         b = self.bot
         self.assertEqual(b.precheck(self.ctx('maxvol')), constants.tr_cli('not_admin'))
@@ -297,6 +299,62 @@ class CoreTest(unittest.TestCase):
         b.exit = True                                                         # 退出进程时断开语音:留着记录
         b._on_self_moved(57, None)
         self.assertEqual(var.store.get('777', 'voice_channel'), '57')
+
+
+class FakeQueue(list):
+    current_index = 0
+
+    def current_item(self):
+        return self[0] if self else None
+
+
+class AutoPauseTest(CoreBase):
+    """bot 自己暂停的会自己继续,有人手动暂停 / 停止 / 清空的不会。"""
+
+    def setUp(self):
+        super().setUp()
+        b = self.bot
+        b.bind_guild(777)
+        b.exit = False
+        b.thread = None
+        b.playhead = 42.0
+        b.pause_at_id = ''
+        b.wait_for_ready = False
+        b._leaving_until = 0.0
+        b._humans_in_channel = 1
+        b.schedule_follow_check = lambda delay=0: None
+        b.humans = 1
+        b.get_user_count_in_channel = lambda: b.humans if b.link.my_channel_id else 0
+        b.follow_would_move = lambda: False
+        song = mock.Mock()
+        song.id = 'song'
+        song.is_ready.return_value = True
+        b._playlist = FakeQueue([song])
+        b.link.my_channel_id = 55
+
+    def people(self, count):
+        self.bot.humans = count
+        self.bot._users_changed()
+
+    def test_pause_resume_mode_only_resumes_its_own_pause(self):
+        b = self.bot
+        var.config.set('bot', 'when_nobody_in_channel', 'pause_resume')
+        self.people(0)
+        self.assertTrue(b.is_pause)
+        self.people(1)
+        self.assertFalse(b.is_pause)
+        b.pause()                                                             # 手动暂停后走了,又回来
+        self.people(0)
+        self.people(1)
+        self.assertTrue(b.is_pause)
+
+    def test_pause_mode_waits_for_a_person(self):
+        b = self.bot
+        var.config.set('bot', 'when_nobody_in_channel', 'pause')
+        self.people(0)
+        self.people(1)
+        self.assertTrue(b.is_pause)
+        self.assertIsNone(b.pause_reason)
 
 
 
