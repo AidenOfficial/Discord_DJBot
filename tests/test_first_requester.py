@@ -148,6 +148,20 @@ class QueueTest(Base):
         self.assertIsNotNone(var.music_db.query_music_by_id(a.id))
         self.assertEqual(first(a.id), ('Alice', '42', 100))
 
+    def test_mode_switched_before_the_check(self):
+        modes = ('one-shot', 'repeat', 'single', 'random', 'autoplay')
+        for n, (old, new) in enumerate((old, new) for old in modes for new in modes):
+            with self.subTest(old=old, new=new):
+                queue, url = self.new_queue(mode=old), f'http://radio.example/mode{n}'
+                a, b = self.ask(ALICE, url), self.ask(BOB, url)
+                a.asked_at, b.asked_at = 100, 200
+                queue.extend([self.ask('AutoPlay', url), a, b])
+                queue.current_index = 0
+                queue.switch_mode(new)
+                queue.randomize()
+                queue._validate_pending()
+                self.assertEqual(first(a.id), ('Alice', '42', 100))
+
     def test_restored_queue_does_not_take_over(self):
         a = self.ask(ALICE)
         a.asked_at = 100
