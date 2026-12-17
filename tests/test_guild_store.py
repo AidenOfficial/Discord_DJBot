@@ -344,6 +344,57 @@ class SessionLoadTest(SessionBase):
         self.start(inside)
         self.assertFalse(getattr(inside, 'is_pause', False))
 
+    def saved(self, mode, ids, index):
+        var.store.adopt_legacy('777')
+        var.store.set('777', 'playback_mode', mode)
+        var.store.save_queue('777', index, [{'id': i, 'user': 'u'} for i in ids])
+
+    def restart(self, in_voice=True):
+        bot = self.make_bot(777)
+        bot.link.my_channel_id = 5 if in_voice else None
+        self.start(bot)
+        return bot
+
+    def first_song(self, bot):
+        """恢复后播放循环放的第一首:(id, 从几秒开始)。"""
+        bot.thread, bot.last_ffmpeg_err, bot.read_pcm_size = None, '', 0
+        bot.on_interrupting = False
+        for item in var.cache.values():
+            item.is_ready = lambda: True
+        bot.async_download_next = lambda: None
+        launched = []
+        bot.launch_music = lambda wrapper, start_from=0: launched.append((wrapper.id, start_from))
+        with mock.patch('bot.player.time.sleep'):
+            bot._loop_iteration()
+        return launched[0] if launched else None
+
+    def test_interrupted_song_starts_again_in_every_mode(self):
+        for mode in ('one-shot', 'repeat', 'single', 'random', 'autoplay'):
+            with self.subTest(mode=mode):
+                self.saved(mode, 'abcdefgh', 1)
+                bot = self.restart()
+                self.assertEqual(self.first_song(bot), ('b', 0))       # 以前放的是 c(random 随机)
+                self.assertIn('c', [w.id for w in bot.playlist])
+
+    def test_restored_pointer_survives_songs_missing_from_the_library(self):
+        self.saved('repeat', 'abcd', 2)
+        real = var.cache.get_item_by_id
+        var.cache.get_item_by_id = lambda _id: None if _id == 'a' else real(_id)
+        bot = self.restart()
+        self.assertEqual([w.id for w in bot.playlist], ['b', 'c', 'd'])
+        self.assertEqual(self.first_song(bot), ('c', 0))
+
+    def test_hibernated_session_resumes_only_what_was_playing(self):
+        for resume in (True, False):
+            with self.subTest(resume=resume):
+                self.saved('repeat', 'abc', 1)
+                var.store.set('777', 'channel.auto_left', json.dumps({'channel': 5, 'present': [], 'resume': resume}))
+                bot = self.restart(in_voice=False)
+                self.assertTrue(bot.is_pause)
+                bot.link.my_channel_id = 5
+                bot._after_rejoin()
+                self.assertEqual(bot.is_pause, not resume)
+
     def test_lazy_session_does_not_join_the_default_channel(self):
         bot = self.make_bot(777)
         from media.playlist import BasePlaylist

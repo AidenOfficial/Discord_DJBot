@@ -150,7 +150,7 @@ class DJBot(PlayerMixin, ChannelMixin):
 
         if not self.rejoin_saved_channel() and startup:
             self.join_channel()
-        self._pause_outside_voice()
+        self._restore_playback()
         self._humans_in_channel = self.get_user_count_in_channel()
         # 默认频道可能本来就没人:连上后按跟随设置检查一次
         self.schedule_follow_check(delay=5)
@@ -176,16 +176,22 @@ class DJBot(PlayerMixin, ChannelMixin):
         self.load_announce_channel()
         self._guild_state_loaded = True
 
-    def _pause_outside_voice(self):
-        """启动后不在语音里:恢复的队列先暂停(/play 或 Web 上点播放再继续,从当前这首开头放)。"""
-        if self.link.my_channel_id is not None or len(self.playlist) == 0:
+    def _restore_playback(self):
+        """恢复的队列从停下时的那一首接着放(从头开始:位置没有存)。不在语音里就先暂停,
+        /play 或 Web 上点播放再继续。"""
+        if len(self.playlist) == 0:
+            return
+        # 不设的话播放循环会先 next():停下时的那首被跳过,one-shot / autoplay 下还会被删掉
+        self.wait_for_ready = self.playlist.current_index != -1
+        self.playhead = 0
+        self._wait_started = time.time()
+        if self.link.my_channel_id is not None:
             return
         left = self._auto_left()
         self.is_pause = True
         # 没人时自己离开、之后休眠了的会话:离开时在放的,有人回来就继续
         self.pause_reason = 'idle' if left and left['resume'] else None
         self.pause_at_id = ""
-        self.wait_for_ready = self.playlist.current_index != -1
         self.log.info("bot: not in a voice channel, the restored queue of %s waits paused", self.guild_id or '-')
 
     # ---- 公告频道(按服务器存,key announce_channel;配置文件的是主服务器的后备) ----

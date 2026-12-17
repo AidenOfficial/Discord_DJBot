@@ -317,14 +317,21 @@ class BasePlaylist(list):
         if items:
             music_wrappers = []
             groups = {}  # 同一组的条目共用一个 dict,和入队时一样
-            for item in items:
+            saved_index = current_index
+            for position, item in enumerate(items):
                 music_wrapper = get_cached_wrapper_by_id(item['id'], item['user'])
-                if music_wrapper:
+                if not music_wrapper:
+                    if position < saved_index:
+                        current_index -= 1  # 前面有歌已经不在曲库里了:指针还要指着原来那首
+                else:
                     group = item.get('group')
                     if isinstance(group, dict) and group.get('key'):
                         music_wrapper.group = groups.setdefault(group['key'], group)
                     music_wrappers.append(music_wrapper)
-            self.from_list(music_wrappers, current_index)
+            self._restore(music_wrappers, current_index)
+
+    def _restore(self, wrappers, current_index):
+        self.from_list(wrappers, current_index)
 
     def async_validate(self):
         if not self.validating_thread_lock.locked():
@@ -588,6 +595,10 @@ class RandomPlaylist(BasePlaylist):
         self.version += 1
         random.shuffle(_list)
         return super().from_list(_list, -1)
+
+    def _restore(self, wrappers, current_index):
+        # 存的就是打乱后的顺序:照原样接着放,再打乱一次会丢掉正在放的那首
+        BasePlaylist.from_list(self, wrappers, current_index)
 
     def next(self):
         with self.playlist_lock:
