@@ -24,7 +24,7 @@ class Opt:
     desc: dict
     kind: str = 'str'        # str | int | user | choice | bool
     required: bool = False
-    choices: Tuple[str, ...] = ()
+    choices: Tuple[Tuple[str, dict], ...] = ()  # (传给命令的值, 各语言显示的名字)
     min: Optional[int] = None
     max: Optional[int] = None
     autocomplete: Optional[str] = None  # queue | playlist | file | radio | tag
@@ -94,11 +94,14 @@ def specs():
              options=(Opt('percent', _d('0–100', '0–100', '0–100'), kind='int', min=0, max=100),)),
         Spec('mode', 'mode', playback.cmd_mode, group='control',
              desc=_d('See or change how the queue plays', '看看或换个播放模式', '再生モードを見る・変える'),
-             options=(Opt('mode', _d('one-shot · repeat (loop the queue) · random · autoplay (from the library) · '
-                                     'single (loop one song)',
-                                     'one-shot 顺序 · repeat 列表循环 · random 随机 · autoplay 自动从曲库里挑 · single 单曲循环',
-                                     'one-shot 通常・repeat キューをループ・random・autoplay ライブラリから・single 1曲ループ'),
-                          kind='choice', choices=('one-shot', 'repeat', 'random', 'autoplay', 'single')),)),
+             options=(Opt('mode', _d('Pick one; Autoplay keeps going with songs from the library',
+                                     '选一个;自动播放会在队列放完后接着从曲库里挑歌',
+                                     'どれか選ぶ。自動再生はキューのあともライブラリから流す'),
+                          kind='choice', choices=(('one-shot', _d('Play once', '顺序', '通常')),
+                                                  ('repeat', _d('Repeat queue', '列表循环', 'リピート')),
+                                                  ('random', _d('Shuffle', '随机', 'シャッフル')),
+                                                  ('autoplay', _d('Autoplay', '自动播放', '自動再生')),
+                                                  ('single', _d('Repeat one', '单曲循环', '1曲リピート')))),)),
         Spec('stop_and_getout', 'leave', playback.cmd_stop_and_getout, group='control',
              desc=_d('Stop the music and leave the voice channel', '不放了,让 bot 离开语音频道', '音楽を止めて、bot がボイスチャンネルから抜ける')),
         Spec('joinme', 'join', admin.cmd_joinme, group='control', outside_channel=True,

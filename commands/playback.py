@@ -7,6 +7,7 @@ from urllib.parse import urlparse
 from constants import tr_cli as tr
 import util
 import variables as var
+from bot.now_playing import mode_label
 from media import lyrics
 
 from ._shared import send_multi_lines
@@ -259,7 +260,7 @@ def cmd_repeat(bot, user, text, command, parameter):
 
 def cmd_mode(bot, user, text, command, parameter):
     if not parameter:
-        bot.send_msg(tr("current_mode", mode=bot.playlist.mode), text)
+        bot.send_msg(tr("current_mode", mode=mode_label(bot.playlist.mode)), text)
         return
     mode = MODE_ALIASES.get(parameter.strip().lower())
     if mode is None:
@@ -267,6 +268,6 @@ def cmd_mode(bot, user, text, command, parameter):
     else:
         bot.switch_mode(mode)
         log.info(f"command: playback mode changed to {mode}.")
-        bot.send_msg(tr("change_mode", mode=mode, user=user), text)
+        bot.send_msg(tr("change_mode", mode=mode_label(mode), user=user), text)
 
 

@@ -32,7 +32,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from io import BytesIO
-from typing import Any, Callable, Dict, List, Literal, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 import audioop  # Python 3.13+ 由 audioop-lts 提供
 
@@ -911,6 +911,10 @@ class DiscordClient:
         for opt in spec.options:
             if opt.autocomplete:
                 command.autocomplete(opt.name)(self._make_autocomplete(opt))
+            if opt.choices:
+                app_commands.choices(**{opt.name: [
+                    app_commands.Choice(name=_desc(names, self.default_locale), value=value)
+                    for value, names in opt.choices]})(command)
         return command
 
     def _make_autocomplete(self, opt):
@@ -1846,6 +1850,4 @@ def _annotation(opt):
         return bool
     if opt.kind == 'user':
         return discord.User
-    if opt.kind == 'choice':
-        return Literal[tuple(opt.choices)]
     return str

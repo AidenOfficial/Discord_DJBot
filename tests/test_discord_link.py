@@ -324,6 +324,13 @@ class CommandTreeTest(unittest.TestCase):
         mode = asyncio.run(payload('mode'))['options'][0]
         self.assertEqual([c['value'] for c in mode['choices']],
                          ['one-shot', 'repeat', 'random', 'autoplay', 'single'])
+        # 选项显示的名字和面板、回复里的一样,不是内部的英文代号
+        for lang, locale in (('zh_CN', None), ('en_US', 'en-US'), ('ja_JP', 'ja')):
+            constants.load_lang(lang)
+            self.addCleanup(constants.load_lang, 'en_US')
+            for choice in mode['choices']:
+                shown = choice['name_localizations'][locale] if locale else choice['name']
+                self.assertEqual(shown, constants.tr_cli(f"np_mode_{choice['value']}"))
         play = asyncio.run(payload('play'))['options'][0]
         self.assertTrue(play['autocomplete'])
         ban = asyncio.run(payload('userban'))['options'][0]

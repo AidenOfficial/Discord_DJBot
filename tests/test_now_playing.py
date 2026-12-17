@@ -549,7 +549,8 @@ class LinkPanelTest(unittest.TestCase):
         from tests.test_discord_link import fake_interaction
         spec = Spec('mode', 'mode', lambda *a: None, _d('x', 'x', 'x'),
                     options=(Opt('mode', _d('m', 'm', 'm'), kind='choice',
-                                 choices=('one-shot', 'repeat', 'single', 'random', 'autoplay')),))
+                                 choices=tuple((v, _d(v, v, v)) for v in (
+                                     'one-shot', 'repeat', 'single', 'random', 'autoplay'))),))
         self.client._spec_by_key = {'mode': ('mode', spec)}
         self.link.on_panel_button = lambda action: ('mode', {'mode': 'repeat'})
         got, pokes = [], []
