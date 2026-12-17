@@ -107,6 +107,32 @@ class TitleTest(unittest.TestCase):
         self.assertEqual(['ISOxo'], self.read('【MV】inhuman / 非人类 - ISOxo | CS2 Music Kit', uploader='ISOxo',
                                               exists=['inhuman']))
 
+    def test_track_in_two_languages(self):
+        title = '【MV】Sunrise / 日出时分 - NovaKid | Game Music Kit'
+        self.assertEqual(['NovaKid'], self.read(title, exists=['Sunrise', 'NovaKid'], missing=['日出时分']))
+        # 歌手的中英文名也这样写
+        self.assertEqual(['Leehom Wang'], self.read('Leehom Wang / 王力宏 - Sunrise (Official Video)',
+                                                    exists=['Leehom Wang', '王力宏', 'Sunrise'],
+                                                    same=[('王力宏', 'Leehom Wang')]))
+
+    def test_both_sides_could_be_an_artist(self):
+        reading = rules.read_title('Harbor - Lantern (Official Audio)', names(exists=['Harbor', 'Lantern']))
+        self.assertEqual((['Harbor'], False), (reading.names, reading.sure))
+        reading = rules.read_title('Harbor - Lantern (Official Audio)', names(exists=['Harbor'], missing=['Lantern']))
+        self.assertTrue(reading.sure)
+
+    def test_festival_set_of_two_artists(self):
+        self.assertEqual(['Alpha', 'Bravo'], self.read('Alpha x Bravo WE2 | Some Festival 2024', known=['Bravo'],
+                                                       exists=['Alpha'], missing=['Bravo WE2', 'Some Festival 2024',
+                                                                                  'Alpha x Bravo WE2']))
+
+    def test_track_and_artist_side_by_side(self):
+        for title in ('晚風依舊(國語)林小雨-HQ', '林小雨   晚風依舊 無損音樂FLAC 歌詞LYRICS 純享', '晚風依舊 林小雨'):
+            self.assertEqual(['林小雨'], self.read(title, exists=['林小雨'], missing=['晚風依舊']), title)
+            self.assertEqual([], self.read(title, missing=['林小雨', '晚風依舊']), title)
+            self.assertEqual([], self.read(title, exists=['林小雨', '晚風依舊']), title)
+        self.assertEqual([], self.read('Quiet Evening Remix (双语字幕)', exists=['Quiet'], missing=['Evening']))
+
     def test_other_spellings_and_tracks_next_to_the_name(self):
         self.assertEqual(['李玖哲'], self.read('李玖哲+不只是場夢（抖音熱播）+『如果紅玫瑰再也不開』【動態歌詞】'))
         self.assertEqual(['龚格儿'], self.read('穿越火线主题曲 - 龚格儿'))
@@ -129,6 +155,9 @@ class TitleTest(unittest.TestCase):
         # 两个字的名字夹在别的字中间不算
         self.assertEqual([], self.read('落花情深深几许', known=['花情']))
         self.assertEqual([], self.read('Silver Bells', known=['Bells']))
+        # 整个标题和歌手同名:是歌名
+        self.assertEqual([], self.read('The Weekend (Official Audio)', same=[('The Weeknd', 'The Weekend')],
+                                       known=['The Weeknd']))
 
     def test_guest_in_the_library_does_not_replace_the_main_artist(self):
         n = names(known=['Selena Gomez'])
@@ -205,6 +234,13 @@ class LayerTest(unittest.TestCase):
         self.assertEqual((rules.NONE, []), self.decide(row('Weekend', 'Big Label', 'Weekend'), labels=['Big Label']))
         self.assertEqual((rules.AI, ['Someone']),
                          self.decide(row('Weekend', 'Big Label', 'Weekend', ai=['Someone']), labels=['Big Label']))
+
+    def test_recognised_as_something_named_like_the_track(self):
+        item = row('Blue7 - 林小雨【Baby I love you】', 'Blue', 'Blue 7')
+        known = {'known': ['林小雨', 'Blue'], 'missing': ['林小雨'], 'exists': ['Blue']}
+        self.assertEqual((rules.TITLE, ['林小雨']), self.decide(item, **known))
+        # 还没查完:可能是同一个人的另一种写法
+        self.assertEqual((rules.RECOGNITION, ['Blue']), self.decide(item, known=['林小雨', 'Blue']))
 
     def test_ai_only_when_the_rules_find_nothing(self):
         self.assertEqual((rules.AI, ['蕭煌奇']), self.decide(row('你是我的眼 蕭煌奇 好聽', ai=['蕭煌奇'])))

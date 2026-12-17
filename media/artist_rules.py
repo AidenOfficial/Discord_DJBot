@@ -203,6 +203,15 @@ def _without_reading(name):
     return re.sub(f'(?<=[{_CJK}])\\s*\\([^()]*\\)$', '', name)
 
 
+def _without_tail(name, names):
+    """"Tchami x Malaa WE2":后面带着场次、版本的,开头那几个字是曲库里的歌手。"""
+    if ' ' not in name or is_cjk(name) or names.is_known(name) or names.exists(name) is not False:
+        return name
+    parts = name.split(' ')
+    heads = [' '.join(parts[:n]) for n in range(len(parts) - 1, 0, -1)]
+    return next((h for h in heads if len(artist_key(h)) >= 3 and names.is_known(h)), name)
+
+
 class Side:
     """标题里分隔符一侧的文字,当成表演者来读。"""
 
@@ -211,6 +220,9 @@ class Side:
         text = re.sub(r'[(\[]\s*[)\]]', ' ', text).strip(' -–—|/·,&:')
         self.text = text
         self.names, self.pairs = [], []
+        # "inhuman / 非人类":同一个歌名的两种语言,和"歌手 / 歌手"长得一样
+        halves = [h.strip() for h in re.split(r'\s+/\s+', text)]
+        self.two_languages = len(halves) == 2 and is_cjk(halves[0]) != is_cjk(halves[1])
         if not text or _NOT_A_NAME.search(re.sub(r',\s', ' ', text)) or len(text) > MAX_NAME_CHARS:
             return
         # "李玖哲+不只是場夢":加号后面可能是歌名,确有其人才算一位歌手
@@ -222,6 +234,8 @@ class Side:
                 if pair:
                     self.pairs.append(pair)
                 self.names.append(pair[0] if pair else _without_reading(name))
+        if len(self.names) > 1:
+            self.names = [_without_tail(n, names) for n in self.names]
         self.names = unique(self.names, names)
 
     def status(self, names):
@@ -231,6 +245,8 @@ class Side:
         spellings = [self.names[0]] + [s for p in self.pairs[:1] for s in p if self.names[0] in p]
         if any(names.is_known(s) for s in spellings):
             return 'known'
+        if self.two_languages and any(is_cjk(n) and names.exists(n) is False for n in self.names):
+            return False  # 英文那半几乎总能撞上某个歌手名,中文那半查无此人就不是人名
         found = names.exists(self.names[0])
         # 还没查到时,"張雨生 Tom Chang" 这种并列写法多半是人名
         return True if found is None and len(spellings) > 1 else found
@@ -296,6 +312,8 @@ def read_title(title, names, track='', uploader=''):
             side = Side(parts[0], names)  # 另一侧全是装饰词,剩下的是歌手还是歌名要查过才知道
             if side.names and side.status(names) in ('known', True):
                 fallback = Reading(side.names, True, pairs=side.pairs)
+            else:
+                fallback = _read_unmarked(parts[0], names)
         elif len(parts) >= 2:
             fallback = _read_pair(parts[0], parts[1], names, track, music, artist_key(uploader))
     else:
@@ -345,10 +363,11 @@ def _read_pair(left, right, names, track, music, channel):
     if sb == 'known':
         return Reading(b.names, True, left, b.pairs)
     if sa is True:
-        return Reading(a.names, True, right, a.pairs)
+        # 两边都能查到人时只是按常规写法猜,不算有依据
+        return Reading(a.names, sb is not True, right, a.pairs)
     # "歌手 - 歌名" 是常规写法。左边查无此人、右边确有其人才反过来;
     # 单个英文单词("monday")几乎都能撞上某个歌手名,不算数
-    if sa is False and sb is True and (is_cjk(b.names[0]) or ' ' in b.names[0]):
+    if sa is False and sb is True and (is_cjk(b.names[0]) or ' ' in b.names[0] or a.two_languages):
         return Reading(b.names, True, left, b.pairs)
     if music and (a.names or b.names):  # 左边肯定不是人名时("穿越火线主题曲 - 龚格儿")才看右边
         side, other = (a, right) if a.names else (b, left)
@@ -373,9 +392,11 @@ def _read_unmarked(text, names):
             return Reading(side.names, True, clean[:m.start() + 1], side.pairs)
     parts = [p.strip() for p in re.split(r'\s+[|/]+\s*|\s*[|/]+\s+|\s*\|\s*', clean) if p.strip()]
     if len(parts) < 2:
-        parts = clean.split(' ') if is_cjk(clean) else []
-        if len(parts) != 2:
-            return None
+        # "濤聲依舊(國語)毛寧"、"蕭煌奇 你是我的眼 無損音樂 歌詞 純享":去掉装饰词后正好剩两段
+        parts = re.sub(r'\([^()]*\)', ' ', clean).split() if is_cjk(clean) else []
+        parts = [p for p in parts if not _MUSIC.search(p) and not _NOT_A_NAME.search(p)]
+        if len(parts) != 2 or not any(is_cjk(p) for p in parts):
+            return None  # 两个英文单词多半是一个歌名
     sides = [(Side(p, names), p) for p in parts[:2]]
     states = [s.status(names) for s, _ in sides]
     for wanted in ('known', True):
@@ -405,10 +426,12 @@ def scan_known(text, names):
             at = latin.find(f' {spelling} ')
             if at >= 0:
                 found.append((at, spelling))
+    whole = artist_key(artwork._clean(text)) if found else ''
     out, seen = [], set()
     for _, spelling in sorted(found, key=lambda f: (f[0], -len(f[1]))):
         group = names.group(spelling)
-        if group not in seen:
+        # 整个标题就是它时是歌名("The Weekend" 也是 The Weeknd 的别名)
+        if group not in seen and artist_key(spelling) != whole:
             seen.add(group)
             out.append(names.spelling(spelling))
     return out
@@ -489,7 +512,11 @@ def _performer_override(row, found, names):
     if is_cjk(performer) == is_cjk(found[0]):
         return reading if reading.sure or same_song else None
     # 文字不同可能是同一个人的另一种写法(Jay Chou / 周杰伦):查过、确有其人、又不是同一位才算
-    return reading if names.exists(performer) else None
+    if names.exists(performer):
+        return reading
+    # 没收录这位时("Love9 - 江辰"),要曲库里另有他的歌、标题另一侧又正是认出的歌名
+    unrelated = names.exists(performer) is False and names.exists(found[0]) is not None
+    return reading if unrelated and same_song and names.is_known(performer) else None
 
 
 class Decision:
