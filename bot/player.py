@@ -609,7 +609,8 @@ class PlayerMixin(SessionQueue):
         now = time.time()
         stage = getattr(item, 'stage', None)
         if stage is None:  # 本地文件 / 电台:没有下载阶段
-            stage = 'ready' if wrapper.is_ready() else 'starting'
+            # 不再经过 wrapper 去查缓存:这期间被切走的话会抛错,网页的状态里就没有当前曲了
+            stage = 'ready' if item.is_ready() else 'starting'
         if stage in ('ready',) and self.wait_for_ready:
             stage = 'launching'  # 文件已就绪,马上开始解码
         duration = getattr(item, 'duration', 0) or 0

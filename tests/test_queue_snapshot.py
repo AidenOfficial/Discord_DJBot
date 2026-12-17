@@ -184,6 +184,15 @@ class SnapshotTest(WebMixin, PreviousBase):
         self.assertEqual(status['current']['uid'], status['queue']['items'][1]['uid'])
         self.assertEqual(p.playlist[1].uid, status['current']['uid'])
 
+    def test_current_song_leaving_the_cache_while_its_progress_is_read(self):
+        p = self.use(mp.OneshotPlaylist())
+        p.wait_for_ready = True
+        gone = property(lambda item: var.cache.pop(item.id, None) and None)     # 正读到一半被切走
+        with mock.patch.object(FakeItem, 'stage', gone, create=True):
+            status = self.get()
+        self.assertNotIn('A', var.cache)
+        self.assertEqual(('A', 'launching'), (status['current']['id'], status['prep']['stage']))
+
     def test_uid_does_not_repeat_after_a_restart(self):
         self.assertNotEqual(W('A').uid, CachedItemWrapper(var.cache, 'A', 'url', 'u').uid)
 
