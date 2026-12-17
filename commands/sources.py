@@ -212,8 +212,7 @@ def cmd_rb_query(bot, user, text, command, parameter):
     log.info('cmd: Querying radio stations')
     if not parameter:
         log.debug('rbquery without parameter')
-        msg = tr('rb_query_empty')
-        bot.send_msg(msg, text)
+        bot.send_msg(tr('bad_parameter', command=command), text)
     else:
         log.debug('cmd: Found query parameter: ' + parameter)
         rb = RadioBrowser()

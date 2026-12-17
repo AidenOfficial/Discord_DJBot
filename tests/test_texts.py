@@ -1,5 +1,6 @@
 # coding=utf-8
 """给人看的文字里不放 emoji:每个平台画得都不一样。要表情就用颜文字,例如 (˘ω˘)。"""
+import ast
 import json
 import os
 import re
@@ -57,6 +58,49 @@ def test_languages_have_the_same_texts():
     for section in ('cli', 'web'):
         for name in LANGS:
             assert list(packs[name][section]) == list(packs['en_US'][section]), f'lang/{name}.json [{section}]'
+
+
+def source_files():
+    """bot 自己的 Python 文件(不含测试),相对仓库根目录。"""
+    for folder in ('.', 'bot', 'commands', 'media'):
+        for name in sorted(os.listdir(os.path.join(ROOT, folder))):
+            if name.endswith('.py'):
+                yield name if folder == '.' else f'{folder}/{name}'
+
+
+def parse(path):
+    with open(os.path.join(ROOT, path), encoding='utf-8') as f:
+        return ast.parse(f.read(), path)
+
+
+def literal_keys(node):
+    """tr() 的第一个参数可能是哪些键;运行时才拼出来的不算。"""
+    if isinstance(node, ast.IfExp):
+        return literal_keys(node.body) + literal_keys(node.orelse)
+    return [node.value] if isinstance(node, ast.Constant) and isinstance(node.value, str) else []
+
+
+def test_every_text_used_in_the_code_exists():
+    """少一条,用到它的命令会直接报错。"""
+    with open(os.path.join(ROOT, 'lang', 'en_US.json'), encoding='utf-8') as f:
+        pack = json.load(f)
+    missing, seen = [], 0
+    for path in source_files():
+        tree = parse(path)
+        sections = {'tr_cli': 'cli', 'tr_web': 'web'}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module == 'constants':
+                sections.update({a.asname: sections[a.name] for a in node.names if a.asname and a.name in sections})
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or not node.args:
+                continue
+            section = sections.get(getattr(node.func, 'id', None) or getattr(node.func, 'attr', None))
+            for key in literal_keys(node.args[0]) if section else ():
+                seen += 1
+                if key not in pack[section]:
+                    missing.append(f'{path}:{node.lineno}: {key}')
+    assert seen > 100  # 一条都没扫到的话,上面的检查就是空的
+    assert not missing, 'lang/*.json 里没有这些文字,三种语言都要加上:\n' + '\n'.join(missing)
 
 
 @pytest.mark.parametrize('lang', LANGS)
