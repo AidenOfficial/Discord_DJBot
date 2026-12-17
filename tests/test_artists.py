@@ -242,10 +242,17 @@ class LayerTest(unittest.TestCase):
         # 还没查完:可能是同一个人的另一种写法
         self.assertEqual((rules.RECOGNITION, ['Blue']), self.decide(item, known=['林小雨', 'Blue']))
 
-    def test_ai_only_when_the_rules_find_nothing(self):
+    def test_ai_answer_replaces_the_guess_but_not_the_recognition(self):
         self.assertEqual((rules.AI, ['蕭煌奇']), self.decide(row('你是我的眼 蕭煌奇 好聽', ai=['蕭煌奇'])))
-        self.assertEqual((rules.TITLE, ['Doja Cat']), self.decide(row('Doja Cat - Streets (Audio)', ai=['Wrong'])))
         self.assertEqual((rules.NONE, []), self.decide(row('CS玩家的专属圣诞曲', ai=[])))
+        self.assertEqual((rules.AI, ['Lantern']), self.decide(row('Harbor - Lantern (Audio)', ai=['Lantern'])))
+        self.assertEqual((rules.NONE, []), self.decide(row('Some Game - Official Trailer Music', ai=[])))
+        self.assertEqual((rules.RECOGNITION, ['Harbor']),
+                         self.decide(row('Harbor - Lantern (Audio)', 'Harbor', ai=['Lantern'])))
+        # 认出来的是原唱,标题写着翻唱的人
+        cover = row('Michael Bolton - When a Man Loves a Woman (Official Video)', 'Percy Sledge', 'When a Man Loves a Woman')
+        self.assertEqual((rules.AI, ['Bolton']), self.decide({**cover, 'ai': ['Bolton']}))
+        self.assertEqual((rules.TITLE, ['Michael Bolton']), self.decide({**cover, 'ai': []}))
 
 
 class GroupTest(unittest.TestCase):
@@ -602,6 +609,16 @@ class ClassifierTest(Base):
             classifier._resting = {k: v for k, v in classifier._resting.items() if v == float('inf')}
             self.drain(classifier)
         self.assertEqual(1, ask.call_count)
+
+    def test_ai_is_asked_about_guesses_too(self):
+        os.environ['ANTHROPIC_API_KEY'] = 'test'
+        self.add('a', 'Harbor - Lantern (Official Audio)')  # 两边都查无此人:按常规写法猜的
+        self.add('b', 'Adele - Hello (Official Audio)', artist='Adele')
+        self.age()
+        with mock.patch.object(artist_ai, 'ask', return_value={'a': ['Lantern']}) as ask:
+            self.drain()
+        self.assertEqual(['a'], [r['id'] for c in ask.call_args_list for r in c.args[0]])
+        self.assertEqual((rules.AI, [('lantern', 'Lantern')]), var.music_db.artists.assignments()['a'])
 
     def test_an_unexpected_error_rests_that_source_only(self):
         self.add('a', 'bliss')

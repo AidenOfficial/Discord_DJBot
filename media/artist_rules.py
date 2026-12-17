@@ -1,11 +1,11 @@
 """曲库按歌手分类:纯规则部分(不联网、不碰数据库),media/artists.py 负责调度和存储。
 
-decide() 按来源从可信到不可信依次试,前一层给出结果就不看后一层:
+decide() 依次看:
 
   tag          本地文件自带的标签
   recognition  bot 已经认出来的(YouTube Music 元数据 / 卡片、曲库匹配、Shazam),"xxx - Topic" 频道
-  title        标题里写着的(拆标题用 artwork.parse_title,不另写一套)
-  ai           标题拆不出时 Claude 读出来的(media/artist_ai.py)
+  title        标题里写着的(去装饰词用 artwork._clean,不另写一套)
+  ai           标题拆不出、或者分不清哪边是歌手时,Claude 读出来的(media/artist_ai.py);读过的不再按规则猜
   none         没有歌手
 
 封面匹配找的是"哪首歌",翻唱会配到原唱。所以标题明写着另一位表演者、而认出的歌手
@@ -520,20 +520,26 @@ def _performer_override(row, found, names):
 
 
 class Decision:
-    __slots__ = ('source', 'names', 'pairs')
+    """sure = False:按常规写法猜的,能问 AI 时再问一遍。"""
+    __slots__ = ('source', 'names', 'pairs', 'sure')
 
-    def __init__(self, source, names, pairs=()):
-        self.source, self.names, self.pairs = source, names, list(pairs)
+    def __init__(self, source, names, pairs=(), sure=True):
+        self.source, self.names, self.pairs, self.sure = source, names, list(pairs), sure
 
 
 def decide(row, names):
-    """row:id type title artist track uploader ai(上次 AI 的回答,[] 表示它说没有,None 没问过)。"""
+    """row:id type title artist track uploader ai(上次 AI 的回答,[] 表示它说没有,None 没问过)。
+
+    AI 只在规则没把握时才问,问过的就以它为准:它读的是整个标题,规则只看写法。"""
     source, found = recognised(row, names)
     title = row.get('title') or ''
+    ai = row.get('ai')
     if source != NONE:
         other = _performer_override(row, found, names)
+        if other is not None and ai:
+            return Decision(AI, unique(ai, names))
         if other is not None:
-            return Decision(TITLE, unique(other.names + guests(title), names), other.pairs)
+            return Decision(TITLE, unique(other.names + guests(title), names), other.pairs, other.sure)
         pairs = []
         if source != TAG:
             # 标题里和他并列的也算上("ROSÉ & Bruno Mars - APT." 认出来的只有 ROSÉ)
@@ -546,14 +552,15 @@ def decide(row, names):
         return Decision(source, found, pairs)
     if row.get('type') == 'radio':
         return Decision(NONE, [])
+    if ai is not None:
+        found = unique(ai, names)
+        return Decision(AI if found else NONE, found)
     reading = read_title(title, names, uploader=row.get('uploader') or '')
     if reading is not None and reading.names:
-        return Decision(TITLE, unique(reading.names + guests(title), names), reading.pairs)
+        return Decision(TITLE, unique(reading.names + guests(title), names), reading.pairs, reading.sure)
     channel = _official_channel(row.get('uploader'), names)
     if channel:
         return Decision(TITLE, [channel])
-    if row.get('ai'):
-        return Decision(AI, unique(row['ai'], names))
     return Decision(NONE, [])
 
 

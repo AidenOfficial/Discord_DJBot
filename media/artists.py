@@ -282,7 +282,8 @@ class Classifier:
     def _plan(self, rows, decisions, wanted):
         """还能去问的事,按顺序。"""
         online = artwork.lookup_enabled()
-        open_rows = [r for r in rows if decisions[r['id']].source == rules.NONE and r['type'] != 'radio']
+        open_rows = [r for r in rows if r['type'] != 'radio'
+                     and (decisions[r['id']].source == rules.NONE or not decisions[r['id']].sure)]
         cutoff = time.time() - MIN_AGE
         tasks = []
         if online:
