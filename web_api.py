@@ -163,28 +163,6 @@ def _set_mode(mode):
     web_context.session().save_setting('playback_mode', mode)
 
 
-def _mark_current_skipped():
-    if var.play_history is None:
-        return
-    try:
-        current = web_context.playlist().current_item()
-        if current and not web_context.session().is_pause:
-            var.play_history.mark_skipped(current.id, web_context.session().guild_id or None)
-    except Exception:
-        pass
-
-
-def _skip():
-    """Same semantics as the legacy /post action=next."""
-    _mark_current_skipped()
-    web_context.playlist().skip_current()  # in single-loop mode, break out for one step
-    if not web_context.session().is_pause:
-        web_context.session().interrupt()
-    else:
-        web_context.playlist().next()
-        web_context.session().wait_for_ready = True
-
-
 def _stop():
     if var.config.getboolean('bot', 'clear_when_stop_in_oneshot') \
             and web_context.playlist().mode == 'one-shot':
@@ -308,7 +286,7 @@ def create_blueprint(requires_auth):
         elif action == 'resume':
             web_context.session().resume()
         elif action == 'skip':
-            _skip()
+            web_context.session().skip()
         elif action == 'stop':
             _stop()
         elif action == 'clear':

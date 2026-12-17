@@ -168,7 +168,9 @@ class BasePlaylist(list):
     def skip_current(self):
         # A user skip. Most modes don't care (next() already advances);
         # single-loop overrides this to break out of the loop for one step.
-        pass
+        with self.playlist_lock:
+            # 刚删掉当前曲、还没来得及往下走:指针已经在下一首上,要跳过的就是它
+            self._stay_once = False
 
     def find(self, id):
         with self.playlist_lock:
@@ -551,6 +553,7 @@ class SingleLoopPlaylist(BasePlaylist):
 
     def skip_current(self):
         with self.playlist_lock:
+            super().skip_current()
             self._advance_once = True
 
     def next(self):
@@ -645,6 +648,9 @@ class AutoPlaylist(OneshotPlaylist):
         self.refresh()
 
     def next(self):
-        if len(self) == 0:
+        current = super().next()
+        if not current:
+            # 放完了就换一批,不等下一次 next():跳过最后一首时马上有得放
             self.refresh()
-        return super().next()
+            current = super().next()
+        return current

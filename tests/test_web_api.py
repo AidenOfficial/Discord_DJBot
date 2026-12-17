@@ -1,4 +1,5 @@
 import base64
+import logging
 import os
 import sys
 import tempfile
@@ -7,6 +8,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import variables as var  # noqa: E402
+from bot.player import PlayerMixin  # noqa: E402
 
 
 class FakeItem:
@@ -113,6 +115,17 @@ class FakeBot:
 
     def interrupt(self):
         self.calls.append('interrupt')
+
+    # 跳过走真实实现
+    thread = None
+    pause_at_id = ''
+    log = logging.getLogger('test')
+    MAX_SKIP_TRIES = PlayerMixin.MAX_SKIP_TRIES
+    _switches = 0
+    _switch_lock = PlayerMixin._switch_lock
+    _switching = PlayerMixin._switching
+    _advance = PlayerMixin._advance
+    skip = PlayerMixin.skip
 
     def clear(self):
         self.calls.append('clear')

@@ -172,22 +172,7 @@ def _send_lyrics(bot, text, item, data):
 
 
 def cmd_skip(bot, user, text, command, parameter):
-    # statistics: an explicit skip flags the current play as skipped
-    if var.play_history is not None and not bot.is_pause:
-        try:
-            current = bot.playlist.current_item()
-            if current:
-                var.play_history.mark_skipped(current.id, bot.guild_id or None)
-        except Exception:
-            pass
-
-    bot.playlist.skip_current()  # in single-loop mode, break out for one step
-    if not bot.is_pause:
-        bot.interrupt()
-    else:
-        bot.playlist.next()
-        bot.wait_for_ready = True
-
+    bot.skip()
     if len(bot.playlist) == 0:
         bot.send_msg(tr('queue_empty'), text)
 
