@@ -121,7 +121,7 @@ export const zhCN: Record<Key, Msg> = {
   'queue.endRepeat': '放完从头再来',
   'queue.endSingle': '一直重复正在放的这首',
   'queue.endRandom': '放完重新打乱，再来一轮',
-  'queue.endAutoplay': '放完后自动从曲库里接着挑',
+  'queue.endAutoplay': '( ˘ω˘ ) Enjoy your autopilot',
   'queue.clear': '全部清空',
   'queue.preparing': '准备中',
   'queue.full': '队列已经排满了，等放掉几首再点。',

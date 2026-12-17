@@ -1,5 +1,7 @@
 # coding=utf-8
 """曲库记着每首歌在这个服务器第一次是谁点的(music_origin 的 requester / requester_id / asked_at)。"""
+import configparser
+import logging
 import os
 import sqlite3
 import sys
@@ -7,16 +9,20 @@ import types
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
 
+import constants  # noqa: E402
 import tests.test_cache_store as cs  # noqa: E402
 import tests.test_web_library as wl  # noqa: E402
 import variables as var  # noqa: E402
 import web_users  # noqa: E402
-from bot import cache_store, discord_users, library_scope  # noqa: E402
+from bot import cache_store, discord_users, library_scope, notices, now_playing  # noqa: E402
 from bot.discord_users import Requester  # noqa: E402
+from bot.player import PlayerMixin  # noqa: E402
 from database import Condition, DatabaseMigration, MusicDatabase, SettingsDatabase  # noqa: E402
 from media.cache import MusicCache, get_cached_wrapper_by_id, get_cached_wrapper_from_scrap  # noqa: E402
+from media.item import SongError  # noqa: E402
 from media.playlist import BasePlaylist, get_playlist  # noqa: E402
 from tests.test_library_scope import Base, row  # noqa: E402
 
@@ -122,8 +128,8 @@ class MigrationTest(unittest.TestCase):
                              {'a': ('Alice', '42', 900), 'b': ('Bob', None, 901)})
 
 
-class QueueTest(Base):
-    """从队列进曲库:真的 MusicCache、wrapper 和校验。"""
+class QueueBase(Base):
+    """真的 MusicCache、wrapper 和校验。"""
 
     def setUp(self):
         super().setUp()
@@ -144,6 +150,10 @@ class QueueTest(Base):
     @staticmethod
     def ask(user, url='http://radio.example/1'):
         return get_cached_wrapper_from_scrap(type='radio', url=url, name='Radio', user=user)
+
+
+class QueueTest(QueueBase):
+    """从队列进曲库。"""
 
     def test_validation_order_does_not_matter(self):
         a, b = self.ask(ALICE), self.ask(BOB)
@@ -234,6 +244,156 @@ class QueueTest(Base):
         self.queue.append(self.ask(BOB))
         self.queue._validate_pending()
         self.assertEqual(first(a.id)[:2], ('Bob', '77'))
+
+
+class AutoplayTest(QueueBase):
+    """自动播放挑的歌写第一次点它的人,但只是写给人看。a:Alice 在这里点过;b:只有别的服务器的 Bob 点过;c:没人点过。"""
+
+    def setUp(self):
+        super().setUp()
+        saved = {n: getattr(var, n, None) for n in ('config', 'user_db', 'bot', 'play_history')}
+        self.addCleanup(lambda: [setattr(var, n, v) for n, v in saved.items()])
+        var.config = configparser.ConfigParser(interpolation=None, allow_no_value=True)
+        var.config.read(os.path.join(ROOT, 'configuration.default.ini'), encoding='utf-8')
+        var.user_db = web_users.UserDatabase(os.path.join(self.tmp.name, 'people.db'))
+        constants.load_lang('en_US')
+        patcher = mock.patch('media.radio.get_radio_title', return_value='Live')
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        for item_id in 'abc':
+            var.music_db.insert_music(dict(row(item_id, 'radio'), url=f'http://radio.example/{item_id}',
+                                           ready='yes', duration=0))
+        discord_users.remember(42, 'Alice', 'abc123')
+        library_scope.note('a', 'g1', ALICE, 100)
+        library_scope.note('b', 'g2', BOB, 50)
+        self.queue = self.new_queue(mode='autoplay')
+        self.session = self.queue.session
+        self.session.__dict__.update(
+            playlist=self.queue, is_pause=False, playhead=0, said=[],
+            volume_helper=types.SimpleNamespace(plain_volume_set=0.5))
+        self.session.send_channel_msg = self.session.said.append
+        var.bot = self.session
+
+    def client(self):
+        from flask import Flask
+        import web_api
+        app = Flask(__name__)
+        app.register_blueprint(web_api.create_blueprint(lambda f: f))
+        for target in ('web_api.artwork', 'web_api.lyrics'):
+            patcher = mock.patch(target)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        web_api.artwork.has_hd.return_value = False
+        web_api.lyrics.status.return_value = 'off'
+        return app.test_client()
+
+    def shown(self, client=None):
+        items = (client or self.client()).get('/api/queue').get_json()['items']
+        return {i['id']: (i['requester'], i['requester_avatar'], i['first_asked_at']) for i in items}
+
+    def entry(self, item_id):
+        return next(w for w in self.queue if w.id == item_id and w.user == 'AutoPlay')
+
+    ALICES = ('Alice', 'https://cdn.discordapp.com/avatars/42/abc123.png?size=128', 100)
+    NOBODYS = ('AutoPlay', None, None)
+
+    def test_the_first_asker_is_shown_and_only_from_this_guild(self):
+        self.queue.refresh()
+        self.assertEqual(self.shown(), {'a': self.ALICES, 'b': self.NOBODYS, 'c': self.NOBODYS})
+        self.assertEqual({(w.user, w.user_id) for w in self.queue}, {('AutoPlay', None)})
+
+    def test_current_song_in_the_status_and_in_discord(self):
+        self.queue.extend([get_cached_wrapper_by_id(i, 'AutoPlay') for i in 'ac'])
+        library_scope.find_first_askers(self.queue, 'g1')
+        client = self.client()
+        for item_id, shown, name in (('a', self.ALICES, 'Alice'), ('c', self.NOBODYS, 'AutoPlay')):
+            self.queue.point_to([w.id for w in self.queue].index(item_id))
+            current = client.get('/api/status').get_json()['current']
+            self.assertEqual((current['requester'], current['requester_avatar'], current['first_asked_at']), shown)
+            wrapper = self.queue.current_item()
+            self.assertEqual(now_playing._requester(wrapper), name)
+            self.assertIn(f'added by</i> {name}', wrapper.format_song_string())
+            self.assertIn(f'added by</i> {name}', wrapper.format_current_playing())
+
+    def test_one_query_per_batch_and_none_per_poll(self):
+        real, opened = sqlite3.connect, []
+
+        def connect(path, *args, **kwargs):
+            opened.append(path)
+            return real(path, *args, **kwargs)
+
+        client = self.client()
+        with mock.patch.object(var.music_db, 'first_requesters', wraps=var.music_db.first_requesters) as asked:
+            self.queue.refresh()
+            self.queue._validate_pending()
+            self.assertEqual(asked.call_count, 1)
+            with mock.patch('sqlite3.connect', side_effect=connect):
+                for _ in range(5):
+                    rv = client.get('/api/status', headers={'X-DJ-Queue': 'old'})
+                    self.assertEqual(len(rv.get_json()['queue']['items']), 3)
+            self.assertEqual(asked.call_count, 1)
+        self.assertNotIn(var.music_db.db_path, opened)
+
+    def test_playing_it_credits_autoplay_and_leaves_the_record_alone(self):
+        played = []
+        var.play_history = types.SimpleNamespace(
+            record=lambda item_id, title, kind, user, duration, guild_id=None: played.append((item_id, user)))
+        self.queue.refresh()
+        self.queue._validate_pending()
+        player = object.__new__(type('Player', (PlayerMixin,), {'guild_id': 'g1'}))
+        player.log, player._ffmpeg_stderr_lines, said = logging.getLogger('test'), [], []
+        player.send_channel_msg, player.update_activity = said.append, lambda *a: None
+        with mock.patch('bot.player.sp.Popen', side_effect=OSError('no ffmpeg in tests')):
+            for item_id in 'ac':
+                try:
+                    player.launch_music(self.entry(item_id), 0)
+                except OSError:
+                    pass
+        self.assertEqual(played, [('a', 'AutoPlay'), ('c', 'AutoPlay')])
+        self.assertIn('Alice', said[0])
+        self.assertEqual(first('a'), ('Alice', '42', 100))
+        self.assertIsNone(first('c'))
+
+    def test_a_failure_is_not_reported_to_the_first_asker(self):
+        self.queue.refresh()
+        notices.report(self.session, self.entry('a'), SongError(reason='network'))
+        self.assertEqual(len(self.session.said), 1)
+        self.assertNotIn('Alice', self.session.said[0])
+
+    def test_restored_queue(self):
+        self.queue.refresh()
+        self.queue.current_index = 0
+        self.queue.save()
+        self.assertEqual({e['user'] for e in var.store.load_queue('g1')[1]}, {'AutoPlay'})
+        var.cache = MusicCache(var.music_db)
+        self.queue = self.session.playlist = self.new_queue(mode='autoplay')
+        with mock.patch.object(var.music_db, 'first_requesters', wraps=var.music_db.first_requesters) as asked:
+            self.queue.load()
+            self.assertEqual(asked.call_count, 1)
+        self.assertEqual(self.shown(), {'a': self.ALICES, 'b': self.NOBODYS, 'c': self.NOBODYS})
+
+    def test_someone_asks_for_a_song_autoplay_has_queued(self):
+        self.queue.refresh()
+        self.queue._validate_pending()
+        picked = self.entry('c')
+        mine = get_cached_wrapper_by_id('c', BOB)
+        mine.asked_at = 300
+        self.queue.append(mine)
+        mine.version = 99  # 资料没变:版本号往上走只能是因为认出了人
+        version = self.queue.version
+        self.queue._validate_pending()
+        self.assertGreater(self.queue.version, version)  # 网页靠它知道要重新取队列
+        self.assertEqual((picked.first_asked, picked.user), ((BOB, 300), 'AutoPlay'))
+        self.assertEqual((mine.first_asked, mine.user), (None, 'Bob'))  # 他自己点的那条照常
+
+    def test_repeating_keeps_it_and_people_are_never_replaced(self):
+        self.queue.refresh()
+        self.assertEqual(self.entry('a').again().first_asked, (ALICE, 100))
+        for user in (BOB, Requester('AutoPlay', 5)):  # 真有人叫这个名字
+            wrapper = get_cached_wrapper_by_id('a', user)
+            self.assertFalse(library_scope.find_first_askers([wrapper], 'g1'))
+            self.assertIs(wrapper.shown_user, user)
 
 
 class SaveToLibraryTest(cs.Base):

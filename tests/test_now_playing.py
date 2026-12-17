@@ -204,6 +204,14 @@ class PureTest(_VarCase):
         self.assertIn('Live', live['description'])
         self.assertNotIn('●', live['description'])
 
+    def test_panel_names_the_first_asker_of_an_autoplay_song(self):
+        var.playlist = FakePlaylist([FakeItem('a')])
+        wrapper = var.playlist[0]
+        wrapper.user, wrapper.first_asked = 'AutoPlay', None
+        self.assertIn('Requested by AutoPlay', np.build_panel(np.snapshot(FakeBot()))['footer'])
+        wrapper.first_asked = ('Mevius', 100)
+        self.assertIn('Requested by Mevius', np.build_panel(np.snapshot(FakeBot()))['footer'])
+
     def test_cover_from_thumbnail_and_color(self):
         thumb = base64.b64encode(tiny_jpeg((5, 10, 20))).decode()
         var.playlist = FakePlaylist([FakeItem('a', thumbnail=thumb)])

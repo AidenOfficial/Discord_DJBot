@@ -370,6 +370,7 @@ class BasePlaylist(list):
                     if isinstance(group, dict) and group.get('key'):
                         music_wrapper.group = groups.setdefault(group['key'], group)
                     music_wrappers.append(music_wrapper)
+            library_scope.find_first_askers(music_wrappers, guild_id)
             # 一首都不在了就回到"还没开始",不然之后加的第一首会被跳过
             self.from_list(music_wrappers, current_index if music_wrappers else -1)
 
@@ -428,7 +429,12 @@ class BasePlaylist(list):
                 self._drop(item.id)
                 continue
 
-            if item.version > ver:
+            # 自动播放正排着的歌有人点了:刚记下是谁,那一条也跟着显示
+            with self.playlist_lock:
+                same = [w for w in (*self, *self._played) if w.id == item.id and w is not item]
+            named = library_scope.find_first_askers(same, getattr(self.session, 'guild_id', ''))
+
+            if item.version > ver or named:
                 self.touch()
 
         self.log.debug("playlist: validating finished.")
@@ -680,6 +686,7 @@ class AutoPlaylist(OneshotPlaylist):
 
         if dicts:
             _list = [get_cached_wrapper_from_dict(_dict, "AutoPlay") for _dict in dicts]
+            library_scope.find_first_askers(_list, getattr(self.session, 'guild_id', ''))
             self.from_list(_list, -1)
 
     def _next(self):

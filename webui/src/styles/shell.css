@@ -89,6 +89,7 @@
   .slot.end::before { bottom: auto; height: 12px; }
   .slot.end :is(time, p) { color: var(--soft); }
   .slot.end p { grid-column: 2 / 4; }
+  .face { margin-inline-end: .25em; white-space: nowrap; }
   .end-acts { display: flex; grid-column: 4 / -1; align-items: center; justify-content: end; gap: 6px; }
   .only-s { display: none; }
 
@@ -177,7 +178,9 @@
     .slot::before { left: calc(var(--pad) + 56px + 5px); }
     .slot-t { font-size: .9375rem; -webkit-line-clamp: 1; line-clamp: 1; }
     .only-s { display: inline; }
+    .slot.end p { font-size: .875rem; }
     .end-acts { grid-column: 4; gap: 0; }
+    .end-acts .btn { gap: 6px; padding: 0 10px; }
     .none { padding-top: 22vh; }
     .none h1 { font-size: 2rem; }
     .alerts { padding: 10px 12px; }

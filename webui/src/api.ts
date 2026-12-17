@@ -19,10 +19,13 @@ export interface CurrentItem {
   album: string
   /** 曲库里的正式歌名(匹配到专辑封面时才有),视频标题里的歌手/MV 标注都去掉了 */
   track: string
-  /** 点歌人:网页点的是 Web 昵称(没有就邮箱前缀 / Guest),Discord 点的绑定了是 Web 昵称、否则是 Discord 名 */
+  /** 点歌人:网页点的是 Web 昵称(没有就邮箱前缀 / Guest),Discord 点的绑定了是 Web 昵称、否则是 Discord 名。
+      自动播放挑的歌是这个服务器第一次点它的人,没有记录时是 'AutoPlay' */
   requester: string
   /** 点歌人的 Discord 头像;没绑定 Discord 或没设头像是 null */
   requester_avatar: string | null
+  /** 自动播放挑的歌:requester 第一次点它的时间,unix 秒。这次就是他点的、不知道是谁的是 null */
+  first_asked_at: number | null
   /** SponsorBlock 会跳过的片段 [开始, 结束](秒),只有当前曲有 */
   skip_segments?: [number, number][]
   /** 后台下载中(预下载 / 边下边播)才有 */

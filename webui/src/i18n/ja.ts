@@ -121,7 +121,7 @@ export const ja: Record<Key, Msg> = {
   'queue.endRepeat': '最初の曲に戻ります',
   'queue.endSingle': '再生中の曲をくり返します',
   'queue.endRandom': '並べ替えてもう一度再生します',
-  'queue.endAutoplay': 'その後はライブラリから自動で選びます',
+  'queue.endAutoplay': '( ˘ω˘ ) Enjoy your autopilot',
   'queue.clear': 'すべてクリア',
   'queue.preparing': '準備中',
   'queue.full': 'キューがいっぱいです。何曲か再生されてからもう一度お試しください。',

@@ -73,7 +73,9 @@ def mode_label(mode):
 
 
 def _requester(wrapper):
-    user = getattr(wrapper, 'user', '') or ''
+    """点歌人;自动播放挑的歌是这个服务器第一次点它的人(有记录的话)。"""
+    first = getattr(wrapper, 'first_asked', None)
+    user = first[0] if first else getattr(wrapper, 'user', '') or ''
     if not user:
         return ''
     try:

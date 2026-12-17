@@ -96,7 +96,7 @@ const hasLyrics = computed(() => !!props.current.lyrics && props.current.lyrics 
       <h2 :key="`t${current.uid}`">{{ title }}</h2>
       <div :key="`m${current.uid}`" class="meta">
         <span>{{ artist }}</span>
-        <WhoAsked :name="current.requester" :avatar="current.requester_avatar" />
+        <WhoAsked :name="current.requester" :avatar="current.requester_avatar" :first-at="current.first_asked_at" />
       </div>
     </div>
     <div class="prog">

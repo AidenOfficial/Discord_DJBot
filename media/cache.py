@@ -193,6 +193,9 @@ class CachedItemWrapper:
         self.user = user
         # 什么时候点的:校验是后点的先做,谁第一个点只能看这个
         self.asked_at = time.time()
+        # 自动播放挑的歌:(这个服务器第一次点它的人, 那次的时间),不知道就是 None。只给人看,
+        # 统计、来历、失败提醒都认 user(library_scope.find_first_askers)
+        self.first_asked = None
         self.type = type
         self.log = logging.getLogger("bot")
         self.version = 0
@@ -209,6 +212,11 @@ class CachedItemWrapper:
     def user_id(self):
         """点歌人的 Discord 账号 id(user 是 bot.discord_users.Requester);不知道是谁就是 None。"""
         return getattr(self.user, 'discord_id', None)
+
+    @property
+    def shown_user(self):
+        """写给人看的点歌人。"""
+        return self.first_asked[0] if self.first_asked else self.user
 
     def item(self):
         item = self.lib.get(self.id)
@@ -260,6 +268,7 @@ class CachedItemWrapper:
         """同一首、同一个人点的,再排一条。"""
         other = CachedItemWrapper(self.lib, self.id, self.type, self.user)
         other.version, other.group, other.asked_at = self.version, self.group, self.asked_at
+        other.first_asked = self.first_asked
         return other
 
     def revive(self):
@@ -308,10 +317,10 @@ class CachedItemWrapper:
         return fn(playhead, buffer_secs) if fn else False
 
     def format_current_playing(self):
-        return self.item().format_current_playing(self.user)
+        return self.item().format_current_playing(self.shown_user)
 
     def format_song_string(self):
-        return self.item().format_song_string(self.user)
+        return self.item().format_song_string(self.shown_user)
 
     def format_title(self):
         return self.item().format_title()
