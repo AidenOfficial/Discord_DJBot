@@ -70,8 +70,8 @@ def youtube_channel(url):
 
 
 def lookup_artists(names):
-    """MusicBrainz 上叫这些名字(或有这个别名)的歌手 → {名字: [[写法, ...], ...]},没有是 []。
-    几个名字一起问时,结果太多会截断,截断后没找到的不在返回里:要单独再问。"""
+    """MusicBrainz 上叫这些名字(或有这个别名)的歌手 → ({名字: [[写法, ...], ...]}, 其中是厂牌的名字)。
+    没有这位歌手是 []。几个名字一起问时,结果太多会截断,截断后没找到的不在返回里:要单独再问。"""
     quoted = [re.sub(r'(["\\])', r'\\\1', name) for name in names]
     query = ' OR '.join(f'artist:"{q}" OR alias:"{q}"' for q in quoted)
     for attempt in itertools.count(1):
@@ -83,7 +83,7 @@ def lookup_artists(names):
             raise Unreachable("musicbrainz: busy")
         time.sleep(attempt * 2)
     if response.status_code == 400:  # 有它读不懂的名字
-        return {names[0]: []} if len(names) == 1 else {}
+        return ({names[0]: []} if len(names) == 1 else {}), set()
     if response.status_code != 200:
         raise Unreachable(f"musicbrainz: HTTP {response.status_code}")
     try:
@@ -92,7 +92,15 @@ def lookup_artists(names):
         raise Unreachable("musicbrainz: not JSON") from e
     complete = len(names) == 1 or (data.get('count') or 0) <= len(data.get('artists') or [])
     found = {name: matching_artists(name, data) for name in names}
-    return {name: spellings for name, spellings in found.items() if spellings or complete}
+    return ({name: spellings for name, spellings in found.items() if spellings or complete},
+            {name for name in names if is_label(name, data)})
+
+
+def is_label(name, data):
+    """拿厂牌当歌手名发行的("88rising"),MusicBrainz 上有专门的标签。只看名字完全一样的第一个。"""
+    key = rules.artist_key(name)
+    artist = next((a for a in data.get('artists') or [] if rules.artist_key(a.get('name')) == key), {})
+    return any(tag.get('name') == 'label as artist' for tag in artist.get('tags') or [])
 
 
 def matching_artists(name, data):
@@ -164,13 +172,14 @@ def group_names(counts, lookups, pairs):
     return groups, spellings
 
 
-def classify(rows, lookups):
-    """整个曲库重新判断一遍(纯计算)。返回 ({id: Decision}, {key: 组}, 还想查的名字 {key: 写法})。"""
-    exists = {key: bool(found) for key, found in lookups.items()}
+def classify(rows, lookups, labels=()):
+    """整个曲库重新判断一遍(纯计算)。lookups / labels:查过的歌手名、其中的厂牌。
+    返回 ({id: Decision}, {key: 组}, 还想查的名字 {key: 写法})。"""
+    exists = {key: bool(found) and key not in labels for key, found in lookups.items()}
     # 没有并列写法的歌手名最可靠,拿来判断 "A & B" 该不该拆
     plain = {rules.artist_key(r['artist']) for r in rows
              if r['artist'] and not re.search(r'[&,、;×]|\s(?:x|feat|ft|with|and)\b', r['artist'], re.I)}
-    names = rules.Names(exists, plain)
+    names = rules.Names(exists, plain - set(labels), labels=labels)
     first = {r['id']: rules.recognised(r, names)[1] for r in rows}
     main = {found[0] for found in first.values() if found}
     written = [n for found in first.values() for n in found]
@@ -185,7 +194,7 @@ def classify(rows, lookups):
             by_group.setdefault(groups[rules.artist_key(name)], []).append(name)
         for group, extra in spellings.items():
             by_group.setdefault(group, []).extend(extra)
-        names = rules.Names(exists, {rules.artist_key(n) for n in main}, groups, by_group)
+        names = rules.Names(exists, {rules.artist_key(n) for n in main}, groups, by_group, labels)
         decisions = {}
         for i, row in enumerate(rows):
             decisions[row['id']] = rules.decide(row, names)
@@ -222,7 +231,7 @@ class Classifier:
         self._dirty = False
         tables = self.db.artists
         rows = tables.rows()
-        decisions, groups, wanted = classify(rows, tables.lookups())
+        decisions, groups, wanted = classify(rows, tables.lookups(), tables.labels())
         before = tables.assignments()
         changed = {}
         for item_id, decision in decisions.items():
@@ -292,13 +301,13 @@ class Classifier:
         self.db.artists.save_state(row['id'], uploader=youtube_channel(row['url']))
 
     def _lookup(self, names):
-        self._save_lookups(lookup_artists(names))
+        self._save_lookups(*lookup_artists(names))
         for name in [n for n in names if ('lookup', n) in self._tasks]:
-            self._save_lookups(lookup_artists([name]))
+            self._save_lookups(*lookup_artists([name]))
 
-    def _save_lookups(self, found):
+    def _save_lookups(self, found, labels):
         for name, spellings in found.items():
-            self.db.artists.save_lookup(rules.artist_key(name), name, spellings)
+            self.db.artists.save_lookup(rules.artist_key(name), name, spellings, name in labels)
             self._tasks.remove(('lookup', name))
 
     def _recognise(self, row):

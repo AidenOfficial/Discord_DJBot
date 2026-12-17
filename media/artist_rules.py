@@ -59,8 +59,9 @@ class Names:
     """关于名字已经知道的事。exists / same 来自 MusicBrainz 的查询缓存,known 是曲库里已经认出来的歌手。
     还没查过的名字记进 wanted,由 media/artists.py 慢慢去查,查到后重新判断。"""
 
-    def __init__(self, exists=None, known=(), groups=None, written=None):
+    def __init__(self, exists=None, known=(), groups=None, written=None, labels=()):
         self._exists = exists or {}     # key -> 有没有这个歌手;没有这个 key = 还没查过
+        self._labels = labels           # 查出来是厂牌的 key
         self.groups = groups or {}      # key -> 同一位歌手的代表 key
         self.known = {self.groups.get(k, k) for k in known}
         self.wanted = {}                # key -> 写法
@@ -99,6 +100,9 @@ class Names:
     def same(self, a, b):
         return self.group(a) == self.group(b)
 
+    def is_label(self, name):
+        return artist_key(name) in self._labels
+
 
 _COMMA = re.compile(r'\s*,\s+(?!(?:jr|sr|the|his|her|ii|iii)\b)', re.I)
 # 没有 and:"YOUNG AND BROKE"、"And One" 里它是名字的一部分,两位歌手并列都写 &
@@ -132,11 +136,11 @@ def split_joint(text, names):
 
 
 def unique(items, names):
-    """去重(同一组只留第一个)、去掉占位名;有别人时厂牌不算。"""
+    """去重(同一组只留第一个)、去掉占位名和查出来是厂牌的;只是名字像厂牌的,有别人时才不算。"""
     out, seen = [], set()
     for name in items:
         name = re.sub(r'\s+', ' ', name or '').strip(' ,&/|-–—·#')
-        if not valid_name(name) or names.group(name) in seen:
+        if not valid_name(name) or names.is_label(name) or names.group(name) in seen:
             continue
         seen.add(names.group(name))
         out.append(name)

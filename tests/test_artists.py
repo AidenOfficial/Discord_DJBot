@@ -19,8 +19,8 @@ from media import artist_ai, artist_rules as rules, artists, artwork  # noqa: E4
 import media.url  # noqa: E402,F401  注册 url 类型
 
 
-def names(known=(), exists=(), missing=(), same=()):
-    """known:曲库里已有的歌手;exists / missing:MusicBrainz 上有 / 没有;same:同一位歌手的几种写法。"""
+def names(known=(), exists=(), missing=(), same=(), labels=()):
+    """known:曲库里已有的歌手;exists / missing:MusicBrainz 上有 / 没有;same:同一位歌手的几种写法;labels:厂牌。"""
     found = {rules.artist_key(n): True for n in exists}
     found.update({rules.artist_key(n): False for n in missing})
     groups, written = {}, {}
@@ -29,7 +29,8 @@ def names(known=(), exists=(), missing=(), same=()):
         for n in spellings:
             groups.setdefault(rules.artist_key(n), main)
         written.setdefault(main, []).extend(spellings)
-    return rules.Names(found, [rules.artist_key(n) for n in known], groups, written)
+    return rules.Names(found, [rules.artist_key(n) for n in known], groups, written,
+                       {rules.artist_key(n) for n in labels})
 
 
 def row(title, artist='', track='', uploader='', ai=None, item_type='url', item_id='x'):
@@ -77,6 +78,8 @@ class SplitTest(unittest.TestCase):
     def test_labels_only_count_when_alone(self):
         self.assertEqual(['DJ OKAWARI'], rules.unique(['Monster Siren Records', 'DJ OKAWARI'], names()))
         self.assertEqual(['Monster Siren Records'], rules.unique(['Monster Siren Records'], names()))
+        # 查出来确实是厂牌的,单独出现也不算
+        self.assertEqual([], rules.unique(['Big Label'], names(labels=['Big Label'])))
 
 
 class TitleTest(unittest.TestCase):
@@ -198,6 +201,11 @@ class LayerTest(unittest.TestCase):
     def test_junk_recognition_is_ignored(self):
         self.assertEqual((rules.NONE, []), self.decide(row('「雨爱」听完感觉老通透了', '用户6397869166')))
 
+    def test_a_label_is_not_an_artist(self):
+        self.assertEqual((rules.NONE, []), self.decide(row('Weekend', 'Big Label', 'Weekend'), labels=['Big Label']))
+        self.assertEqual((rules.AI, ['Someone']),
+                         self.decide(row('Weekend', 'Big Label', 'Weekend', ai=['Someone']), labels=['Big Label']))
+
     def test_ai_only_when_the_rules_find_nothing(self):
         self.assertEqual((rules.AI, ['蕭煌奇']), self.decide(row('你是我的眼 蕭煌奇 好聽', ai=['蕭煌奇'])))
         self.assertEqual((rules.TITLE, ['Doja Cat']), self.decide(row('Doja Cat - Streets (Audio)', ai=['Wrong'])))
@@ -250,6 +258,13 @@ class GroupTest(unittest.TestCase):
         self.assertEqual([['周杰倫', 'Jay Chou']], artists.matching_artists('Jay Chou', data))
         self.assertEqual([], artists.matching_artists('Nobody', data))
 
+    def test_label_tag(self):
+        tagged = {'name': 'Big Label', 'tags': [{'name': 'pop'}, {'name': 'label as artist'}]}
+        self.assertTrue(artists.is_label('big label', {'artists': [{'name': 'Other'}, tagged]}))
+        # 同名的歌手排在前面;只是别名对得上
+        self.assertFalse(artists.is_label('Big Label', {'artists': [{'name': 'Big Label'}, tagged]}))
+        self.assertFalse(artists.is_label('BL', {'artists': [{**tagged, 'aliases': [{'name': 'BL'}]}]}))
+
 
 class LookupTest(unittest.TestCase):
     """向 MusicBrainz 查名字:成批问、它忙的时候重试、问不到不能当成"没有这个歌手"。"""
@@ -262,7 +277,9 @@ class LookupTest(unittest.TestCase):
             self.queries.append(params['query'])
             return answers.pop(0)
         with mock.patch.object(artists, '_get', get), mock.patch.object(artists.time, 'sleep'):
-            return artists.lookup_artists(names)
+            found, labels = artists.lookup_artists(names)
+            self.assertEqual(set(), labels)
+            return found
 
     def test_batch(self):
         found = {'artists': [{'name': 'Adele'}, {'name': 'Love Inc.'}], 'count': 3000}
@@ -437,7 +454,8 @@ class ClassifierTest(Base):
         super().setUp()
         self.asked = []
         for name, answer in (('youtube_channel', lambda url: self.asked.append(url) or ''),
-                             ('lookup_artists', lambda names: self.asked.extend(names) or {n: [] for n in names})):
+                             ('lookup_artists',
+                              lambda names: (self.asked.extend(names) or {n: [] for n in names}, set()))):
             patcher = mock.patch.object(artists, name, answer)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -539,6 +557,16 @@ class ClassifierTest(Base):
             self.drain(classifier)
             self.assertEqual(1, channel.call_count)
         self.assertEqual(['Adele'], self.asked)
+
+    def test_a_label_found_online_stops_being_an_artist(self):
+        self.add('a', 'Weekend', artist='Big Label', track='Weekend')
+        classifier = artists.Classifier(var.music_db)
+        classifier.rebuild()
+        self.assertEqual(rules.RECOGNITION, self.source('a'))
+        with mock.patch.object(artists, 'lookup_artists',
+                               lambda names: ({n: [[n]] for n in names}, {'Big Label'} & set(names))):
+            self.drain(classifier)
+        self.assertEqual(rules.NONE, self.source('a'))
 
     def test_saving_an_item_wakes_the_worker(self):
         classifier = self.drain()

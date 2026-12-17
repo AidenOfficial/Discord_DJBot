@@ -346,6 +346,7 @@ class ArtistTables:
                      "key TEXT PRIMARY KEY, "
                      "name TEXT NOT NULL, "
                      "found TEXT NOT NULL, "                    # JSON:[[写法, ...], ...],空 = 没有这个歌手
+                     "label INTEGER NOT NULL DEFAULT 0, "       # 是厂牌,不是歌手
                      "checked_at REAL NOT NULL)")
 
     def _connect(self):
@@ -383,10 +384,19 @@ class ArtistTables:
         finally:
             conn.close()
 
-    def save_lookup(self, key, name, found):
+    def labels(self):
+        """查出来是厂牌的名字 {key}。"""
+        conn = self._connect()
+        try:
+            return {key for key, in conn.execute("SELECT key FROM artist_lookup WHERE label")}
+        finally:
+            conn.close()
+
+    def save_lookup(self, key, name, found, label=False):
         with self._write() as conn:
-            conn.execute("INSERT OR REPLACE INTO artist_lookup (key, name, found, checked_at) VALUES (?, ?, ?, ?)",
-                         (key, name, json.dumps(found, ensure_ascii=False), time.time()))
+            conn.execute("INSERT OR REPLACE INTO artist_lookup (key, name, found, label, checked_at) "
+                         "VALUES (?, ?, ?, ?, ?)",
+                         (key, name, json.dumps(found, ensure_ascii=False), int(label), time.time()))
 
     def save_state(self, item_id, **fields):
         """只改给出的字段(uploader / ai_names / ai_title / recognised)。"""
