@@ -129,8 +129,8 @@ access_aud = <Access 应用 Overview 页的 Application Audience (AUD) Tag>
 
 - [ ] 域名的 SSL/TLS → Edge Certificates 打开 **Always Use HTTPS** 和 **HSTS**
       (先用较短的 max-age 试,确认没问题再加长)。会话 Cookie 带 `Secure`,走 http 登录不上。
-- [ ] Tunnel 的 Public hostname 回源 `http://botamusique:8181`;Access 只套 `/api/logs`、`/api/cache`
-      (`/api/logs/client` Bypass),见下一节。整站不套 Access。
+- [ ] Tunnel 的 Public hostname 回源 `http://botamusique:8181`。整站和 `/api/` 下的任何路径都不套 Access,
+      原因见下一节。
 
 **NAS / compose**
 
@@ -211,55 +211,24 @@ allowed_guilds = <你自己的服务器 ID>   ; bot 不打算给陌生人用时�
       (不是 JSON、不带 Origin)返回 403;网页上的暂停按钮照常能用。
 - [ ] 打开 `https://music.example.com/auth/logout` 不会退出,点页面上的退出按钮才退出。
 
-管理接口(日志、缓存)想再加一层,看下一节。
+## 管理接口(日志、缓存)由 bot 自己检查权限
 
-## 管理接口再套一层 Cloudflare Access(按路径)
+用 Discord 登录上公网时,**不要**给 `/api/logs`、`/api/cache` 单独套 Cloudflare Access。
+这些接口是页面在后台请求的:Access 会回一个跳到登录页的 302,后台请求走不完这个登录,
+页面只会显示"读取日志失败 / 读取缓存失败"。Discord Activity 里更没有地方完成 Access 登录。
 
-普通入口只用 Discord 登录,**只给管理路径**套 Access:Cloudflare 在边缘先要求 Access 登录,
-通过后请求才到 bot,bot 照常再检查是不是 bot 主人(`[bot] admin` 里的 Discord ID)。
-两层都过才能用,Access 这层不改变应用里的身份(身份仍然是 Discord 登录的账号)。
+所以 bot 自己的检查是这些接口唯一的门:
 
-管理路径(都只有 bot 主人 / `log_viewers` 能用):
-
-| 路径 | 内容 |
+| 路径 | 谁能用 |
 |---|---|
-| `/api/logs`(含 `/api/logs/debug`、`/api/logs/download`) | 日志面板、调试日志开关、导出 |
-| `/api/cache` | 下载缓存:固定、删除、清理 |
+| `/api/logs`、`/api/logs/debug`、`/api/logs/download` | bot 主人(`[bot] admin` 里的 Discord ID);填了 `log_viewers` 就只有列出的人 |
+| `/api/cache` 和它下面的所有路径 | bot 主人 |
+| `/api/logs/client` | 所有登录的人(浏览器上报前端报错,只能写,全局限速) |
 
-**例外**:`/api/logs/client` 是**所有人**的浏览器上报前端 JS 报错用的,不能被 Access 拦住。
+没登录返回 401,登录了但没有权限返回 403;没有权限的人在界面上看不到日志和缓存的入口。
 
-Zero Trust 控制台 → Access → Applications:
-
-1. **Add an application → Self-hosted**,名字如 `DJBot admin`。
-   - Public hostname:`music.example.com`,Path:`api/logs`;
-     再 **Add public hostname** 一条同域名、Path `api/cache`。
-     (Access 的路径匹配它本身和下面的所有路径。)
-   - Policy:Action **Allow**,Include → Emails → 主人的邮箱(或 Emails ending in / GitHub 组织等)。
-   - Session duration 按需(如 24h)。
-2. **再建一个 Self-hosted 应用**,名字如 `DJBot client logs`:
-   - Public hostname:`music.example.com`,Path:`api/logs/client`;
-   - Policy:Action **Bypass**,Include → **Everyone**。
-   Access 按最具体的路径生效,所以这条覆盖上一条里的 `/api/logs`。
-3. **不要**给整站(`music.example.com` 不带路径)建 Access 应用,否则普通用户也会被拦。
-4. **不要**在 `configuration.ini` 里填 `access_aud` / `access_team_domain`:那会要求**每个**请求都带
-   Access JWT,没套 Access 的普通路径全部 403。这里 Access 只做边缘的门,应用不用读它。
-
-使用:主人先在浏览器里直接打开一次 `https://music.example.com/api/logs`,完成 Access 登录
-(`CF_Authorization` cookie 是整个域名的),之后 Web UI 设置页里的日志、缓存页就能正常用。
-其他人打开日志 / 缓存接口会被 Access 拦在 Cloudflare,请求到不了 NAS。
-
-验证:
-
-- [ ] 无痕窗口打开 `https://music.example.com/api/logs` → 跳到 Access 登录页。
-- [ ] 无痕窗口打开首页 → 是 Discord 登录,不是 Access。
-- [ ] `curl -X POST https://music.example.com/api/logs/client -d '{}' -H 'Content-Type: application/json'`
-      返回的是 bot 的 401 / 400 / 403 JSON,不是 Access 的跳转。
-
-**为什么不用单独的管理主机名**(比如 `admin.music.example.com` 整站套 Access):Discord 登录的回调地址
-只有一个(`public_url`),登录后会话 cookie 落在主域名上,管理主机名上没有登录状态,
-`auth_method = discord` 时那边打不开。要用管理主机名得先让 Discord 登录支持多个回调地址(还没做)。
-如果只是不想让管理接口暴露在公网,也可以在 Cloudflare 用 WAF 自定义规则直接拦掉
-`/api/logs`、`/api/cache`(放过 `/api/logs/client`),只在局域网里管理。
+验证:无痕窗口打开 `https://music.example.com/api/logs` 和 `https://music.example.com/api/cache`,
+看到的是 bot 的 `{"error":"login_required",…}`。
 
 ## Discord Activity(在 Discord 里打开控制面板,可选)
 
@@ -468,9 +437,9 @@ public_url = https://<PUBLIC_HOST>
 - **调试日志**开关:临时把日志级别调到 DEBUG,30 分钟后自动关;复现 bug 时打开。
 - 浏览器里的前端 JS 报错也会上报,记为 `bot.webui`(同一条 10 秒内只报一次,全局每分钟最多 30 条)。
 - **下载**:导出为文本文件,开头带版本、Python / yt-dlp 版本、播放状态,直接贴给别人(或 Claude)排查。
-- 谁能看:`[webinterface] log_viewers` 留空 = 所有能打开 Web UI 的人;填逗号分隔的
-  Access 邮箱就只有这些人能看(其他人看不到"日志"标签)。日志里会有其他用户的别名 /
-  邮箱和点歌记录,朋友圈子以外的人能访问时建议填上。
+- 谁能看:`[webinterface] log_viewers` 留空 = 只有 bot 主人(`[bot] admin`)。填了逗号分隔的身份
+  (Access 邮箱、`user:<用户名>` 或 `discord:<用户 ID>`)就只有列出的人能看,主人自己也要写进去。
+  其他人看不到"日志"标签。日志里会有其他用户的别名 / 邮箱和点歌记录。
 
 ## 验证清单(部署后手动)
 
