@@ -1096,10 +1096,10 @@ class PlayerMixin(SessionQueue):
 
         music_wrapper = self.playlist.current_item()
 
-        if not music_wrapper or not music_wrapper.id == self.pause_at_id or \
-                not (music_wrapper.is_ready() or self._stream_playable(music_wrapper)):
+        if not music_wrapper or music_wrapper.id != self.pause_at_id:
             self.playhead = 0
             return
 
+        # 边下边播的可能还没缓冲到停下的位置:播放循环会等,不等的话它会当成放完了、切到下一首
         self.wait_for_ready = True
         self.pause_at_id = ""
