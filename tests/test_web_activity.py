@@ -3,6 +3,7 @@
 Bearer 鉴权(过期 / 撤销 / 刷新)、iframe 的页面外壳、外部图片代理。假的 Discord 接口和 Hub。"""
 import configparser
 import os
+import re
 import sys
 import time
 import types
@@ -108,6 +109,25 @@ def test_config_endpoint(env):
     env.config.set('webinterface', 'activity_enabled', 'False')
     assert env.client.get('/api/activity/config').get_json() == {'enabled': False}
     assert exchange(env.client).status_code == 404
+
+
+def test_every_reason_has_a_text():
+    """登录不了时,Activity 里要写清为什么;没有对应文字的只会显示"出错了(代码)"。"""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    def read(*path):
+        with open(os.path.join(root, *path), encoding='utf-8') as f:
+            return f.read()
+
+    reasons = set(re.findall(r"(?:_error|Rejected)\('(\w+)'", read('web_activity.py')))
+    reasons |= set(re.findall(r"ActivityError\('(\w+)'", read('webui', 'src', 'activity.ts')))
+    assert {'user_banned', 'discord_unavailable', 'guild_required', 'authorize_cancelled'} <= reasons
+    reasons |= {'rate_limited', 'network'}   # web_security.too_many();activity.ts 里连不上的时候
+    reasons -= {'code_required',             # 页面每次都带 code
+                'activity_token_required'}   # 页面收到后自己重新登录,不显示
+    texts = read('webui', 'src', 'i18n', 'en.ts')
+    missing = sorted(r for r in reasons if f"'act.err.{r}'" not in texts)
+    assert not missing, f'webui/src/i18n 里缺 act.err.<原因>(三种语言都要):{missing}'
 
 
 def test_disabled_without_discord_credentials(env):

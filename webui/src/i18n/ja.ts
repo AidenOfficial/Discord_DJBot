@@ -494,5 +494,6 @@ export const ja: Record<Key, Msg> = {
   'act.err.user_banned': "このサーバーでは bot を使えないように禁止されてるよ。",
   'act.err.discord_unavailable': "Discord から返事がない。1 分くらいしてからもう一回やってみて。",
   'act.err.rate_limited': "試しすぎかも。1 分待ってから Activity を開き直して。",
+  'act.err.network': "つながらなかった。ネットを見てから、もう一回やってみて。",
   'act.err.other': "エラーが出た（{code}）。もう一回やってみて。",
 }

@@ -6,14 +6,12 @@ import App from './App.vue'
 import { activity, embedded, renew, revokeOnExit } from './activity'
 import { announce } from './composables/useAnnounce'
 import { t } from './i18n'
-import type { Key } from './i18n/en'
+import { en, type Key } from './i18n/en'
 
-const KNOWN = ['not_in_voice_channel', 'not_a_member', 'guild_not_served', 'guild_required',
-  'activity_disabled', 'authorize_cancelled', 'discord_auth_failed']
-
-const message = computed(() => KNOWN.includes(activity.error)
-  ? t(`act.err.${activity.error}` as Key)
-  : t('act.err.other', { code: activity.error || '?' }))
+const message = computed(() => {
+  const key = `act.err.${activity.error}`
+  return key in en ? t(key as Key) : t('act.err.other', { code: activity.error || '?' })
+})
 
 // 错误卡片是 v-if 插进来的,卡片本身不一定会被读出,所以在这里播报一次
 watch(() => activity.phase, (phase) => {

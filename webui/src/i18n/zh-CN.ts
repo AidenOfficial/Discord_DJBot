@@ -494,5 +494,6 @@ export const zhCN: Record<Key, Msg> = {
   'act.err.user_banned': "你在这个服务器被禁止使用 bot。",
   'act.err.discord_unavailable': "Discord 这会儿没反应，过一分钟再试。",
   'act.err.rate_limited': "试了太多次，等一分钟再重新打开 Activity。",
+  'act.err.network': "没连上。看看网是不是断了，再试一次。",
   'act.err.other': "出错了（{code}），再试一次。",
 }

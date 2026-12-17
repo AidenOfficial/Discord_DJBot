@@ -516,6 +516,7 @@ export const en = {
   'act.err.user_banned': "You're banned from using the bot in this server.",
   'act.err.discord_unavailable': "Discord isn't answering right now. Try again in a minute.",
   'act.err.rate_limited': "Too many tries. Wait a minute, then open the Activity again.",
+  'act.err.network': "That didn't get through. Check your connection and try again.",
   'act.err.other': "Something went wrong ({code}). Try again.",
 } satisfies Record<string, Msg>
 
