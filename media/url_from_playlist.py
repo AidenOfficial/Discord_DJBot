@@ -53,8 +53,7 @@ def get_playlist_info(url, start_index=0, user="", limit=None):
 
                 for j in range(start_index, min(len(info['entries']),
                                                 start_index + limit)):
-                    # Unknow String if No title into the json
-                    title = info['entries'][j]['title'] if 'title' in info['entries'][j] else "Unknown Title"
+                    title = info['entries'][j]['title'] if 'title' in info['entries'][j] else tr('unknown_title')
                     # Add a base url if the url in the json isn't a full url
                     item_url = info['entries'][j]['url'] if info['entries'][j]['url'][0:4] == 'http' \
                         else entry_url_prefix + info['entries'][j]['url']

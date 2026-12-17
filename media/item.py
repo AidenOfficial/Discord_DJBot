@@ -39,6 +39,7 @@ def dict_to_item(music_dict):
 class SongError(Exception):
     """这首歌放不了。reason 是 media.failure.REASONS 里的代码(params 填进那句话里),
     由 bot.notices 告诉点歌的人;给了 msg 就在 Discord 频道原样用 msg。"""
+    keep_files = False  # 只移出队列,不删音频和曲库记录(media.cache.discard_everywhere)
 
     def __init__(self, msg=None, reason='error', **params):
         super().__init__(msg or reason)

@@ -2,10 +2,11 @@ import logging
 import os
 
 import threading
+import time
 import uuid
 
-from bot import downloads, notices
-from media.item import SongError, item_builders, item_id_generators, dict_to_item
+from bot import downloads, library_scope, notices
+from media.item import SongError, item_builders, item_id_generators, dict_to_item, validation_guild
 import media.file
 import media.url
 import media.url_from_playlist
@@ -89,6 +90,8 @@ class MusicCache(dict):
         self.save_item(self[id])
 
     def save_item(self, item):
+        if isinstance(item, media.url.URLItem) and not item.title:
+            return  # 封面线程可能比读信息快;读到歌名后校验会来存
         self.log.debug("library: music save into database: %s" % item.format_debug_string())
         self.db.insert_music(item.to_dict())
         self.db.manage_special_tags()
@@ -175,8 +178,12 @@ def discard_everywhere(item_id, done=None, error=None):
     """播放 / 下载 / 校验失败、被封禁、从曲库删除:先移出所有队列,再删文件、缓存和库记录。
     只删缓存不管别的队列的话,那边排着的 wrapper 就成了悬空引用(ItemNotCachedError)。
     error 是给别的服务器看的原因,不给就是"从曲库删掉了"。"""
-    drop_everywhere(item_id, error or SongError(reason='removed'), done=done)
-    var.cache.free_and_delete(item_id)
+    error = error or SongError(reason='removed')
+    drop_everywhere(item_id, error, done=done)
+    if error.keep_files:
+        var.cache.free(item_id)
+    else:
+        var.cache.free_and_delete(item_id)
 
 
 class CachedItemWrapper:
@@ -184,6 +191,11 @@ class CachedItemWrapper:
         self.lib = lib
         self.id = id
         self.user = user
+        # 什么时候点的:校验是后点的先做,谁第一个点只能看这个
+        self.asked_at = time.time()
+        # 自动播放挑的歌:(这个服务器第一次点它的人, 那次的时间),不知道就是 None。只给人看,
+        # 统计、来历、失败提醒都认 user(library_scope.find_first_askers)
+        self.first_asked = None
         self.type = type
         self.log = logging.getLogger("bot")
         self.version = 0
@@ -200,6 +212,11 @@ class CachedItemWrapper:
     def user_id(self):
         """点歌人的 Discord 账号 id(user 是 bot.discord_users.Requester);不知道是谁就是 None。"""
         return getattr(self.user, 'discord_id', None)
+
+    @property
+    def shown_user(self):
+        """写给人看的点歌人。"""
+        return self.first_asked[0] if self.first_asked else self.user
 
     def item(self):
         item = self.lib.get(self.id)
@@ -221,7 +238,13 @@ class CachedItemWrapper:
         ret = item.validate()
         if ret:
             self._sync(item)
+            if not self.unsaved:
+                self.note_origin(validation_guild())
         return ret
+
+    def note_origin(self, guild_id):
+        """曲库里记下这首在这个服务器加过、是谁点的。"""
+        library_scope.note(self.id, guild_id, self.user, self.asked_at)
 
     def prepare(self):
         item = self.item()
@@ -244,7 +267,8 @@ class CachedItemWrapper:
     def again(self):
         """同一首、同一个人点的,再排一条。"""
         other = CachedItemWrapper(self.lib, self.id, self.type, self.user)
-        other.version, other.group = self.version, self.group
+        other.version, other.group, other.asked_at = self.version, self.group, self.asked_at
+        other.first_asked = self.first_asked
         return other
 
     def revive(self):
@@ -293,10 +317,10 @@ class CachedItemWrapper:
         return fn(playhead, buffer_secs) if fn else False
 
     def format_current_playing(self):
-        return self.item().format_current_playing(self.user)
+        return self.item().format_current_playing(self.shown_user)
 
     def format_song_string(self):
-        return self.item().format_song_string(self.user)
+        return self.item().format_song_string(self.shown_user)
 
     def format_title(self):
         return self.item().format_title()

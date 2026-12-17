@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 列表里的一首歌(搜索、曲库、歌单共用):封面、歌名、时长、"点歌",其余的事收进菜单。
-// 监听了 @menu 才有菜单按钮;draggable、data-* 这些直接落在 <li> 上。
+// 监听了 @menu 才有菜单按钮;draggable、data-* 这些直接落在 <li> 上。默认插槽:跟在歌手后面的(曲库里是谁点的)。
 import { ref } from 'vue'
 import { formatTime } from '../composables/useStatus'
 import { toast } from '../composables/useToast'
@@ -40,7 +40,8 @@ async function onAdd() {
     <CoverArt class="cv-s" :title="title" :src="cover" lazy />
     <span class="row-main">
       <span class="row-t" :title="title">{{ title }}</span>
-      <span v-if="sub" class="row-s">{{ sub }}</span>
+      <span v-if="$slots.default" class="row-by"><span v-if="sub" class="row-s">{{ sub }}</span><slot /></span>
+      <span v-else-if="sub" class="row-s">{{ sub }}</span>
     </span>
     <span class="row-d">{{ duration ? formatTime(duration) : '' }}</span>
     <!-- aria-disabled,不是 disabled:点完焦点还留在按钮上 -->

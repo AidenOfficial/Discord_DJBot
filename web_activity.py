@@ -489,7 +489,7 @@ def create_blueprint(requires_auth):
     @rate_limited('activity_token_fail', record=False)
     def activity_token():
         if not enabled():
-            abort(404)
+            return _error('activity_disabled', 404)
         body = request.get_json(silent=True)
         if not isinstance(body, dict):
             body = {}

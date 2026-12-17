@@ -18,6 +18,9 @@ CDN_BASE = 'https://cdn.discordapp.com'
 # 资料没变时,最后见到的时间最多这么久写一次库
 TOUCH_EVERY = 24 * 3600
 
+# 不是某个人的名字:没登录的访客、自动播放、没有名字时的代称
+NOBODY = {'Guest', 'AutoPlay', 'Discord'}
+
 
 class Requester(str):
     """点歌人的名字,带着他的 Discord 账号 id(不知道是谁就是 None)。

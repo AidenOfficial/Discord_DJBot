@@ -267,6 +267,7 @@ class Cache(dict):
         item = FakeItem(_id)
         item.type = 'url'
         item.is_failed = lambda: False
+        item.format_debug_string = lambda: _id
         return self.setdefault(_id, item)
 
 
@@ -384,6 +385,30 @@ class SessionLoadTest(SessionBase):
         bot = self.restart()
         self.assertEqual([w.id for w in bot.playlist], ['b', 'c', 'd'])
         self.assertEqual(self.first_song(bot), ('c', 0))
+
+    def test_a_queue_that_never_started_is_restored_too(self):
+        for mode in ('one-shot', 'repeat', 'single', 'random', 'autoplay'):
+            for in_voice in (True, False):
+                with self.subTest(mode=mode, in_voice=in_voice):
+                    self.saved(mode, 'abc', -1)         # 暂停着的时候加的歌
+                    bot = self.restart(in_voice)
+                    self.assertEqual(['a', 'b', 'c'], [w.id for w in bot.playlist])
+                    if not in_voice:
+                        bot.playlist.current_item()     # 网页读一次状态
+                        bot.resume()
+                    self.first_song(bot)                # 走到第一首
+                    self.assertEqual((self.first_song(bot), 3), (('a', 0), len(bot.playlist)))
+
+    def test_restored_pointer_on_a_last_song_that_is_gone(self):
+        real = var.cache.get_item_by_id
+        var.cache.get_item_by_id = lambda _id: None if _id == 'c' else real(_id)
+        for mode in ('one-shot', 'repeat', 'single', 'random', 'autoplay'):
+            with self.subTest(mode=mode):
+                self.saved(mode, 'abc', 2)
+                bot = self.restart()
+                song = self.first_song(bot) or self.first_song(bot) or self.first_song(bot)
+                self.assertIn(song, [('a', 0), ('b', 0)] if mode == 'random' else [('a', 0)])
+                self.assertEqual(['a', 'b'], sorted(w.id for w in bot.playlist))
 
     def test_manual_pause_survives_a_restart(self):
         def stop_after(pause):

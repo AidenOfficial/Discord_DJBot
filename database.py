@@ -670,27 +670,64 @@ class MusicDatabase:
     @staticmethod
     def ensure_origin_table(conn):
         """music_origin:(item_id, guild_id) 表示这首在这个服务器加过(进过队列、放过、存进曲库)。
+        requester / requester_id / asked_at:这里第一个点它的人、他的 Discord 账号 id(可能不知道)、
+        什么时候点的;三个都空 = 还没有人点过,或者是以前加的。
         返回是不是这次才建的。"""
-        existed = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='music_origin'").fetchone()
+        existed = MusicDatabase._has_origin_table(conn)
         conn.execute("CREATE TABLE IF NOT EXISTS music_origin ("
                      "item_id TEXT NOT NULL, "
                      "guild_id TEXT NOT NULL, "
                      "added_at REAL, "
+                     "requester TEXT, "
+                     "requester_id TEXT, "
+                     "asked_at REAL, "
                      "PRIMARY KEY (item_id, guild_id))")
+        # 只加列,不升库版本:旧镜像按列名写这张表,换回去照样能用
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(music_origin)")}
+        for name, kind in (('requester', 'TEXT'), ('requester_id', 'TEXT'), ('asked_at', 'REAL')):
+            if name not in columns:
+                conn.execute(f"ALTER TABLE music_origin ADD COLUMN {name} {kind}")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_music_origin_guild ON music_origin (guild_id)")
-        return existed is None
+        return not existed
 
-    def add_origin(self, item_id, guild_id, added_at=None):
+    @staticmethod
+    def _has_origin_table(conn):
+        return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='music_origin'"
+                            ).fetchone() is not None
+
+    def add_origin(self, item_id, guild_id, added_at=None, requester=None, requester_id=None):
+        """added_at:什么时候加 / 点的,不给就是现在。点的人只留最早的那一位,不管谁先写进来。"""
         if not item_id or not guild_id:
             return
+        at = added_at if added_at is not None else time.time()
+        who = (str(requester), requester_id, at) if requester else (None, None, None)
         conn = sqlite3.connect(self.db_path, timeout=10)
         try:
             with conn:
                 self.ensure_origin_table(conn)
-                conn.execute("INSERT OR IGNORE INTO music_origin (item_id, guild_id, added_at) VALUES (?, ?, ?)",
-                             (str(item_id), str(guild_id), added_at if added_at is not None else time.time()))
+                conn.execute("INSERT INTO music_origin (item_id, guild_id, added_at, requester, requester_id, asked_at) "
+                             "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (item_id, guild_id) DO UPDATE SET "
+                             "requester=excluded.requester, requester_id=excluded.requester_id, "
+                             "asked_at=excluded.asked_at WHERE excluded.requester IS NOT NULL "
+                             "AND (music_origin.requester IS NULL OR excluded.asked_at < music_origin.asked_at)",
+                             (str(item_id), str(guild_id), at, *who))
         finally:
             conn.close()
+
+    def first_requesters(self, item_ids, guild_id):
+        """{item_id: (名字, Discord 账号 id 或 None, 什么时候点的)}:这些歌在这个服务器第一次是谁点的。"""
+        item_ids = list(item_ids)
+        if not item_ids or not guild_id:
+            return {}
+        conn = sqlite3.connect(self.db_path, timeout=10)
+        try:
+            self.ensure_origin_table(conn)
+            rows = conn.execute("SELECT item_id, requester, requester_id, asked_at FROM music_origin "
+                                "WHERE guild_id=? AND requester IS NOT NULL AND item_id IN "
+                                f"({','.join('?' * len(item_ids))})", (str(guild_id), *item_ids)).fetchall()
+        finally:
+            conn.close()
+        return {row[0]: row[1:] for row in rows}
 
     def has_origin(self, item_id, guild_id):
         conn = sqlite3.connect(self.db_path, timeout=10)
@@ -765,10 +802,14 @@ class MusicDatabase:
             return []
 
     def delete_music(self, condition: Condition):
+        """删掉条目,连同它在各服务器的来历(谁第一次点的):以后再加进来算新的一首。"""
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
-        cursor.execute("DELETE FROM music "
-                       "WHERE %s" % condition.sql(conn), condition.filler)
+        where = condition.sql(conn)
+        if self._has_origin_table(conn):
+            cursor.execute("DELETE FROM music_origin WHERE item_id IN (SELECT id FROM music WHERE %s)" % where,
+                           condition.filler)
+        cursor.execute("DELETE FROM music WHERE %s" % where, condition.filler)
         conn.commit()
         conn.close()
 
@@ -776,6 +817,10 @@ class MusicDatabase:
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
         cursor.execute("DROP TABLE music")
+        # 只清空,不删表:表没了,重建时会按播放记录再补一遍
+        if self._has_origin_table(conn):
+            cursor.execute("DELETE FROM music_origin")
+        conn.commit()
         conn.close()
 
 

@@ -13,6 +13,7 @@
 import logging
 
 import variables as var
+from bot.discord_users import NOBODY, Requester
 
 log = logging.getLogger("bot")
 
@@ -67,12 +68,43 @@ def in_scope(item_id, guild_id, store=None):
     return db is not None and db.has_origin(item_id, gid)
 
 
-def note(item_id, guild_id):
-    """记下这首是这个服务器加的。从不抛异常(校验线程、播放循环里调用)。"""
+def _is_autoplay(user):
+    """自动播放挑的,不是谁点的(也可能真有人叫这个名字,他带着账号 id)。"""
+    return user == 'AutoPlay' and not getattr(user, 'discord_id', None)
+
+
+def find_first_askers(wrappers, guild_id):
+    """给自动播放挑的那几条写上 first_asked:这个服务器第一次是谁点的(只用来显示)。
+    一批查一次库,在进队列时查好:状态接口每秒都有人问,不能到那时再查。
+    返回有没有变。从不抛异常(校验线程、播放循环里调用)。"""
+    db = getattr(var, 'music_db', None)
+    picked = [w for w in wrappers if _is_autoplay(getattr(w, 'user', None))]
+    if db is None or not picked or not guild_id:
+        return False
+    try:
+        firsts = db.first_requesters({w.id for w in picked}, guild_id)
+    except Exception:
+        log.debug("library: could not read who asked first in %s", guild_id, exc_info=True)
+        return False
+    changed = False
+    for wrapper in picked:
+        name, discord_id, asked_at = firsts.get(wrapper.id) or (None, None, None)
+        first = (Requester(name, discord_id), asked_at) if name else None
+        changed = changed or first != wrapper.first_asked
+        wrapper.first_asked = first
+    return changed
+
+
+def note(item_id, guild_id, requester=None, asked_at=None):
+    """记下这首是这个服务器加的、谁在什么时候点的(曲库里显示最早的那一位)。
+    从不抛异常(校验线程、播放循环里调用)。"""
     db = getattr(var, 'music_db', None)
     if db is None or not item_id or not guild_id:
         return
+    discord_id = getattr(requester, 'discord_id', None)
+    if requester in NOBODY and not discord_id:
+        requester = None  # 认不出是谁:空着,不然以后点它的人永远记不上
     try:
-        db.add_origin(item_id, guild_id)
+        db.add_origin(item_id, guild_id, asked_at, requester, discord_id)
     except Exception:
         log.debug("library: could not note %s for %s", item_id, guild_id, exc_info=True)

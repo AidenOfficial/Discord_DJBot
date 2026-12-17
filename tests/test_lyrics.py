@@ -462,7 +462,7 @@ class CommandTest(StoreTestCase):
         self.assertIn('lyrics_lookup', self.run_cmd(UrlItem())[0])
 
     def test_nothing_playing(self):
-        self.assertEqual(['Nothing is playing right now.'], self.run_cmd())
+        self.assertEqual(["Nothing's playing right now (˘ω˘)zzz"], self.run_cmd())
 
     def test_unknown_song(self):
         self.assertIn("Couldn't tell", self.run_cmd(UrlItem(track='', artist=''))[0])

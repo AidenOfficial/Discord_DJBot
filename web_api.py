@@ -61,6 +61,7 @@ def _item_of(wrapper):
 
 def _item_summary(wrapper, index):
     item = _item_of(wrapper)
+    user, first_asked_at = getattr(wrapper, 'first_asked', None) or (getattr(wrapper, 'user', None), None)
     summary = {
         'id': item.id,
         # 队列里这一条的编号(media/cache.py):移动、放过再回来都不变,同一首排两次是两个
@@ -79,9 +80,12 @@ def _item_summary(wrapper, index):
         # 匹配到专辑时曲库里的正式歌名(没有就是 ''),播放页用它代替视频标题
         'track': getattr(item, 'track', '') or '',
         # 点歌人:网页点的是 Web 显示名,聊天点的绑定了就换成 Web 显示名、否则是 Discord 名
-        'requester': requester_display_name(getattr(wrapper, 'user', '') or ''),
+        # 自动播放挑的歌是这个服务器第一次点它的人,没有记录才是 'AutoPlay'
+        'requester': requester_display_name(user or ''),
         # 他的 Discord 头像;不知道是哪个账号(没关联的网页用户、自动播放、以前存的队列)是 None
-        'requester_avatar': requester_avatar(getattr(wrapper, 'user', None)),
+        'requester_avatar': requester_avatar(user),
+        # 自动播放挑的歌:上面那位第一次点它的时间(unix 秒)。这次就是他点的是 None
+        'first_asked_at': first_asked_at,
     }
     if getattr(item, 'downloading', False):
         # 后台下载中(预下载/边下边播):队列里显示进度,播放条上画"已缓冲"部分
@@ -204,18 +208,9 @@ def _set_volume(value):
 
 
 def _set_mode(mode):
-    """Same semantics as the legacy /post 'action' mode switches."""
-    if mode not in ('one-shot', 'repeat', 'single', 'random', 'autoplay'):
+    if not isinstance(mode, str) or mode not in media.playlist.MODES:
         abort(400)
-    if mode == 'random':
-        if web_context.playlist().mode != 'random':
-            web_context.set_playlist(media.playlist.get_playlist('random', web_context.playlist()))
-        else:
-            web_context.playlist().randomize()
-        web_context.session().interrupt()
-    else:
-        web_context.set_playlist(media.playlist.get_playlist(mode, web_context.playlist()))
-    web_context.session().save_setting('playback_mode', mode)
+    web_context.session().switch_mode(mode)
 
 
 def _stop():

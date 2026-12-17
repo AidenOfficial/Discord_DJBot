@@ -9,7 +9,7 @@ const showAll = ref<Set<string>>(new Set())
 <script setup lang="ts">
 // 播放队列:按时间排的一张表,每首歌写明几点开始。第一行(黄色)是正在放的。
 import type { QueueGroup, QueueItem } from '../api'
-import { AUTOPLAY, songArtist, songTitle } from '../composables/useNow'
+import { AUTOPLAY, firstBy, songArtist, songTitle } from '../composables/useNow'
 import { ordered, place, useQueueMenus, type Entry } from '../composables/useQueue'
 import { formatTime, useStatus } from '../composables/useStatus'
 import { selectedGuild } from '../guild'
@@ -133,6 +133,8 @@ const endText = computed(() => {
     default: return t('queue.end')
   }
 })
+/** [前面的话, 颜文字, 后面的话]:颜文字读屏会逐个念符号,只给眼睛看 */
+const endParts = computed(() => endText.value.split(/(\([^)]+\)\S*)/))
 
 // ---- 拖着换位置(鼠标);键盘和触屏用菜单里的上移、下移 ----
 const dragged = ref<string | null>(null)
@@ -191,9 +193,9 @@ function onDrop(uid: string) {
           <CoverArt :item="l.cell.item" :title="songTitle(l.cell.item)" :lazy="!l.cur" />
           <div class="mid">
             <p class="slot-t">{{ songTitle(l.cell.item) }}</p>
-            <p class="slot-s">{{ subtitle(l.cell.item) }}<span v-if="l.cell.item.requester" class="only-s">{{ askedBy(l.cell.item.requester) }}</span></p>
+            <p class="slot-s">{{ subtitle(l.cell.item) }}<span v-if="l.cell.item.requester" class="only-s"><span :aria-hidden="l.cell.item.first_asked_at ? true : undefined">{{ askedBy(l.cell.item.requester) }}</span><span v-if="l.cell.item.first_asked_at" class="visually-hidden">{{ t('common.comma') + firstBy(l.cell.item.requester, l.cell.item.first_asked_at) }}</span></span></p>
           </div>
-          <WhoAsked :name="l.cell.item.requester" :avatar="l.cell.item.requester_avatar" />
+          <WhoAsked :name="l.cell.item.requester" :avatar="l.cell.item.requester_avatar" :first-at="l.cell.item.first_asked_at" />
           <span class="len">{{ l.cell.item.duration ? formatTime(l.cell.item.duration) : '' }}</span>
           <button type="button" class="dots" :title="t('common.more')" :aria-label="moreOf(songTitle(l.cell.item))" aria-haspopup="menu" @click="openEntryMenu($event, l.cell.item.uid)">
             <Icon icon="ellipsis" />
@@ -206,7 +208,7 @@ function onDrop(uid: string) {
             <span class="slot-t"><Icon icon="angle-right" />{{ groupName(l.group) }}</span>
             <span class="slot-s">{{ t('common.songs', { n: l.n }) }}</span>
           </button>
-          <WhoAsked :name="l.first.item.requester" :avatar="l.first.item.requester_avatar" />
+          <WhoAsked :name="l.first.item.requester" :avatar="l.first.item.requester_avatar" :first-at="l.first.item.first_asked_at" />
           <span class="len">{{ l.duration ? formatTime(l.duration) : '' }}</span>
           <button type="button" class="dots" :title="t('common.more')" :aria-label="moreOf(groupName(l.group))" aria-haspopup="menu" @click="openGroupMenu($event, l.group, l.first.item.uid)">
             <Icon icon="ellipsis" />
@@ -218,7 +220,7 @@ function onDrop(uid: string) {
       </template>
       <li class="slot end">
         <time>{{ clock(times.at(-1) ?? null) }}</time>
-        <p>{{ endText }}</p>
+        <p>{{ endParts[0] }}<span v-if="endParts[1]" class="face" aria-hidden="true">{{ endParts[1] }}</span>{{ endParts[2] }}</p>
         <div class="end-acts">
           <button type="button" class="btn" @click="emit('search')"><Icon icon="plus" />{{ t('common.queue') }}</button>
           <button type="button" class="dots" :title="t('queue.actions')" :aria-label="t('queue.actions')" aria-haspopup="menu" @click="openQueueMenu">

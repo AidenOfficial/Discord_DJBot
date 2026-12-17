@@ -131,6 +131,7 @@ class FakeBot:
     _switching = PlayerMixin._switching
     _advance = PlayerMixin._advance
     skip = PlayerMixin.skip
+    switch_mode = PlayerMixin.switch_mode
 
     def clear(self):
         self.calls.append('clear')
@@ -330,12 +331,17 @@ class WebApiTestCase(unittest.TestCase):
         self.assertIn('stop', var.bot.calls)
 
     def test_controls_mode_switch_repeat(self):
-        playlist = self.fill_queue(3)
+        from media.playlist import OneshotPlaylist
+        songs = list(self.fill_queue(3))
+        var.playlist = OneshotPlaylist()    # 换模式走真实的队列
+        list.extend(var.playlist, songs)
+        var.playlist.current_index = 0
         rv = self.post_controls(action='mode', mode='repeat')
         self.assertEqual(200, rv.status_code)
         self.assertEqual('repeat', var.playlist.mode)
-        self.assertEqual(list(playlist), list(var.playlist))
+        self.assertEqual(songs, list(var.playlist))
         self.assertEqual('repeat', var.bot.settings['playback_mode'])
+        self.assertEqual([], var.bot.calls)
 
     # ---- queue ------------------------------------------------------------
 

@@ -19,12 +19,13 @@ from flask import Blueprint, abort, jsonify
 import variables as var
 import web_context
 from bot import library_scope
+from bot.discord_users import Requester
 from database import Condition
 from media.artist_rules import artist_key
 from media.cache import get_cached_wrapper_by_id, get_cached_wrappers, tag_group
 from media.item import dicts_to_items
 from web_security import json_body as _payload, rate_limited
-from web_users import current_user_name, enqueue
+from web_users import current_user_name, enqueue, requester_avatar, requester_display_name
 
 log = logging.getLogger("bot")
 
@@ -117,10 +118,15 @@ def _listed_condition(payload, scoped):
     return condition
 
 
-def _item_payload(item, artists=()):
-    """artists:分类得到的歌手(media/artists.py)。"""
+def _item_payload(item, artists=(), first=None):
+    """artists:分类得到的歌手(media/artists.py)。first:当前服务器里第一次是谁点的
+    (MusicDatabase.first_requesters 的一条);没有记录就是 None,哪怕别的服务器有人点过。"""
+    name, discord_id, asked_at = first or (None, None, None)
+    who = Requester(name, discord_id)
     result = {'id': item.id, 'title': item.title, 'type': item.type,
-              'duration': getattr(item, 'duration', 0) or 0, 'tags': list(item.tags), 'thumb': ''}
+              'duration': getattr(item, 'duration', 0) or 0, 'tags': list(item.tags), 'thumb': '',
+              'requester': requester_display_name(who) or None,
+              'requester_avatar': requester_avatar(who), 'asked_at': asked_at}
     if item.type != 'radio' and item.thumbnail:
         result['thumb'] = f"data:image/PNG;base64,{item.thumbnail}"
     if item.type == 'file':
@@ -190,8 +196,9 @@ def create_blueprint(requires_auth):
 
         items = dicts_to_items(var.music_db.query_music(condition))
         artists = var.music_db.artists.names_of(item.id for item in items)
+        firsts = var.music_db.first_requesters((item.id for item in items), web_context.guild_id())
         return jsonify({
-            'items': [_item_payload(item, artists.get(item.id, ())) for item in items],
+            'items': [_item_payload(item, artists.get(item.id, ()), firsts.get(item.id)) for item in items],
             'total': total_count,
             'total_pages': page_count,
             'active_page': current_page,

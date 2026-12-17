@@ -306,12 +306,3 @@ def playlist():
     bot = session()
     queue = getattr(bot, 'playlist', None) if bot is not None else None
     return queue if queue is not None else var.playlist
-
-
-def set_playlist(new):
-    """换队列对象(切换播放模式)。"""
-    bot = session()
-    if bot is not None and hasattr(bot, 'set_playlist'):
-        bot.set_playlist(new)
-    else:
-        var.playlist = new

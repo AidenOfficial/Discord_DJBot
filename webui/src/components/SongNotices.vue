@@ -51,8 +51,10 @@ watch(() => status.value?.notices, (notices) => {
   announce(fresh.map((n) => `${t('notice.heading')}: ${n.title}. ${reasonOf(n)}`).join(' '), { assertive: true })
 }, { immediate: true })
 
-// 换了服务器:别的服务器的提醒不留在屏幕上
-watch(selectedGuild, () => {
+// 换了服务器:别的服务器的提醒不留在屏幕上。
+// 第一次打开时从"没指定"变成默认服务器不算换(同 useStatus),不然刚弹出来的提醒会消失,也不会再弹
+watch(selectedGuild, (_, was) => {
+  if (!was) return
   hold()
   shown.value = []
 })

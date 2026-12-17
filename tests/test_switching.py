@@ -280,6 +280,261 @@ class ConcurrentSkipTest(LiveBase):
         self.assertEqual(([], ['C']), (p.errors, [s.name for s in p.songs if not s.killed]))
 
 
+MODES = ('one-shot', 'repeat', 'single', 'random', 'autoplay')
+
+
+def uids(wrappers):
+    return sorted(w.uid for w in wrappers)
+
+
+def cases():
+    """每种模式换到每种模式,指针在头、中、尾。放完就离开队列的模式指针只会在队首。"""
+    for old in MODES:
+        for new in MODES:
+            for index in (0,) if old in ('one-shot', 'autoplay') else (0, 2, 4):
+                yield old, new, index
+
+
+class ModeTest(Base):
+    """换播放模式、打乱:正在放的接着放,队列里一首都不少。"""
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(mp.BasePlaylist, 'async_validate')
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def player(self, mode, index, songs='ABCDE'):
+        p = Player()
+        p.set_playlist(fill(mp.get_playlist(mode), [W(x) for x in songs], index))
+        p.send_msg = mock.Mock()
+        p.interrupt = mock.Mock(side_effect=p.interrupt)
+        return p
+
+    def playing(self, mode, index, songs='ABCDE'):
+        p = self.player(mode, index, songs)
+        p.thread = FakeProc(rc=0)
+        p.read_pcm_size = 1000
+        p.playhead, p.song_start_at = 42.0, 1000.0
+        return p
+
+    def switch(self, p, mode):
+        playback.cmd_mode(p, 'u', 'txt', 'mode', mode)
+        self.assertEqual(mode, p.playlist.mode)
+
+    def transport(self, p):
+        return (p.thread, p.playhead, p.song_start_at, p.wait_for_ready, p.is_pause, p.pause_at_id,
+                p.on_interrupting, p.read_pcm_size, list(p.downloads), list(p.launched))
+
+    def test_the_song_goes_on_and_the_queue_stays_whole(self):
+        for old, new, index in cases():
+            with self.subTest(old=old, new=new, index=index):
+                p = self.playing(old, index)
+                songs, current, before = uids(p.playlist), p.playlist[index], self.transport(p)
+                version = p.playlist.version
+                self.switch(p, new)
+                self.assertEqual(songs, uids(p.playlist))
+                self.assertIs(current, p.playlist.current_item())
+                self.assertEqual(before, self.transport(p))
+                p.interrupt.assert_not_called()
+                self.assertGreater(p.playlist.version, version)
+
+    def test_the_next_song_after_a_switch(self):
+        for old, new, index in cases():
+            with self.subTest(old=old, new=new, index=index):
+                p = self.playing(old, index)
+                self.switch(p, new)
+                following = 'ABCDE'[index] if new == 'single' else 'ABCDE'[(index + 1) % 5]
+                if new == 'random':
+                    following = p.playlist[1].id
+                p.run(1)                            # 这首自己放完了,走到下一首
+                self.assertEqual(following, current_id(p))
+
+    def test_songs_before_the_current_one_go_to_the_end(self):
+        for new in ('one-shot', 'autoplay'):
+            with self.subTest(new=new):
+                p = self.playing('repeat', 2)
+                self.switch(p, new)
+                self.assertEqual((list('CDEAB'), 0), (ids(p.playlist), p.playlist.current_index))
+        for new in ('repeat', 'single'):
+            with self.subTest(new=new):
+                p = self.playing('repeat', 2)
+                self.switch(p, new)
+                self.assertEqual((list('ABCDE'), 2), (ids(p.playlist), p.playlist.current_index))
+
+    def test_paused_resumes_where_it_was(self):
+        for old, new, index in cases():
+            with self.subTest(old=old, new=new, index=index):
+                p = self.player(old, index)
+                p.playhead, p.is_pause, p.pause_at_id = 42.0, True, 'ABCDE'[index]
+                self.switch(p, new)
+                self.assertTrue(p.is_pause)
+                p.resume()
+                p.run(1)
+                self.assertEqual((['ABCDE'[index]], 42.0, 5), (p.launched, p.playhead, len(p.playlist)))
+
+    def test_the_song_being_prepared_is_still_the_one_that_plays(self):
+        for old, new, index in cases():
+            with self.subTest(old=old, new=new, index=index):
+                p = self.player(old, index)
+                p.wait_for_ready = True
+                self.switch(p, new)
+                p.run(1)
+                self.assertEqual((['ABCDE'[index]], 5), (p.launched, len(p.playlist)))
+
+    def test_nothing_started_yet(self):
+        for old in MODES:
+            for new in MODES:
+                for paused in (False, True):
+                    with self.subTest(old=old, new=new, paused=paused):
+                        p = self.player(old, -1)
+                        p.is_pause = paused
+                        self.switch(p, new)
+                        self.assertEqual((-1, False, []),
+                                         (p.playlist.current_index, p.wait_for_ready, p.launched))
+                        order = ids(p.playlist)
+                        self.assertEqual(list('ABCDE'), sorted(order) if new == 'random' else order)
+                        p.playlist.current_item()   # 网页读一次状态
+                        if paused:
+                            p.resume()
+                        p.run(2)
+                        self.assertEqual((order[:1], order), (p.launched, ids(p.playlist)))
+
+    def test_removed_current_song_then_switched(self):
+        for old, new, index in cases():
+            with self.subTest(old=old, new=new, index=index):
+                p = self.playing(old, index)
+                p.remove_from_queue(index)
+                rest = uids(p.playlist)
+                self.switch(p, new)
+                self.assertEqual(rest, uids(p.playlist))
+                p.run(2)
+                self.assertEqual(rest, uids(p.playlist))
+                if index < 4:                       # 原来的下一首,没有越过它
+                    self.assertEqual('ABCDE'[index + 1], current_id(p))
+                elif new != 'random':               # 删的是队尾那首:从头接着放
+                    self.assertEqual('A', current_id(p))
+                self.assertEqual([current_id(p)], p.launched)
+
+    def test_skip_that_meets_a_switch_still_moves_on(self):
+        for old in ('one-shot', 'repeat', 'single', 'random'):
+            for new in ('one-shot', 'repeat', 'single'):
+                with self.subTest(old=old, new=new):
+                    p = self.playing(old, 0)
+                    p.playlist.skip_current()
+                    self.switch(p, new)
+                    self.assertEqual('B', p.playlist.next().id)
+                    self.switch(p, 'single')
+                    self.assertEqual('B', p.playlist.next().id)     # 只越过一首
+
+    def test_shuffle_keeps_the_current_song_in_every_mode(self):
+        songs = ['s%d' % i for i in range(30)]
+        for mode in MODES:
+            for index in (0,) if mode in ('one-shot', 'autoplay') else (0, 15, 29):
+                with self.subTest(mode=mode, index=index):
+                    p = self.playing(mode, index, songs)
+                    whole, current, before = uids(p.playlist), p.playlist[index], self.transport(p)
+                    version = p.playlist.version
+                    playback.cmd_random(p, 'u', 'txt', 'random', '')
+                    p.send_msg.assert_called_once()     # 歌没断,不回一句就看不出打乱了
+                    self.assertEqual((0, current), (p.playlist.current_index, p.playlist[0]))
+                    self.assertEqual(whole, uids(p.playlist))
+                    self.assertNotEqual([s for s in songs if s != current.id], ids(p.playlist)[1:])
+                    self.assertEqual(before, self.transport(p))
+                    p.interrupt.assert_not_called()
+                    self.assertGreater(p.playlist.version, version)
+
+    def test_random_round_does_not_start_with_the_song_that_just_ended(self):
+        for songs in ('AB', 'ABC', 'ACAB', 'BAA'):  # 同一首排了两次的,换成另一条也还是它
+            for _ in range(40):
+                p = self.playing('random', len(songs) - 1, songs)
+                whole, ended = uids(p.playlist), songs[-1]
+                self.assertNotEqual(ended, p.playlist.next().id)
+                self.assertEqual((0, whole), (p.playlist.current_index, uids(p.playlist)))
+        for songs in ('A', 'AA'):
+            self.assertEqual('A', self.playing('random', len(songs) - 1, songs).playlist.next().id)
+
+    def test_starting_the_first_song_of_a_one_shot_queue_by_hand(self):
+        for start in (lambda p: p.play(0), lambda p: p.play(-1), lambda p: (p.pause(), p.resume())):
+            p = self.player('one-shot', -1)
+            start(p)
+            p.run(1)
+            self.assertEqual((['A'], list('ABCDE')), (p.launched, ids(p.playlist)))
+            p.run(2)                                # A 放完了:离开队列,不再来一遍
+            self.assertEqual((['A', 'B'], list('BCDE')), (p.launched, ids(p.playlist)))
+
+    def test_the_saved_mode_is_the_one_in_use(self):
+        p = self.playing('repeat', 2)
+        p._store = mock.Mock()
+        self.switch(p, 'random')
+        p._store.set.assert_called_once_with('', 'playback_mode', 'random')
+
+    def test_restoring_a_queue_saved_in_another_mode(self):
+        # 换模式马上就存,队列 15 秒存一次:中间崩了,读回来的指针不在队首
+        queue = mp.OneshotPlaylist().from_list([W(x) for x in 'ABCDE'], 2)
+        self.assertEqual((list('CDEAB'), 0), (ids(queue), queue.current_index))
+
+
+class ConcurrentModeTest(LiveBase):
+    """连着换、同时换,播放循环在转、别人在加歌。"""
+
+    def hammer(self, p, *jobs):
+        threads = [threading.Thread(target=job) for job in jobs]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(60)
+        self.assertEqual([], p.errors)
+
+    def player(self, mode, count):
+        p = self.live(fill(mp.get_playlist(mode), [W('s%d' % i) for i in range(count)], 0))
+        p.send_msg = mock.Mock()
+        self.settle(p)
+        return p
+
+    def switcher(self, p, start, rounds):
+        def run():
+            for n in range(rounds):
+                playback.cmd_mode(p, 'u', 'txt', 'mode', MODES[(start + n) % len(MODES)])
+                if n % 3 == 0:
+                    playback.cmd_random(p, 'u', 'txt', 'random', '')
+                nap(0.001 * (n % 3))
+        return run
+
+    def adder(self, p, added):
+        def run():
+            for n in range(40):
+                added.append(p.playlist.append(W('new%d' % n)))
+                nap(0.001 * (n % 2))
+        return run
+
+    def test_nothing_is_lost_and_the_song_goes_on(self):
+        for mode in MODES:
+            with self.subTest(mode=mode):
+                p = self.player(mode, 20)
+                songs, added, proc, current = list(p.playlist), [], p.thread, p.playlist.current_item()
+                self.hammer(p, *(self.switcher(p, start, 30) for start in range(3)), self.adder(p, added))
+                self.assertEqual(uids(songs + added), uids(p.playlist))
+                self.assertIs(current, p.playlist.current_item())
+                self.assertIs(proc, p.thread)
+                self.assertEqual((False, ['s0']), (proc.killed, p.launched))
+
+    def test_skipping_meanwhile_loses_nothing_either(self):
+        p = self.player('repeat', 80)
+        songs, added = list(p.playlist), []
+
+        def skipper():
+            for n in range(25):
+                p.skip()
+                nap(0.002 * (n % 3))
+
+        self.hammer(p, self.switcher(p, 0, 60), self.switcher(p, 3, 60), self.adder(p, added), skipper)
+        self.assertEqual(current_id(p), self.settle(p))
+        # 播完即删的模式下跳过的歌在"上一首"里,其余都还在队列里,没有一首两边都在
+        self.assertEqual(uids(songs + added), uids(list(p.playlist) + list(p.playlist._played)))
+        self.assertEqual([current_id(p)], [s.name for s in p.songs if not s.killed])
+
+
 class LockTest(unittest.TestCase):
     def test_every_session_has_its_own_lock(self):
         a, b = PlayerMixin(), PlayerMixin()

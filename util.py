@@ -17,6 +17,8 @@ import subprocess as sp
 import logging
 import requests
 
+from constants import tr_cli as tr
+
 log = logging.getLogger("bot")
 
 
@@ -73,16 +75,16 @@ def upgrade_extractors():
                      capture_output=True, text=True, timeout=600)
     except (OSError, sp.TimeoutExpired) as e:
         log.error(f"update: pip failed to run: {e}")
-        return f"Update failed: {html.escape(str(e))}"
+        return tr('update_failed', error=html.escape(str(e)))
     if out.returncode != 0:
         log.error(f"update: pip exited with {out.returncode}:\n{out.stderr[-2000:]}")
-        return f"Update failed (pip exit code {out.returncode}), see the log for details."
+        return tr('update_failed_log', code=out.returncode)
     log.debug(out.stdout)
     installed = [line.split('Successfully installed', 1)[1].strip()
                  for line in out.stdout.splitlines() if 'Successfully installed' in line]
     if installed:
-        return f"Updated: {html.escape(installed[-1])}<br/>Restart the bot to use the new version."
-    return f"{' / '.join(EXTRACTOR_PACKAGES)} already up to date."
+        return tr('update_done', packages=html.escape(installed[-1]))
+    return tr('update_current', packages=' / '.join(EXTRACTOR_PACKAGES))
 
 
 def get_url_from_input(string):

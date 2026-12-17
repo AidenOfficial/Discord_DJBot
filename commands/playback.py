@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 from constants import tr_cli as tr
 import util
 import variables as var
-import media.playlist
+from bot.now_playing import mode_label
 from media import lyrics
 
 from ._shared import send_multi_lines
@@ -227,8 +227,9 @@ def cmd_queue(bot, user, text, command, parameter):
 
 
 def cmd_random(bot, user, text, command, parameter):
-    bot.interrupt()
     bot.playlist.randomize()
+    # 正在放的歌不再断一下,不说一声就看不出打乱了
+    bot.send_msg(tr('queue_shuffled' if len(bot.playlist) else 'queue_empty'), text)
 
 
 # !repeat 一次最多插入几遍;以前没有上限,!repeat 999999999 会卡住命令线程并吃光内存
@@ -259,18 +260,14 @@ def cmd_repeat(bot, user, text, command, parameter):
 
 def cmd_mode(bot, user, text, command, parameter):
     if not parameter:
-        bot.send_msg(tr("current_mode", mode=bot.playlist.mode), text)
+        bot.send_msg(tr("current_mode", mode=mode_label(bot.playlist.mode)), text)
         return
     mode = MODE_ALIASES.get(parameter.strip().lower())
     if mode is None:
         bot.send_msg(tr('unknown_mode', mode=parameter), text)
     else:
-        bot.save_setting('playback_mode', mode)
-        bot.set_playlist(media.playlist.get_playlist(mode, bot.playlist))
+        bot.switch_mode(mode)
         log.info(f"command: playback mode changed to {mode}.")
-        bot.send_msg(tr("change_mode", mode=bot.playlist.mode,
-                                  user=user), text)
-        if mode == "random":
-            bot.interrupt()
+        bot.send_msg(tr("change_mode", mode=mode_label(mode), user=user), text)
 
 

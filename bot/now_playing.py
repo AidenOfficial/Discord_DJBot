@@ -3,7 +3,7 @@
 
 bot 的 Discord 状态(Rich Presence)显示不了进度条和封面:bot 账号设置的活动只显示一行文字。
 所以改在公告频道放一条 embed 面板(封面、歌名、歌手、专辑、进度条、控制按钮),
-再把"🎵 歌名 — 歌手"写进 bot 所在语音频道的频道状态,频道列表里就能看到在放什么。
+再把"♪ 歌名 — 歌手"写进 bot 所在语音频道的频道状态,频道列表里就能看到在放什么。
 
 不 hook 播放器的每条分支:一个共用的后台线程(NowPlayingTicker)每秒看一眼每个会话的播放状态
 (和 Web 播放页轮询 /api/status 一样),状态有变化就更新;播放中每 PROGRESS_EVERY 秒刷新一次进度条。
@@ -73,7 +73,9 @@ def mode_label(mode):
 
 
 def _requester(wrapper):
-    user = getattr(wrapper, 'user', '') or ''
+    """点歌人;自动播放挑的歌是这个服务器第一次点它的人(有记录的话)。"""
+    first = getattr(wrapper, 'first_asked', None)
+    user = first[0] if first else getattr(wrapper, 'user', '') or ''
     if not user:
         return ''
     try:
@@ -149,19 +151,19 @@ def snapshot(bot):
 
 
 def voice_status(snap):
-    """语音频道状态文字:🎵 歌名 — 歌手(暂停时 ⏸)。没在放返回 ''(清除)。"""
+    """语音频道状态文字:♪ 歌名 — 歌手,暂停时"已暂停 · 歌名 — 歌手"。没在放返回 ''(清除)。"""
     if snap is None:
         return ''
     name = snap['title'] + (f" — {snap['artist']}" if snap['artist'] else '')
-    icon = '⏸' if snap['status'] == 'paused' else '🎵'
-    return f"{icon} {name}"[:VOICE_STATUS_MAX]
+    lead = f"{tr('np_status_paused')} ·" if snap['status'] == 'paused' else '♪'
+    return f"{lead} {name}"[:VOICE_STATUS_MAX]
 
 
 def build_panel(snap):
     """snapshot -> 面板内容(GuildLink.panel_show 用)。不含封面字节,由调用方按需加上。"""
     status = snap['status']
     if snap['live']:
-        progress = f"🔴 {tr('np_live')} · `{fmt_time(snap['position'])}`"
+        progress = f"{tr('np_live')} · `{fmt_time(snap['position'])}`"
     elif snap['duration'] > 0:
         position = min(snap['position'], snap['duration'])
         progress = (f"{progress_bar(position, snap['duration'])}\n"

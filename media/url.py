@@ -79,6 +79,8 @@ class URLItem(BaseItem):
             self.track = from_dict.get('track')
             self.shazam = from_dict.get('shazam')  # 旧记录没有(None):见 artwork._done
             self.uploader = from_dict.get('uploader', '')
+            if not self.title:  # 以前没读信息就存下来的:重新校验,把歌名补上
+                self.ready = 'pending'
 
         self.downloading = False
         self._preparing = False  # prepare() 已认领(可能还在校验,downloading 尚未置位)
@@ -144,13 +146,17 @@ class URLItem(BaseItem):
             #     self.validating_lock.release()
             #     return False
             #
-            if os.path.exists(self.path):
+            cached = os.path.exists(self.path)
+            if cached:
                 if os.path.exists(self._incomplete_marker_path()):
                     # A stream-while-downloading (nopart) download died before
                     # completing, leaving a truncated file at the final path.
                     # Discard it and fall through to a fresh validation.
                     self._discard_incomplete_download()
-                else:
+                    cached = False
+                elif self.keywords and self.ready != 'pending':
+                    # 信息还没读过的(曲库清空过)要往下走,不然存进去的没有歌名。
+                    # 不能看标题:它可能只是歌单里存的占位;keywords 读到信息时才有
                     self.ready = "yes"
                     artwork.ensure(self)
                     return True
@@ -180,12 +186,18 @@ class URLItem(BaseItem):
                 raise ValidationFailedError(reason='too_long', duration=format_time(self.duration),
                                             max=format_time(max_duration))
             else:
-                self.ready = "validated"
+                cached = cached and os.path.exists(self.path)
+                self.ready = "yes" if cached else "validated"
                 self.version += 1  # notify wrapper to save me
+                if cached:
+                    self._set_stage('ready')
+                    artwork.ensure(self)  # 等着听歌识曲的,音频已经有了
                 return True
         except ValidationFailedError as e:
             if not isinstance(e, BlockedHereError):  # 只在一个服务器封禁的,别的服务器还能放
                 self.failure, self._failed_at = e, time.time()
+                # 断网、要登录……只是这次没读到信息,已有的音频别跟着删
+                e.keep_files = os.path.exists(self.path) and e.reason not in ('banned', 'too_long', 'collection')
             raise
         finally:
             self.validating_lock.release()
@@ -205,6 +217,8 @@ class URLItem(BaseItem):
         try:
             if self.ready != 'validated':
                 self.validate()
+                if self.is_ready():
+                    return True
             return self._download()
         finally:
             self._preparing = False
@@ -284,7 +298,7 @@ class URLItem(BaseItem):
                     self.duration = int(info.get('duration') or 0)
                 except (TypeError, ValueError):
                     self.duration = 0
-                self.title = str(info.get('title') or self.url).strip()
+                self.title = str(info.get('title') or '').strip() or self.url
                 self.keywords = self.title
                 self.uploader = str(info.get('uploader') or info.get('channel') or '')
                 if info.get('_type', 'video') == 'video':
@@ -297,10 +311,18 @@ class URLItem(BaseItem):
                 return True
 
         if not succeed:
+            reason = failure.classify(error)
+            # 断网或视频没了,但音频在、歌单里也存着标题:照样能放。要登录的(年龄限制等)和新歌一样不放。
+            # 放在标 failed 之前判断:播放循环看到 failed 就把它移出队列了
+            if self.title and reason != 'login' and os.path.exists(self.path):
+                self.log.warning("url: could not read %s (%s), using the cached audio", self.url, reason)
+                self.duration = int(util.get_media_duration(self.path)) or self.duration
+                self.keywords = self.title
+                return True
             self.ready = 'failed'
             self._set_stage('failed')
             self.log.error("url: error while fetching info from the URL")
-            raise ValidationFailedError(reason=failure.classify(error))
+            raise ValidationFailedError(reason=reason)
 
     def _incomplete_marker_path(self):
         return self.path + ".incomplete"

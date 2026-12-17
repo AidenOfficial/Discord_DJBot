@@ -14,6 +14,7 @@ import { t, typeLabel } from '../i18n'
 import { swap } from '../motion/turn'
 import CoverArt from './CoverArt.vue'
 import SongRow from './SongRow.vue'
+import WhoAsked from './WhoAsked.vue'
 
 const { refresh } = useStatus()
 const { songItems } = useSongMenu()
@@ -301,7 +302,11 @@ const filtered = computed(() => [typeFilter.value && typeLabel(typeFilter.value)
           :cover="it.thumb"
           :add="() => add(it, 'append')"
           @menu="onMenu($event, it)"
-        />
+        >
+          <template v-if="it.requester" #default>
+            <WhoAsked :name="it.requester" :avatar="it.requester_avatar" :first-at="it.asked_at" />
+          </template>
+        </SongRow>
       </ul>
       <p v-else class="hint">{{ t(loading || loadingSongs ? 'common.loading' : 'lib.empty') }}</p>
       <button v-if="items.length && page < pages" type="button" class="btn more" :disabled="loadingSongs" @click="loadMore">

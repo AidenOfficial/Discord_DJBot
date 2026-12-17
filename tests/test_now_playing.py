@@ -160,9 +160,9 @@ class PureTest(_VarCase):
     def test_voice_status_text(self):
         var.playlist = FakePlaylist([FakeItem('a', 'Cherry Candy', artist='Lunak')])
         bot = FakeBot()
-        self.assertEqual(np.voice_status(np.snapshot(bot)), '🎵 Cherry Candy — Lunak')
+        self.assertEqual(np.voice_status(np.snapshot(bot)), '♪ Cherry Candy — Lunak')
         bot.is_pause = True
-        self.assertEqual(np.voice_status(np.snapshot(bot)), '⏸ Cherry Candy — Lunak')
+        self.assertEqual(np.voice_status(np.snapshot(bot)), 'Paused · Cherry Candy — Lunak')
         self.assertEqual(np.voice_status(None), '')
         var.playlist = FakePlaylist([FakeItem('b', 'x' * 900)])
         self.assertEqual(len(np.voice_status(np.snapshot(FakeBot()))), np.VOICE_STATUS_MAX)
@@ -203,6 +203,14 @@ class PureTest(_VarCase):
         live = np.build_panel(np.snapshot(bot))
         self.assertIn('Live', live['description'])
         self.assertNotIn('●', live['description'])
+
+    def test_panel_names_the_first_asker_of_an_autoplay_song(self):
+        var.playlist = FakePlaylist([FakeItem('a')])
+        wrapper = var.playlist[0]
+        wrapper.user, wrapper.first_asked = 'AutoPlay', None
+        self.assertIn('Requested by AutoPlay', np.build_panel(np.snapshot(FakeBot()))['footer'])
+        wrapper.first_asked = ('Mevius', 100)
+        self.assertIn('Requested by Mevius', np.build_panel(np.snapshot(FakeBot()))['footer'])
 
     def test_cover_from_thumbnail_and_color(self):
         thumb = base64.b64encode(tiny_jpeg((5, 10, 20))).decode()
@@ -245,7 +253,7 @@ class ControllerTest(_VarCase):
         n.tick(now=100)
         self.assertEqual(len(link.shows), 1)
         self.assertTrue(link.shows[0][1])                   # 第一次:新的一首
-        self.assertEqual(link.statuses, ['🎵 One — A'])
+        self.assertEqual(link.statuses, ['♪ One — A'])
 
         self.bot.playhead = 5
         n.tick(now=105)                                     # 状态没变、没到刷新间隔:不动
@@ -259,7 +267,7 @@ class ControllerTest(_VarCase):
         n.tick(now=112)                                     # 暂停:立刻更新
         self.assertEqual(len(link.shows), 3)
         self.assertIn('Paused', link.shows[2][0]['author'])
-        self.assertEqual(link.statuses[-1], '⏸ One — A')
+        self.assertEqual(link.statuses[-1], 'Paused · One — A')
         n.tick(now=200)                                     # 暂停中不刷新进度
         self.assertEqual(len(link.shows), 3)
 
@@ -267,7 +275,7 @@ class ControllerTest(_VarCase):
         var.playlist.current_index = 1
         n.tick(now=201)                                     # 换歌
         self.assertTrue(link.shows[-1][1])
-        self.assertEqual(link.statuses[-1], '🎵 Two')
+        self.assertEqual(link.statuses[-1], '♪ Two')
 
         var.playlist = FakePlaylist()
         n.tick(now=202)                                     # 放完了:定格、去掉按钮、清掉频道状态
@@ -285,7 +293,7 @@ class ControllerTest(_VarCase):
         self.bot.thread = None                              # 没暂停,但 ffmpeg 没在跑:还没开始放
         self.np.tick(now=2)
         self.assertEqual(self.link.shows, [])
-        self.assertEqual(self.link.statuses, ['⏸ One — A', '🎵 One — A'])  # 频道状态照常
+        self.assertEqual(self.link.statuses, ['Paused · One — A', '♪ One — A'])  # 频道状态照常
         self.bot.thread = object()
         self.np.tick(now=3)
         self.assertEqual(len(self.link.shows), 1)
@@ -309,10 +317,10 @@ class ControllerTest(_VarCase):
         self.link.my_channel_id = 3
         self.np.tick(now=2)
         self.np.tick(now=3)
-        self.assertEqual(self.link.statuses, ['🎵 One — A'])
+        self.assertEqual(self.link.statuses, ['♪ One — A'])
         self.link.my_channel_id = 4                         # 换了频道:新频道要重新设置
         self.np.tick(now=4)
-        self.assertEqual(self.link.statuses, ['🎵 One — A', '🎵 One — A'])
+        self.assertEqual(self.link.statuses, ['♪ One — A', '♪ One — A'])
 
     def test_poke_refreshes_without_waiting_for_the_poll(self):
         ticks = threading.Event()
@@ -541,7 +549,8 @@ class LinkPanelTest(unittest.TestCase):
         from tests.test_discord_link import fake_interaction
         spec = Spec('mode', 'mode', lambda *a: None, _d('x', 'x', 'x'),
                     options=(Opt('mode', _d('m', 'm', 'm'), kind='choice',
-                                 choices=('one-shot', 'repeat', 'single', 'random', 'autoplay')),))
+                                 choices=tuple((v, _d(v, v, v)) for v in (
+                                     'one-shot', 'repeat', 'single', 'random', 'autoplay'))),))
         self.client._spec_by_key = {'mode': ('mode', spec)}
         self.link.on_panel_button = lambda action: ('mode', {'mode': 'repeat'})
         got, pokes = [], []

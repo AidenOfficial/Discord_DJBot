@@ -12,7 +12,7 @@ from media import lyrics, sponsorblock
 from media.cache import ItemNotCachedError, discard_everywhere
 from media.item import BlockedHereError, SongError, ValidationFailedError, validating_for
 
-from . import downloads, library_scope, notices
+from . import downloads, notices
 from .session_queue import SessionQueue
 
 #: 服务器设置:'1' = 有人手动暂停着,重启后也不自己放
@@ -256,7 +256,7 @@ class PlayerMixin(SessionQueue):
                     item.id, item.format_title(), getattr(item, 'type', ''),
                     getattr(music_wrapper, 'user', '') or '',
                     getattr(item, 'duration', 0) or 0, guild_id=self.guild_id or None)
-                library_scope.note(item.id, self.guild_id)
+                music_wrapper.note_origin(self.guild_id)
             except Exception:
                 self.log.debug("bot: could not record play history", exc_info=True)
 
@@ -964,6 +964,8 @@ class PlayerMixin(SessionQueue):
         return None
 
     def _starting(self, wrapper):
+        # 指针上的这首现在开始放:放完后的 next() 要往前走。在 wait_for_ready 之前清,之后才删当前曲的会重新设上
+        self.playlist._stay_once = False
         self.wait_for_ready = False
         self.read_pcm_size = 0
         return wrapper
@@ -1222,8 +1224,7 @@ class PlayerMixin(SessionQueue):
     def resume(self):
         self.is_pause = False
         if self.playlist.current_index == -1:
-            self.playlist.next()
-            self.playhead = 0
+            self.playhead = 0  # 还没开始:播放循环自己会走到第一首,这里也走一步的话就把它跳过去了
             return
 
         music_wrapper = self.playlist.current_item()

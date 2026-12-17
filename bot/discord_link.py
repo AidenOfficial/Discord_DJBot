@@ -32,12 +32,14 @@ import threading
 import time
 from dataclasses import dataclass, field
 from io import BytesIO
-from typing import Any, Callable, Dict, List, Literal, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 import audioop  # Python 3.13+ 由 audioop-lts 提供
 
 import discord
 from discord import app_commands
+
+from constants import tr_cli as tr
 
 from . import discord_users
 from .discord_format import html_to_markdown, split_message
@@ -314,8 +316,8 @@ def default_entry_point():
     """开了 Activity、Discord 上又还没有入口命令时登记的那条(在 Developer Portal 里也能改)。"""
     return {
         'name': 'launch',
-        'description': 'Open the DJ Bot control panel',
-        'description_localizations': {'zh-CN': '打开 DJ Bot 控制面板', 'ja': 'DJ Bot のコントロールパネルを開く'},
+        'description': 'Open the panel and pick some music',
+        'description_localizations': {'zh-CN': '打开控制面板，点几首歌', 'ja': 'コントロールパネルを開いて曲を入れる'},
         'type': ENTRY_POINT_TYPE,
         'handler': ENTRY_POINT_HANDLER_DISCORD,
         'integration_types': [0],   # 装在服务器里
@@ -346,10 +348,6 @@ def _desc(text_by_locale, default_locale='en'):
 #   共享连接:一个进程一个
 # =========================================================================
 
-#: 交互来自还没准备好的服务器时的回复
-STARTING_REPLY = "The bot is still starting, try again in a moment."
-#: 没有 Hub 帮忙建会话时(测试 / 单独用连接层),没有会话的服务器里的交互;私信里的交互
-HOME_ONLY_REPLY = "This bot only works in its home server for now."
 #: 交互来自刚要建会话的服务器时,最多等它准备好多久(秒)
 SESSION_WAIT = 1.5
 
@@ -776,12 +774,12 @@ class DiscordClient:
     def _need_session(self, guild_id):
         hook = self.on_session_needed
         if hook is None:
-            return HOME_ONLY_REPLY
+            return tr('home_server_only')
         try:
             return hook(guild_id)
         except Exception:
             log.exception("discord: could not start a session for %s", guild_id)
-            return STARTING_REPLY
+            return tr('bot_starting')
 
     async def on_guild_join(self, guild):
         log.info("discord: joined server %s (%s)", guild.name, guild.id)
@@ -824,7 +822,7 @@ class DiscordClient:
     async def _refuse(self, interaction, text=None):
         if text is None:
             gid = interaction.guild_id
-            text = STARTING_REPLY if gid is not None and gid == self.home_guild_id else HOME_ONLY_REPLY
+            text = tr('bot_starting' if gid is not None and gid == self.home_guild_id else 'home_server_only')
         await interaction.response.send_message(text, ephemeral=True)
 
     async def _link_for(self, interaction):
@@ -833,7 +831,7 @@ class DiscordClient:
         已经答复过的返回 None。"""
         gid = interaction.guild_id
         if gid is None:
-            await self._refuse(interaction, HOME_ONLY_REPLY)
+            await self._refuse(interaction, tr('home_server_only'))
             return None
         loop = asyncio.get_running_loop()
         deadline = loop.time() + SESSION_WAIT
@@ -857,7 +855,7 @@ class DiscordClient:
             await asyncio.sleep(0.05)
         if link is not None:
             return link  # 会话还在读状态:GuildLink 自己回"还在启动"
-        await self._refuse(interaction, STARTING_REPLY)
+        await self._refuse(interaction, tr('bot_starting'))
         return None
 
     async def _invoke(self, spec, interaction, kwargs, ephemeral=None, silent=False):
@@ -874,9 +872,9 @@ class DiscordClient:
         log.error("discord: slash command error: %s", error, exc_info=error)
         try:
             if interaction.response.is_done():
-                await interaction.followup.send("Something went wrong.", ephemeral=True)
+                await interaction.followup.send(tr('command_failed'), ephemeral=True)
             else:
-                await interaction.response.send_message("Something went wrong.", ephemeral=True)
+                await interaction.response.send_message(tr('command_failed'), ephemeral=True)
         except Exception:
             pass
 
@@ -913,6 +911,10 @@ class DiscordClient:
         for opt in spec.options:
             if opt.autocomplete:
                 command.autocomplete(opt.name)(self._make_autocomplete(opt))
+            if opt.choices:
+                app_commands.choices(**{opt.name: [
+                    app_commands.Choice(name=_desc(names, self.default_locale), value=value)
+                    for value, names in opt.choices]})(command)
         return command
 
     def _make_autocomplete(self, opt):
@@ -1674,7 +1676,7 @@ class GuildLink:
         resolved = resolver(action) if resolver is not None else None
         entry = self._dc._spec_by_key.get(resolved[0]) if resolved else None
         if entry is None:
-            await interaction.response.send_message(STARTING_REPLY, ephemeral=True)
+            await interaction.response.send_message(tr('bot_starting'), ephemeral=True)
             return
         await self._invoke(entry[1], interaction, resolved[1], silent=True)
 
@@ -1775,8 +1777,7 @@ class GuildLink:
         """ephemeral:覆盖命令自己的设置。silent:面板按钮,不发任何回复,只确认交互(面板自己会更新);
         被预检查拒绝时仍然只给本人看一句为什么。"""
         if interaction.guild_id is None or interaction.guild_id != self.guild_id:
-            await interaction.response.send_message(
-                HOME_ONLY_REPLY, ephemeral=True)
+            await interaction.response.send_message(tr('home_server_only'), ephemeral=True)
             return
         ctx = self._context(spec, interaction, kwargs, ephemeral=True if silent else ephemeral)
         ctx.silent = silent
@@ -1788,7 +1789,7 @@ class GuildLink:
             except Exception:
                 # 检查不了就拒绝(否则管理员命令 / 封禁会被绕过);命令本身在 bot 里还会再查一遍权限
                 log.exception("discord: precheck for /%s failed", spec.key)
-                refusal = "The bot is busy, please try again in a moment."
+                refusal = tr('bot_busy')
             if refusal:
                 await interaction.response.send_message(html_to_markdown(refusal)[:2000], ephemeral=True)
                 return
@@ -1801,7 +1802,7 @@ class GuildLink:
             self._last_command_channel = interaction.channel_id
         if self.on_command is None:
             if not silent:
-                await interaction.edit_original_response(content=STARTING_REPLY)
+                await interaction.edit_original_response(content=tr('bot_starting'))
             return
         self._emit(self.on_command, ctx)
         if silent and self.on_panel_pressed is not None:
@@ -1849,6 +1850,4 @@ def _annotation(opt):
         return bool
     if opt.kind == 'user':
         return discord.User
-    if opt.kind == 'choice':
-        return Literal[tuple(opt.choices)]
     return str

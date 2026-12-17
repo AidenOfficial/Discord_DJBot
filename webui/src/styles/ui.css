@@ -36,6 +36,8 @@
   .row-ic { display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--btn-r); color: var(--soft); }
   .row-ic:hover { background: var(--hover); color: var(--ink); }
   .row-ic[aria-pressed="true"] { color: var(--mark); }
+  .row-by { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .row-by .who { flex: none; max-width: 50%; color: var(--soft); font-size: .8125rem; }
 
   /* ---- 页面骨架 ---- */
   .page { width: 100%; max-width: 1180px; padding: 28px var(--pad) 40px; }

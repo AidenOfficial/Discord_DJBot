@@ -28,11 +28,18 @@ class SessionQueue:
         return playlist if playlist is not None else var.playlist
 
     def set_playlist(self, playlist):
-        """换队列对象(启动、切换播放模式)。队列记住自己属于哪个会话。"""
+        """装上队列对象(启动、读这个服务器存的队列)。队列记住自己属于哪个会话。"""
         self._playlist = playlist
         if playlist is not None:
             playlist.session = self
         var.playlist = playlist
+
+    def switch_mode(self, mode):
+        """换播放模式并存下来。正在放的、暂停着的、正在准备的都接着来,不停、不换、不从头放。"""
+        playlist = self.playlist
+        with playlist.playlist_lock:  # 存也在锁里:同时换两次时,存下的就是最后生效的那个
+            playlist.switch_mode(mode)
+            self.save_setting('playback_mode', mode)
 
     # ---- 服务器数据 ----
 
