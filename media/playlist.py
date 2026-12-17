@@ -432,8 +432,6 @@ class BasePlaylist(list):
 
             if item.version > ver:
                 self.touch()
-            # 曲库按服务器分开时:这首算这个服务器加过的
-            library_scope.note(item.id, getattr(self.session, 'guild_id', ''))
 
         self.log.debug("playlist: validating finished.")
 

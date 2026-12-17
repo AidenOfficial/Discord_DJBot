@@ -167,6 +167,7 @@ export const en = {
   'lib.more': 'Show more, {n} left',
   'lib.queueFailed': 'Could not add to the queue.',
   'lib.queuedItem': '{verb}: {title}',
+  'lib.firstBy': 'First requested by {name}, {date}',
 
   // ---- 加入歌单菜单 ----
   'atp.header': 'Add to playlist',

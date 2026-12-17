@@ -10,10 +10,11 @@ import { openMenu, type MenuItem } from '../composables/useMenu'
 import { useSongMenu } from '../composables/useSongMenu'
 import { useStatus } from '../composables/useStatus'
 import { toast } from '../composables/useToast'
-import { t, typeLabel } from '../i18n'
+import { dateOf, t, typeLabel } from '../i18n'
 import { swap } from '../motion/turn'
 import CoverArt from './CoverArt.vue'
 import SongRow from './SongRow.vue'
+import WhoAsked from './WhoAsked.vue'
 
 const { refresh } = useStatus()
 const { songItems } = useSongMenu()
@@ -180,6 +181,7 @@ async function addAll() {
 const titleOf = (it: LibraryItem) => it.title || it.path
 const subtitle = (it: LibraryItem) =>
   [it.artist || typeLabel(it.type), ...it.tags.slice(0, 3)].filter(Boolean).join(t('common.comma'))
+const firstBy = (it: LibraryItem) => t('lib.firstBy', { name: it.requester ?? '', date: dateOf(it.asked_at ?? 0) })
 
 function onMenu(e: MouseEvent, it: LibraryItem) {
   openMenu(e, [
@@ -301,7 +303,12 @@ const filtered = computed(() => [typeFilter.value && typeLabel(typeFilter.value)
           :cover="it.thumb"
           :add="() => add(it, 'append')"
           @menu="onMenu($event, it)"
-        />
+        >
+          <template v-if="it.requester" #default>
+            <span class="visually-hidden">{{ firstBy(it) }}</span>
+            <WhoAsked :name="it.requester" :avatar="it.requester_avatar" :title="firstBy(it)" aria-hidden="true" />
+          </template>
+        </SongRow>
       </ul>
       <p v-else class="hint">{{ t(loading || loadingSongs ? 'common.loading' : 'lib.empty') }}</p>
       <button v-if="items.length && page < pages" type="button" class="btn more" :disabled="loadingSongs" @click="loadMore">

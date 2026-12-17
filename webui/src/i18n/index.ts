@@ -132,6 +132,9 @@ export function timeAgo(ts: number): string {
   return rtf.format(-Math.round(s / 86400 / 30), 'month')
 }
 
+/** 某一天,按当前语言写(ts 是 unix 秒) */
+export const dateOf = (ts: number) => new Intl.DateTimeFormat(active.value, { dateStyle: 'medium' }).format(ts * 1000)
+
 /** 播放模式 / 来源类型这些后端枚举值的显示名 */
 const MODE_KEYS: Record<string, Key> = {
   'one-shot': 'mode.oneShot', repeat: 'mode.repeat', single: 'mode.single', random: 'mode.random', autoplay: 'mode.autoplay',

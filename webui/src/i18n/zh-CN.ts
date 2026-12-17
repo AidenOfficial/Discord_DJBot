@@ -154,6 +154,7 @@ export const zhCN: Record<Key, Msg> = {
   'lib.more': '继续显示，还有 {n} 首',
   'lib.queueFailed': '加入队列失败。',
   'lib.queuedItem': '{verb}：{title}',
+  'lib.firstBy': '第一次由 {name} 点播，{date}',
 
   'atp.header': '加入歌单',
   'atp.name': '歌单名',

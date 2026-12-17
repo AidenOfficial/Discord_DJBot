@@ -154,6 +154,7 @@ export const ja: Record<Key, Msg> = {
   'lib.more': 'さらに表示（残り {n} 曲）',
   'lib.queueFailed': 'キューに追加できませんでした。',
   'lib.queuedItem': '{verb}：{title}',
+  'lib.firstBy': '最初のリクエスト：{name} さん、{date}',
 
   'atp.header': 'プレイリストに追加',
   'atp.name': 'プレイリスト名',

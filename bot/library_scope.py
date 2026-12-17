@@ -67,12 +67,16 @@ def in_scope(item_id, guild_id, store=None):
     return db is not None and db.has_origin(item_id, gid)
 
 
-def note(item_id, guild_id):
-    """记下这首是这个服务器加的。从不抛异常(校验线程、播放循环里调用)。"""
+def note(item_id, guild_id, requester=None, asked_at=None):
+    """记下这首是这个服务器加的、谁在什么时候点的(曲库里显示最早的那一位)。
+    从不抛异常(校验线程、播放循环里调用)。"""
     db = getattr(var, 'music_db', None)
     if db is None or not item_id or not guild_id:
         return
+    discord_id = getattr(requester, 'discord_id', None)
+    if requester == 'AutoPlay' and not discord_id:
+        requester = None  # 自动播放挑的,不是谁点的
     try:
-        db.add_origin(item_id, guild_id)
+        db.add_origin(item_id, guild_id, asked_at, requester, discord_id)
     except Exception:
         log.debug("library: could not note %s for %s", item_id, guild_id, exc_info=True)

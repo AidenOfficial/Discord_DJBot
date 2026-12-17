@@ -12,7 +12,7 @@ from media import lyrics, sponsorblock
 from media.cache import ItemNotCachedError, discard_everywhere
 from media.item import BlockedHereError, SongError, ValidationFailedError, validating_for
 
-from . import downloads, library_scope, notices
+from . import downloads, notices
 from .session_queue import SessionQueue
 
 #: 服务器设置:'1' = 有人手动暂停着,重启后也不自己放
@@ -256,7 +256,7 @@ class PlayerMixin(SessionQueue):
                     item.id, item.format_title(), getattr(item, 'type', ''),
                     getattr(music_wrapper, 'user', '') or '',
                     getattr(item, 'duration', 0) or 0, guild_id=self.guild_id or None)
-                library_scope.note(item.id, self.guild_id)
+                music_wrapper.note_origin(self.guild_id)
             except Exception:
                 self.log.debug("bot: could not record play history", exc_info=True)
 

@@ -2,10 +2,11 @@ import logging
 import os
 
 import threading
+import time
 import uuid
 
-from bot import downloads, notices
-from media.item import SongError, item_builders, item_id_generators, dict_to_item
+from bot import downloads, library_scope, notices
+from media.item import SongError, item_builders, item_id_generators, dict_to_item, validation_guild
 import media.file
 import media.url
 import media.url_from_playlist
@@ -184,6 +185,8 @@ class CachedItemWrapper:
         self.lib = lib
         self.id = id
         self.user = user
+        # 什么时候点的:校验是后点的先做,谁第一个点只能看这个
+        self.asked_at = time.time()
         self.type = type
         self.log = logging.getLogger("bot")
         self.version = 0
@@ -221,7 +224,13 @@ class CachedItemWrapper:
         ret = item.validate()
         if ret:
             self._sync(item)
+            if not self.unsaved:
+                self.note_origin(validation_guild())
         return ret
+
+    def note_origin(self, guild_id):
+        """曲库里记下这首在这个服务器加过、是谁点的。"""
+        library_scope.note(self.id, guild_id, self.user, self.asked_at)
 
     def prepare(self):
         item = self.item()
@@ -244,7 +253,7 @@ class CachedItemWrapper:
     def again(self):
         """同一首、同一个人点的,再排一条。"""
         other = CachedItemWrapper(self.lib, self.id, self.type, self.user)
-        other.version, other.group = self.version, self.group
+        other.version, other.group, other.asked_at = self.version, self.group, self.asked_at
         return other
 
     def revive(self):

@@ -392,6 +392,11 @@ export interface LibraryItem {
   /** data: URI;没有封面时为空串 */
   thumb: string
   tags: string[]
+  /** 在这个服务器第一次点它的人,名字和头像同 QueueItem;没有记录是 null(别的服务器有人点过也是) */
+  requester: string | null
+  requester_avatar: string | null
+  /** 那次是什么时候点的,unix 秒;和 requester 一起有、一起没有 */
+  asked_at: number | null
 }
 
 export interface LibraryInfo {

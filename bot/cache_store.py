@@ -320,8 +320,9 @@ def _safe_filename(title, fallback):
     return name or fallback
 
 
-def save_to_library(item_id, subfolder='saved', guild_id=None):
+def save_to_library(item_id, subfolder='saved', guild_id=None, user=None):
     """把缓存音频复制进 music_folder/<subfolder>/,登记成本地曲库条目(guild_id:算哪个服务器加的)。
+    第一次点它的人跟着原来那首走;没有记录就是存它的人(user)。
     返回新文件相对 music_folder 的路径;缓存不完整返回 None。"""
     import media.file  # noqa: F401  注册 file 类型
     from media.item import item_builders
@@ -361,6 +362,11 @@ def save_to_library(item_id, subfolder='saved', guild_id=None):
     item.keywords = f"{title} {item.artist or ''}".strip()
     var.music_db.insert_music(item.to_dict())
     from bot import library_scope
-    library_scope.note(item.id, guild_id)
+    from bot.discord_users import Requester
+    asked_at = None
+    first = var.music_db.first_requesters([item_id], guild_id).get(item_id)
+    if first:
+        user, asked_at = Requester(first[0], first[1]), first[2]
+    library_scope.note(item.id, guild_id, user, asked_at)
     log.info("cache: saved %s to library as %s", item_id, rel)
     return rel
