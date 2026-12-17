@@ -196,7 +196,7 @@ h1 { font-size: 1.0625rem; font-weight: 700; }
 header > .row-ic { margin-inline-end: -10px; }
 header > .row-ic:nth-child(-n + 3) { margin-inline-start: auto; }
 .unaligned { padding-bottom: 12px; }
-.box { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--soft) transparent; }
+.box { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .box p { max-width: 34em; font-size: 1.375rem; font-weight: 600; line-height: 1.35; text-wrap: balance; }
 .follow::before, .follow::after { content: ""; display: block; height: 40%; }
 .follow::before { height: 12%; }

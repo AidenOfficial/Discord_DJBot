@@ -57,7 +57,8 @@ const pad = (h: number) => `${String(h).padStart(2, '0')}:00`
 </script>
 
 <template>
-  <section class="page p-stats">
+  <section class="page p-stats" tabindex="0" :aria-label="t('nav.stats')">
+    <!-- 页面自己能停焦点:里面只有下拉框能停,它自己要用翻页键,键盘就滚不动这一页 -->
     <h1>{{ t('nav.stats') }}</h1>
     <label v-if="showScope" class="scope">
       <span class="visually-hidden">{{ t('stats.scope') }}</span>
@@ -107,6 +108,7 @@ const pad = (h: number) => `${String(h).padStart(2, '0')}:00`
 </template>
 
 <style scoped>
+.p-stats { --focus-at: -2px; }
 .scope { display: block; margin-bottom: 18px; }
 .busiest { margin-top: 4px; }
 </style>

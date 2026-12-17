@@ -199,6 +199,14 @@ main[tabindex="-1"]:focus {
   }
 }
 
+/* 哪里都不显示浏览器自带的滚动条:Windows 上它占宽度,换页翻动时还会挡住内容。
+   滚动本身不变(滚轮、触摸、键盘)。写在这一处,新加的滚动区域也一样 */
+* { scrollbar-width: none; }
+/* Safari 18.2 之前不认识上面那一条 */
+@supports not (scrollbar-width: none) {
+  ::-webkit-scrollbar { display: none; }
+}
+
 /* iOS Safari / WKWebView zooms the page when a focused field is under 16px. Only
    on touch-first devices, so desktop keeps the compact text-xs / text-sm look. */
 @media (pointer: coarse) {

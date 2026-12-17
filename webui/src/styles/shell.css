@@ -3,7 +3,16 @@
    黄色只标正在放的那一首。motion/ 里的动画按这里的类名取元素;--p 是播放进度(0-1),由 progress.ts 写。 */
 @layer components {
   .app { display: grid; grid-template: "side head" 64px "side alerts" auto "side main" minmax(0, 1fr) / var(--side) minmax(0, 1fr); height: 100%; }
-  .main { grid-area: main; min-width: 0; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--soft) transparent; }
+  .main { grid-area: main; min-width: 0; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; }
+  /* 没有滚动条(style.css),行又可能正好在底边断开:底下还有内容时最后一条淡出去,滚到底就没了 */
+  :is(.main, .names, .songs, .log) { scroll-padding-bottom: 28px; }
+  :is(.main, .names, .songs, .log)::after { content: ""; position: sticky; bottom: 0; z-index: 1; display: block; height: 28px; margin-top: -28px; background: linear-gradient(transparent, var(--bg)); pointer-events: none; opacity: 0; animation: more-below linear both; animation-timeline: scroll(); animation-range: calc(100% - 28px) 100%; }
+  /* 这两块底下的留白就是它自己:盒子有下内边距的话它贴不到底边 */
+  :is(.names, .songs)::after { margin-top: 0; }
+  @keyframes more-below { from { opacity: 1; } to { opacity: 0; } }
+  /* 换下来的旧页面(turn.ts):淡出跟着旧内容一起走,不留在原地盖住翻进来的 */
+  [inert] :is(.main, .names, .songs, .log)::after { animation: more-below linear both, fade-leaves .17s ease-in both; animation-timeline: scroll(), auto; animation-range: calc(100% - 28px) 100%, normal; }
+  @keyframes fade-leaves { to { translate: 0 100%; } }
 
   .head { grid-area: head; display: flex; align-items: center; gap: 24px; min-width: 0; padding: 0 var(--pad); border-bottom: 1px solid var(--line); }
   .tabs { display: flex; align-self: stretch; gap: 2px; margin-inline-start: -14px; }
@@ -19,7 +28,7 @@
   .head-btn .ava { width: 26px; height: 26px; font-size: .8125rem; }
 
   /* ---- 左边固定的这一栏:在哪一页都能看到、控制正在放的歌 ---- */
-  .side { grid-area: side; display: flex; flex-direction: column; min-height: 0; padding: 28px; overflow-y: auto; background: var(--panel); scrollbar-width: thin; }
+  .side { grid-area: side; display: flex; flex-direction: column; min-height: 0; padding: 28px; overflow-y: auto; background: var(--panel); }
   .side > .cv { width: 100%; max-height: 45vh; }
   .side .cv-none b { font-size: 1.5rem; }
   .side h2 { display: -webkit-box; margin-top: 20px; overflow: hidden; font-size: 1.5625rem; font-weight: 700; line-height: 1.25; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow-wrap: anywhere; }
@@ -136,6 +145,9 @@
   @media (max-width: 719px) {
     .app { grid-template: "alerts" auto "main" minmax(0, 1fr) "side" auto "head" auto / minmax(0, 1fr); }
     .app.on-now { grid-template: "alerts" auto "side" auto "main" minmax(0, 1fr) "head" auto / minmax(0, 1fr); }
+    /* 播放条翻进来时会伸到列表上面:列表底边的淡出不能盖住它 */
+    .main { isolation: isolate; }
+    .side { z-index: 1; }
     .head { height: calc(58px + env(safe-area-inset-bottom, 0px)); padding: 0 2px env(safe-area-inset-bottom, 0px); border: 0; border-top: 1px solid var(--line); background: var(--panel); }
     .head-end { display: none; }
     .tabs { width: 100%; margin: 0; }

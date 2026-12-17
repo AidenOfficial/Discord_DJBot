@@ -307,13 +307,13 @@ function onLevelKey(e: KeyboardEvent) {
 .find { flex: 1 1 180px; min-width: 0; max-width: 320px; }
 .do { display: flex; flex-wrap: wrap; gap: 8px; margin-inline-start: auto; }
 .about { margin-top: 12px; }
-.log { flex: 1 1 360px; height: 360px; padding-inline: 12px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.log { flex: 1 1 360px; height: 360px; padding-inline: 12px; overflow-y: auto; overscroll-behavior: contain; }
 .log li { content-visibility: auto; contain-intrinsic-block-size: auto calc(1lh + 18px); }
 .log p { white-space: pre-wrap; }
 .trace { cursor: pointer; }
 .log button { margin-top: 2px; color: var(--soft); }
 .log button:hover { color: var(--ink); }
-.log pre { margin-top: 6px; overflow-x: auto; font-size: .8125rem; }
+.log pre { margin-top: 6px; overflow-wrap: anywhere; font-size: .8125rem; white-space: pre-wrap; }
 .log .again { display: flex; align-items: center; gap: 14px; color: var(--soft); }
 .again::before, .again::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .set { flex: none; margin-top: 10px; }

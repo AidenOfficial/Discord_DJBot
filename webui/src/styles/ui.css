@@ -54,7 +54,7 @@
 
   /* ---- 两栏的页面(曲库、歌单):左边挑一个,右边是里面的歌;手机上一次一边,picked = 在看歌 ---- */
   .p-a { display: grid; grid-template-columns: 290px minmax(0, 1fr); max-width: none; height: 100%; padding: 0; }
-  .names { padding: 20px 12px 24px calc(var(--pad) - 12px); overflow-y: auto; border-inline-end: 1px solid var(--line); scrollbar-width: thin; }
+  .names { padding: 20px 12px 0 calc(var(--pad) - 12px); overflow-y: auto; border-inline-end: 1px solid var(--line); }
   .names .field { min-height: 44px; margin: 0 0 10px 12px; }
   .names .field input { height: 44px; text-overflow: ellipsis; }
   .names h2 { margin: 18px 12px 6px; color: var(--soft); font-size: .875rem; font-weight: 600; }
@@ -67,7 +67,7 @@
   .names li button:hover { background: var(--hover); }
   .names [aria-current] { background: var(--raised); font-weight: 700; }
   .names .un { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
-  .songs { padding: 20px 20px 32px 28px; overflow-y: auto; scrollbar-width: thin; }
+  .songs { padding: 20px 20px 0 28px; overflow-y: auto; }
   .songs header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 18px; margin-bottom: 10px; padding-inline-end: 12px; }
   .songs :is(h1, h2) { min-width: 0; font-size: 1.875rem; font-weight: 700; line-height: 1.2; outline: 0; overflow-wrap: anywhere; }
   .back { display: none; align-items: center; gap: 8px; width: 100%; min-height: 44px; color: var(--soft); }
@@ -144,7 +144,7 @@
     .names .cv { display: none; }
     .names .field { gap: 8px; padding: 0 4px 0 12px; }
     .names li button { grid-template-columns: minmax(0, 1fr) auto; min-height: 44px; }
-    .songs { padding: 16px 10px 24px 20px; }
+    .songs { padding: 16px 10px 0 20px; }
     .songs :is(h1, h2) { font-size: 1.625rem; }
   }
   @media (min-width: 720px) and (max-width: 899px) {
@@ -154,12 +154,12 @@
   }
   @media (max-width: 719px) {
     .p-a { display: block; height: auto; padding: 0; }
-    .names { padding: 16px 6px 24px; border: 0; }
+    .names { padding: 16px 6px 0; border: 0; }
     .names .field { margin: 0 12px 8px; }
     .names li button { min-height: 58px; font-size: 1.0625rem; }
     .names .cv { width: 44px; }
     .names [aria-current] { background: none; font-weight: 500; }
-    .songs { display: none; padding: 6px 8px 24px var(--pad); }
+    .songs { display: none; padding: 6px 8px 0 var(--pad); }
     .songs header { padding-inline-end: 10px; }
     .songs :is(h1, h2) { font-size: 1.625rem; }
     .back { display: flex; }
