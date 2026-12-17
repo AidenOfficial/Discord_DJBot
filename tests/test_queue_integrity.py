@@ -281,6 +281,15 @@ class WaitStateTest(Base):
         self.assertEqual('D', var.playlist.current_item().id)
         self.assertEqual(['D'], p.downloads)  # 以前没人下载 D,永远等下去
 
+    def test_skip_while_paused_to_a_failed_prefetch_still_retries_it(self):
+        var.playlist = fill(mp.RepeatPlaylist(), [W('A'), W('B', ready='failed'), W('C')], 0)
+        p = Player()
+        p.pause_at_id, p.is_pause = 'A', True
+        var.playlist.next()
+        p.wait_for_ready = True
+        p.resume()
+        self.assertEqual(['B'], p.downloads)
+
     def test_resume_before_the_download_caught_up_keeps_the_song(self):
         var.playlist = fill(mp.OneshotPlaylist(), [W('A', ready='preparing'), W('B')], 0)
         p = Player()

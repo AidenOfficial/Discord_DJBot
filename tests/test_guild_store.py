@@ -266,6 +266,7 @@ class Cache(dict):
         from tests.test_web_api import FakeItem
         item = FakeItem(_id)
         item.type = 'url'
+        item.is_failed = lambda: False
         return self.setdefault(_id, item)
 
 

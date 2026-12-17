@@ -358,7 +358,7 @@ class PlayerMixin(SessionQueue):
             # the validation has to be done here.
             next = self.playlist.next_item()
             try:
-                if not next.is_ready():
+                if self._needs_prefetch(next):
                     self.async_download(next)
 
                 break
@@ -373,6 +373,12 @@ class PlayerMixin(SessionQueue):
 
         self._prefetch_upcoming()
 
+    @staticmethod
+    def _needs_prefetch(wrapper):
+        """预下载失败过的不再预下载:一次就是整套重试(放不了的 B 站视频一轮半分多钟),而每次切歌、
+        继续播放、拖进度、加歌都会走到这里。轮到它时 start_download 会再真正试一次。"""
+        return not wrapper.is_ready() and not wrapper.is_failed()
+
     def _prefetch_upcoming(self):
         """Pre-download items beyond the immediate next one so queue
         advances don't stall on downloads. The window size comes from
@@ -386,7 +392,7 @@ class PlayerMixin(SessionQueue):
             if downloads.active_count() >= self.PREFETCH_MAX_CONCURRENT:
                 break
             try:
-                if not wrapper.is_ready():
+                if self._needs_prefetch(wrapper):
                     self.async_download(wrapper)
             except ValidationFailedError as e:
                 # same cleanup path async_download_next uses
@@ -1107,6 +1113,10 @@ class PlayerMixin(SessionQueue):
 
         if not music_wrapper or music_wrapper.id != self.pause_at_id:
             self.playhead = 0
+            if music_wrapper and self.wait_for_ready and self._still_cached(music_wrapper) \
+                    and music_wrapper.is_failed():
+                # 暂停时切到了预下载失败过的歌:现在才轮到它,先再试一次,不然播放循环直接把它移出队列
+                self.start_download(music_wrapper)
             return
 
         # 边下边播的可能还没缓冲到停下的位置:播放循环会等,不等的话它会当成放完了、切到下一首
