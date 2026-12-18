@@ -2,8 +2,11 @@ import logging
 import os
 
 import threading
+import time
+import uuid
 
-from media.item import item_builders, item_id_generators, dict_to_item
+from bot import downloads, library_scope, notices
+from media.item import SongError, item_builders, item_id_generators, dict_to_item, validation_guild
 import media.file
 import media.url
 import media.url_from_playlist
@@ -87,6 +90,8 @@ class MusicCache(dict):
         self.save_item(self[id])
 
     def save_item(self, item):
+        if isinstance(item, media.url.URLItem) and not item.title:
+            return  # 封面线程可能比读信息快;读到歌名后校验会来存
         self.log.debug("library: music save into database: %s" % item.format_debug_string())
         self.db.insert_music(item.to_dict())
         self.db.manage_special_tags()
@@ -151,8 +156,8 @@ def queued_ids():
     return ids
 
 
-def drop_everywhere(item_id, done=None):
-    """把这首从每个会话的队列里移出(done = 调用方已经自己处理过的队列)。
+def drop_everywhere(item_id, error, done=None):
+    """把这首从每个会话的队列里移出(done = 调用方已经自己处理过的队列),并告诉那边的人为什么(error)。
 
     有会话的队列交给会话的 drop_from_queue(由它决定删掉当前曲后指针怎么走),否则直接 remove_by_id。"""
     for playlist in var.all_playlists():
@@ -161,16 +166,24 @@ def drop_everywhere(item_id, done=None):
         session = getattr(playlist, 'session', None)
         drop = getattr(session, 'drop_from_queue', None)
         if drop is not None and getattr(session, 'playlist', None) is playlist:
+            wrapper = next((w for w in list(playlist) if w.id == item_id), None)
+            if wrapper is not None:
+                notices.report(session, wrapper, error)
             drop(item_id)
         else:
             playlist.remove_by_id(item_id)
 
 
-def discard_everywhere(item_id, done=None):
+def discard_everywhere(item_id, done=None, error=None):
     """播放 / 下载 / 校验失败、被封禁、从曲库删除:先移出所有队列,再删文件、缓存和库记录。
-    只删缓存不管别的队列的话,那边排着的 wrapper 就成了悬空引用(ItemNotCachedError)。"""
-    drop_everywhere(item_id, done=done)
-    var.cache.free_and_delete(item_id)
+    只删缓存不管别的队列的话,那边排着的 wrapper 就成了悬空引用(ItemNotCachedError)。
+    error 是给别的服务器看的原因,不给就是"从曲库删掉了"。"""
+    error = error or SongError(reason='removed')
+    drop_everywhere(item_id, error, done=done)
+    if error.keep_files:
+        var.cache.free(item_id)
+    else:
+        var.cache.free_and_delete(item_id)
 
 
 class CachedItemWrapper:
@@ -178,17 +191,42 @@ class CachedItemWrapper:
         self.lib = lib
         self.id = id
         self.user = user
+        # 什么时候点的:校验是后点的先做,谁第一个点只能看这个
+        self.asked_at = time.time()
+        # 自动播放挑的歌:(这个服务器第一次点它的人, 那次的时间),不知道就是 None。只给人看,
+        # 统计、来历、失败提醒都认 user(library_scope.find_first_askers)
+        self.first_asked = None
+        # 曲库来历记在谁名下(library_scope.note):Auto Autopilot 带进曲库的歌算开这个 vibe 的人,
+        # 队列里照样显示是 Autopilot 挑的。None = 就是 user
+        self.credit = None
         self.type = type
         self.log = logging.getLogger("bot")
         self.version = 0
+        # 队列里这一条的编号:移动、放过之后再回来都不变,同一首排两次是两个。网页靠它认出"还是那一条"
+        self.uid = uuid.uuid4().hex[:12]
         # 整张歌单一起入队时打的分组标记(队列里折叠成一个歌单显示),见 tag_group()
         self.group = None
+        # 最后见到的条目:缓存里没了也还说得出歌名(bot.notices)
+        self.last_item = lib.get(id)
+        # 校验 / 下载完时已经移出缓存,没写进库(见 _sync)
+        self.unsaved = False
+
+    @property
+    def user_id(self):
+        """点歌人的 Discord 账号 id(user 是 bot.discord_users.Requester);不知道是谁就是 None。"""
+        return getattr(self.user, 'discord_id', None)
+
+    @property
+    def shown_user(self):
+        """写给人看的点歌人。"""
+        return self.first_asked[0] if self.first_asked else self.user
 
     def item(self):
-        if self.id in self.lib:
-            return self.lib[self.id]
-        else:
+        item = self.lib.get(self.id)
+        if item is None:
             raise ItemNotCachedError(f"Uncached item of id {self.id}, type {self.type}.")
+        self.last_item = item
+        return item
 
     def to_dict(self):
         dict = self.item().to_dict()
@@ -203,7 +241,13 @@ class CachedItemWrapper:
         ret = item.validate()
         if ret:
             self._sync(item)
+            if not self.unsaved:
+                self.note_origin(validation_guild())
         return ret
+
+    def note_origin(self, guild_id):
+        """曲库里记下这首在这个服务器加过、是谁点的。"""
+        library_scope.note(self.id, guild_id, self.credit or self.user, self.asked_at)
 
     def prepare(self):
         item = self.item()
@@ -221,6 +265,27 @@ class CachedItemWrapper:
         else:
             # 已被移出缓存(或换成了别的对象):不再写库,免得把刚删掉的条目又写回去
             self.log.debug("library: %s left the cache while preparing, not saved", self.id[:7])
+            self.unsaved = True
+
+    def again(self):
+        """同一首、同一个人点的,再排一条。"""
+        other = CachedItemWrapper(self.lib, self.id, self.type, self.user)
+        other.version, other.group, other.asked_at = self.version, self.group, self.asked_at
+        other.first_asked = self.first_asked
+        return other
+
+    def revive(self):
+        """离开过队列的条目可能已经移出缓存:再放回去,好重新入队。曲库里已经删掉了就返回 False。"""
+        if self.lib.get(self.id) is None:
+            item = self.last_item
+            # 刚点就被跳过的歌还没写进库、可能还在下载:接着用原来那个对象
+            fresh = item is not None and (self.unsaved or getattr(item, 'ready', None) == 'pending')
+            if fresh or (item is not None and downloads.is_active(self.id)):
+                self.lib[self.id] = item
+            elif self.lib.get_item_by_id(self.id) is None:
+                return False
+            self.version, self.unsaved = 0, False  # 换了对象,或者有没存过的改动:下次 _sync 要写库
+        return True
 
     def uri(self):
         return self.item().uri()
@@ -254,11 +319,12 @@ class CachedItemWrapper:
         fn = getattr(self.item(), 'playable_from', None)
         return fn(playhead, buffer_secs) if fn else False
 
-    def format_current_playing(self):
-        return self.item().format_current_playing(self.user)
+    # guild_id:哪个服务器的聊天,歌名按那里显示的来(media/song_name.py)
+    def format_current_playing(self, guild_id=None):
+        return self.item().format_current_playing(self.shown_user, guild_id)
 
-    def format_song_string(self):
-        return self.item().format_song_string(self.user)
+    def format_song_string(self, guild_id=None):
+        return self.item().format_song_string(self.shown_user, guild_id)
 
     def format_title(self):
         return self.item().format_title()
@@ -284,7 +350,6 @@ def get_cached_wrapper(item, user):
 def tag_group(wrappers, name, kind='playlist', ref=None):
     """把一批一起入队的条目标成同一组:Web 队列里折叠成一个歌单,而不是一长串单曲。
     每次入队都是新的一组(同一歌单播两次就是两组)。"""
-    import uuid
     group = {'key': uuid.uuid4().hex[:12], 'name': str(name or '')[:200], 'kind': kind, 'ref': ref}
     for wrapper in wrappers:
         wrapper.group = group

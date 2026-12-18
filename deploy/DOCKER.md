@@ -156,7 +156,7 @@ SSH 里执行 `crontab -e`,加一行(每天凌晨 5 点重启):
 | 进容器内部排查 | `docker exec -it discord-music bash` |
 
 **数据持久化**:`configuration.ini`、`data/`(状态数据库、Web 用户别名与个人歌单)、
-`music_folder/`(本地音乐 + Web 上传)、`cache/`(YouTube / B 站下载缓存)、
+`music_folder/`(本地音乐 + 从缓存存进曲库的歌)、`cache/`(YouTube / B 站下载缓存)、
 `spotdl_cache/`(Spotify 下载缓存)都挂载在 `<项目目录>` 下,容器删除重建都不会丢。
 
 **容器加固与资源上限**(`docker-compose.yml` 已写好):两个容器都带 `security_opt: no-new-privileges:true`;

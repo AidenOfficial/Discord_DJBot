@@ -393,10 +393,11 @@ def test_expired_token_is_refreshed(env):
         assert 'refresh_token' not in str(dict(s))  # Discord 的令牌只放服务端,不进 Cookie
 
 
-def test_restart_requires_a_fresh_login(env):
-    # Discord 令牌只在服务端内存里:重启后会话里没有令牌可用,得重新登录(不再从 Cookie 里恢复)
+def test_no_server_side_token_requires_a_fresh_login(env):
+    # 这里没有 settings 库(var.db = None):服务端找不到令牌时得重新登录,不从 Cookie 里恢复。
+    # 有库时重启不掉登录,见 tests/test_login_survives_restart.py
     login(env.client)
-    env.mod._cache.clear()  # 模拟重启
+    env.mod._cache.clear()
     rv = env.client.get('/api/me')
     assert rv.status_code in (401, 403)
     assert env.discord.count('/guilds') == 1

@@ -86,8 +86,21 @@ def _qq_short_link(url):
     return urlparse(url).path.startswith('/base/fcgi-bin/u')  # c6.y.qq.com/base/fcgi-bin/u?__=xxxx
 
 
+_NETEASE_TOKEN_RE = re.compile(r'[?&]id=(\d+)|playlist|\d')
+
+
 def _netease_playlist_id(url):
-    m = re.search(r'playlist[^0-9]*?[?&]id=(\d+)', url) or re.search(r'/playlist/(\d+)', url)
+    # 要的是 "playlist" 之后、中间没有数字的第一个 ?id= / &id=(#/playlist?id=、/m/playlist?id= 都算)。
+    # 从左到右扫一遍记住状态,不用 playlist[^0-9]*?[?&]id= 这种回溯写法:长串 playlist 会平方级变慢
+    seen = False
+    for m in _NETEASE_TOKEN_RE.finditer(url):
+        if m.group(1) is not None:
+            if seen:
+                return m.group(1)
+            seen = False
+        else:
+            seen = m.group(0) == 'playlist'
+    m = re.search(r'/playlist/(\d+)', url)
     return m.group(1) if m else None
 
 
@@ -267,9 +280,14 @@ def _norm(text):
     return re.sub(r'\s+', ' ', re.sub(r'[\W_]+', ' ', (text or '').lower())).strip()
 
 
+#: 比这短的算片段(原曲是试听片段时去找完整版;没有原曲时长时也不收这么短的结果)
+FULL_SONG_MIN = 60
+#: 没有原曲时长可比(Auto Autopilot、片段版)时,结果最长这么多秒
+NO_REFERENCE_MAX = 900
 _SNIPPET_RE = re.compile(r'片段|snippet|preview|试听', re.I)
 _BRACKETS_RE = re.compile(r'[(\[【（][^)\]】）]*[)\]】）]')
-_VERSION_RE = re.compile(r'[(\[【（][^)\]】）]*[)\]】）]|\s+-\s+.*$')
+# (?<!\s):只从一段空白的开头试,长串空格不会平方级回溯
+_VERSION_RE = re.compile(r'[(\[【（][^)\]】）]*[)\]】）]|(?<!\s)\s+-\s+.*$')
 
 
 def core_title(title):
@@ -310,11 +328,15 @@ def score_candidate(track, cand):
     channel = (cand.get('channel') or cand.get('uploader') or '').lower()
     score = 0.0
     want, got = track.get('duration') or 0, cand.get('duration') or 0
-    snippet = bool(want and (want < 60 or _SNIPPET_RE.search(track['title'])))
+    if not got:
+        # 平铺搜索结果里没有时长的是直播、待首播和 Shorts 之类,不是一首歌的正片。
+        # 实测 Auto Autopilot 要 Tycho 的歌,配上了没有时长的 "Intro Tycho Video’s"
+        return None
+    snippet = bool(want and (want < FULL_SONG_MIN or _SNIPPET_RE.search(track['title'])))
     if snippet:
         want = 0  # "片段版"/试听片段:要找的是完整版,时长没有参考价值(下面改为必须歌手对得上)
-    if not want and got > 900:
-        return None  # 没有时长可比时,至少别配上几十分钟的串烧/合集
+    if not want and not FULL_SONG_MIN <= got <= NO_REFERENCE_MAX:
+        return None  # 没有时长可比时,至少别配上 Shorts 片段或几十分钟的串烧/合集
     if want and got:
         diff = abs(want - got)
         if diff > 45:
@@ -385,6 +407,13 @@ def _clean_query(text):
 
 def match_on_youtube(track, search=search_youtube):
     """返回 YouTube 链接,没有合适结果返回 None。search 可注入(测试用)。"""
+    found = find_on_youtube(track, search)
+    return found['url'] if found else None
+
+
+def find_on_youtube(track, search=search_youtube):
+    """-> 选中的那个搜索结果 {'url', 'title', 'duration'}(视频本身的标题和时长),没有合适的返回 None。
+    入队时拿它先占位,不用等读完信息队列里才不是一串链接。"""
     artists = _artists(track)
     # 查询只用歌名本体:括号里的别名/版本("(劳伦斯先生圣诞快乐)(Inst.)")只会把搜索带偏
     title = _BRACKETS_RE.sub(' ', track['title']).strip() or track['title']
@@ -411,8 +440,13 @@ def match_on_youtube(track, search=search_youtube):
             best, best_score = cand, s
     if best is None:
         return None
-    return best.get('url') if str(best.get('url', '')).startswith('http') \
+    url = best.get('url') if str(best.get('url', '')).startswith('http') \
         else f"https://www.youtube.com/watch?v={best['id']}"
+    try:
+        duration = int(best.get('duration') or 0)
+    except (TypeError, ValueError):
+        duration = 0
+    return {'url': url, 'title': str(best.get('title') or '').strip(), 'duration': duration}
 
 
 # ---- 任务 ----------------------------------------------------------------------

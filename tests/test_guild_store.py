@@ -266,6 +266,8 @@ class Cache(dict):
         from tests.test_web_api import FakeItem
         item = FakeItem(_id)
         item.type = 'url'
+        item.is_failed = lambda: False
+        item.format_debug_string = lambda: _id
         return self.setdefault(_id, item)
 
 
@@ -343,6 +345,110 @@ class SessionLoadTest(SessionBase):
         inside.link.my_channel_id = 5                              # 进了语音(回到原来的频道 / 默认频道)
         self.start(inside)
         self.assertFalse(getattr(inside, 'is_pause', False))
+
+    def saved(self, mode, ids, index):
+        var.store.adopt_legacy('777')
+        var.store.set('777', 'playback_mode', mode)
+        var.store.save_queue('777', index, [{'id': i, 'user': 'u'} for i in ids])
+
+    def restart(self, in_voice=True):
+        bot = self.make_bot(777)
+        bot.link.my_channel_id = 5 if in_voice else None
+        self.start(bot)
+        return bot
+
+    def first_song(self, bot):
+        """恢复后播放循环放的第一首:(id, 从几秒开始)。"""
+        bot.thread, bot.last_ffmpeg_err, bot.read_pcm_size = None, '', 0
+        bot.on_interrupting = False
+        for item in var.cache.values():
+            item.is_ready = lambda: True
+        bot.async_download_next = lambda: None
+        launched = []
+        bot.launch_music = lambda wrapper, start_from=0: launched.append((wrapper.id, start_from))
+        with mock.patch('bot.player.time.sleep'):
+            bot._loop_iteration()
+        return launched[0] if launched else None
+
+    def test_interrupted_song_starts_again_in_every_mode(self):
+        for mode in ('one-shot', 'repeat', 'single', 'random', 'autoplay'):
+            with self.subTest(mode=mode):
+                self.saved(mode, 'abcdefgh', 1)
+                bot = self.restart()
+                self.assertEqual(self.first_song(bot), ('b', 0))       # 以前放的是 c(random 随机)
+                self.assertIn('c', [w.id for w in bot.playlist])
+
+    def test_restored_pointer_survives_songs_missing_from_the_library(self):
+        self.saved('repeat', 'abcd', 2)
+        real = var.cache.get_item_by_id
+        var.cache.get_item_by_id = lambda _id: None if _id == 'a' else real(_id)
+        bot = self.restart()
+        self.assertEqual([w.id for w in bot.playlist], ['b', 'c', 'd'])
+        self.assertEqual(self.first_song(bot), ('c', 0))
+
+    def test_a_queue_that_never_started_is_restored_too(self):
+        for mode in ('one-shot', 'repeat', 'single', 'random', 'autoplay'):
+            for in_voice in (True, False):
+                with self.subTest(mode=mode, in_voice=in_voice):
+                    self.saved(mode, 'abc', -1)         # 暂停着的时候加的歌
+                    bot = self.restart(in_voice)
+                    self.assertEqual(['a', 'b', 'c'], [w.id for w in bot.playlist])
+                    if not in_voice:
+                        bot.playlist.current_item()     # 网页读一次状态
+                        bot.resume()
+                    self.first_song(bot)                # 走到第一首
+                    self.assertEqual((self.first_song(bot), 3), (('a', 0), len(bot.playlist)))
+
+    def test_restored_pointer_on_a_last_song_that_is_gone(self):
+        real = var.cache.get_item_by_id
+        var.cache.get_item_by_id = lambda _id: None if _id == 'c' else real(_id)
+        for mode in ('one-shot', 'repeat', 'single', 'random', 'autoplay'):
+            with self.subTest(mode=mode):
+                self.saved(mode, 'abc', 2)
+                bot = self.restart()
+                song = self.first_song(bot) or self.first_song(bot) or self.first_song(bot)
+                self.assertIn(song, [('a', 0), ('b', 0)] if mode == 'random' else [('a', 0)])
+                self.assertEqual(['a', 'b'], sorted(w.id for w in bot.playlist))
+
+    def test_manual_pause_survives_a_restart(self):
+        def stop_after(pause):
+            bot = self.restart()
+            bot.is_pause, bot.thread, bot.exit = False, None, False
+            pause(bot)
+            bot.save_queue()
+            return self.restart()
+
+        self.saved('repeat', 'abc', 1)
+        paused = stop_after(lambda b: b.pause())
+        self.assertTrue(paused.is_pause)
+        self.assertIsNone(paused.pause_reason)
+        self.assertTrue(paused.wait_for_ready)                     # 有人点播放:还是那一首
+        self.assertFalse(stop_after(lambda b: b.pause('exit')).is_pause)   # /kill
+        self.assertFalse(stop_after(lambda b: b.pause('voice')).is_pause)  # 语音断着的时候重启
+        self.assertFalse(stop_after(lambda b: None).is_pause)
+
+    def test_stopped_by_hand_while_away_stays_stopped_after_hibernation(self):
+        self.saved('repeat', 'abc', 1)
+        var.store.set('777', 'channel.auto_left', json.dumps({'channel': 5, 'present': [], 'resume': True}))
+        bot = self.restart(in_voice=False)
+        bot.thread = None
+        bot.stop()
+        bot.save_queue()
+        woken = self.restart(in_voice=False)
+        woken.link.my_channel_id = 5
+        woken._after_rejoin()
+        self.assertTrue(woken.is_pause)
+
+    def test_hibernated_session_resumes_only_what_was_playing(self):
+        for resume in (True, False):
+            with self.subTest(resume=resume):
+                self.saved('repeat', 'abc', 1)
+                var.store.set('777', 'channel.auto_left', json.dumps({'channel': 5, 'present': [], 'resume': resume}))
+                bot = self.restart(in_voice=False)
+                self.assertTrue(bot.is_pause)
+                bot.link.my_channel_id = 5
+                bot._after_rejoin()
+                self.assertEqual(bot.is_pause, not resume)
 
     def test_lazy_session_does_not_join_the_default_channel(self):
         bot = self.make_bot(777)

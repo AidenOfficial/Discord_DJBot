@@ -66,7 +66,7 @@ class FakeItem:
     def format_debug_string(self):
         return self.id
 
-    def format_song_string(self, user=''):
+    def format_song_string(self, user='', guild_id=None):
         return self.id
 
 
@@ -280,6 +280,28 @@ class WaitStateTest(Base):
         p.run(1)
         self.assertEqual('D', var.playlist.current_item().id)
         self.assertEqual(['D'], p.downloads)  # 以前没人下载 D,永远等下去
+
+    def test_skip_while_paused_to_a_failed_prefetch_still_retries_it(self):
+        var.playlist = fill(mp.RepeatPlaylist(), [W('A'), W('B', ready='failed'), W('C')], 0)
+        p = Player()
+        p.pause_at_id, p.is_pause = 'A', True
+        var.playlist.next()
+        p.wait_for_ready = True
+        p.resume()
+        self.assertEqual(['B'], p.downloads)
+
+    def test_resume_before_the_download_caught_up_keeps_the_song(self):
+        var.playlist = fill(mp.OneshotPlaylist(), [W('A', ready='preparing'), W('B')], 0)
+        p = Player()
+        p.playhead, p.pause_at_id, p.is_pause = 60.0, 'A', True   # 边下边播到 60 秒时暂停
+        downloads.begin('A')
+        p.resume()
+        p.run(2)
+        self.assertEqual(([], 60.0), (p.launched, p.playhead))    # 以前直接切到 B
+        var.cache['A'].ready = 'yes'
+        downloads.end('A')
+        p.run(1)
+        self.assertEqual(['A'], p.launched)
 
     def test_waits_while_another_thread_is_still_downloading(self):
         # 清空后重加同一链接:旧对象的下载还在跑,新对象要等它结束再补发

@@ -121,6 +121,9 @@ export function tParts(key: Key, params: Params): { text: string; param: boolean
     })
 }
 
+/** [前面的话, 颜文字, 后面的话]:颜文字读屏会逐个念符号,模板里给它 aria-hidden,只给眼睛看 */
+export const faceParts = (text: string): string[] => text.split(/(\([^)]+\)\S*)/)
+
 /** "5 分钟前" 这类相对时间,交给 Intl 按当前语言格式化 */
 export function timeAgo(ts: number): string {
   if (!ts) return t('time.never')
@@ -132,6 +135,9 @@ export function timeAgo(ts: number): string {
   return rtf.format(-Math.round(s / 86400 / 30), 'month')
 }
 
+/** 某一天,按当前语言写(ts 是 unix 秒) */
+export const dateOf = (ts: number) => new Intl.DateTimeFormat(active.value, { dateStyle: 'medium' }).format(ts * 1000)
+
 /** 播放模式 / 来源类型这些后端枚举值的显示名 */
 const MODE_KEYS: Record<string, Key> = {
   'one-shot': 'mode.oneShot', repeat: 'mode.repeat', single: 'mode.single', random: 'mode.random', autoplay: 'mode.autoplay',
@@ -139,6 +145,6 @@ const MODE_KEYS: Record<string, Key> = {
 export const modeLabel = (m: string) => (MODE_KEYS[m] ? t(MODE_KEYS[m]!) : m)
 
 const TYPE_KEYS: Record<string, Key> = {
-  url: 'type.url', file: 'type.file', radio: 'type.radio', playlist: 'type.playlist', livestream: 'type.livestream',
+  url: 'type.url', url_from_playlist: 'type.url', file: 'type.file', radio: 'type.radio', playlist: 'type.playlist', livestream: 'type.livestream',
 }
 export const typeLabel = (type: string) => (TYPE_KEYS[type] ? t(TYPE_KEYS[type]!) : type || t('type.other'))

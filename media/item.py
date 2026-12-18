@@ -36,9 +36,20 @@ def dict_to_item(music_dict):
     type = music_dict['type']
     return item_loaders[type](music_dict)
 
-class ValidationFailedError(Exception):
-    def __init__(self, msg = None):
+class SongError(Exception):
+    """这首歌放不了。reason 是 media.failure.REASONS 里的代码(params 填进那句话里),
+    由 bot.notices 告诉点歌的人;给了 msg 就在 Discord 频道原样用 msg。"""
+    keep_files = False  # 只移出队列,不删音频和曲库记录(media.cache.discard_everywhere)
+
+    def __init__(self, msg=None, reason='error', **params):
+        super().__init__(msg or reason)
         self.msg = msg
+        self.reason = reason
+        self.params = params
+
+
+class ValidationFailedError(SongError):
+    pass
 
 
 class BlockedHereError(ValidationFailedError):
@@ -64,13 +75,19 @@ def validation_guild():
     return _validating_for.get()
 
 
-class PreparationFailedError(Exception):
-    def __init__(self, msg = None):
-        self.msg = msg
+class PreparationFailedError(SongError):
+    pass
+
+
+class DownloadStopped(Exception):
+    """下载被叫停了,不是失败:这首在下载时被认成了曲库里另一个视频的同一首(media/same_song.py),
+    队列里已经换成了那首。不告诉谁,不标 failed。"""
+
 
 class BaseItem:
     def __init__(self, from_dict=None):
         self.log = logging.getLogger("bot")
+        self.failure = None  # ready == 'failed' 时的 SongError:播放循环把它移出队列时说明原因
         self.type = "base"
         self.title = ""
         self.path = ""
@@ -123,10 +140,11 @@ class BaseItem:
             self.tags = []
             self.version += 1
 
-    def format_song_string(self, user):
+    def format_song_string(self, user, guild_id=None):
+        """One chat line about this song for server guild_id (its shown name, media/song_name.py)."""
         return self.id
 
-    def format_current_playing(self, user):
+    def format_current_playing(self, user, guild_id=None):
         return self.id
 
     def format_title(self):

@@ -40,6 +40,8 @@ services:
       DISCORD_TOKEN: ${DISCORD_TOKEN:?set DISCORD_TOKEN in .env}
       # 可选:Web 界面"用 Discord 登录"的 OAuth2 Client Secret,同样只写在 .env 里
       DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET:-}
+      # 可选:曲库按歌手分类时,标题按规则拆不出歌手、或者分不清哪边是歌手的交给 Claude 读。不设就留在"未分类"。同样只写在 .env 里
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       # 每次容器启动时把 yt-dlp / spotdl 升级到最新版(B 站 / YouTube 经常改版)。
       BAM_UPDATE_ON_START: "1"
       # 把状态数据库放进挂载目录,容器删除重建也不丢失。

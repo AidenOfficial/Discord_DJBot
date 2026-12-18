@@ -93,9 +93,7 @@ class WebLibraryTestCase(unittest.TestCase):
         var.cache = FakeCache()
         var.playlist = FakePlaylist()
         var.bot = FakeBot()
-        config = configparser.ConfigParser(interpolation=None, allow_no_value=True)
-        config.read_dict({'webinterface': {'upload_enabled': 'True', 'max_upload_file_size': '10M'}})
-        var.config = config
+        var.config = configparser.ConfigParser(interpolation=None, allow_no_value=True)
 
         var.music_db.insert_music(file_row('rock/a.mp3', tags=['fav']))
         var.music_db.insert_music(file_row('rock/b.mp3'))
@@ -119,15 +117,16 @@ class WebLibraryTestCase(unittest.TestCase):
         data = self.client.get('/api/library/info').get_json()
         self.assertEqual({'.', 'rock', 'jazz'}, set(data['dirs']))
         self.assertEqual({'fav', 'night'}, set(data['tags']))
-        self.assertTrue(data['upload_enabled'])
-        self.assertEqual(10 * 1024 * 1024, data['max_upload_file_size'])
 
     def test_query_all(self):
         data = self.query(page=1)
         self.assertEqual(3, len(data['items']))
         self.assertEqual(1, data['total_pages'])
         item = data['items'][0]
-        self.assertEqual({'id', 'title', 'type', 'tags', 'thumb', 'path', 'artist'}, set(item))
+        self.assertEqual({'id', 'title', 'type', 'tags', 'thumb', 'path', 'artist', 'duration',
+                          'requester', 'requester_avatar', 'asked_at', 'track', 'merged'}, set(item))
+        self.assertEqual('file', item['type'])
+        self.assertEqual(30, item['duration'])
         self.assertIsInstance(item['tags'], list)
         self.assertEqual('', item['thumb'])
 
@@ -143,11 +142,11 @@ class WebLibraryTestCase(unittest.TestCase):
         self.assertEqual(400, rv.status_code)
 
     def test_pagination(self):
-        for i in range(12):
+        for i in range(52):
             var.music_db.insert_music(file_row(f'many/{i:02d}.mp3'))
         first, second = self.query(page=1), self.query(page=2)
         self.assertEqual(2, first['total_pages'])
-        self.assertEqual(10, len(first['items']))
+        self.assertEqual(50, len(first['items']))
         self.assertEqual(5, len(second['items']))
         self.assertEqual(1, self.query(page=99)['active_page'])
 

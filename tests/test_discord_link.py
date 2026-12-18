@@ -14,8 +14,13 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import discord  # noqa: E402
 
+import constants  # noqa: E402
 from bot import discord_link as dl  # noqa: E402
 from bot.discord_link import CommandContext, DiscordClient, GuildLink, PCMStream  # noqa: E402
+
+
+def setUpModule():
+    constants.load_lang('en_US')
 
 
 def pcm(value, frames=1):
@@ -319,6 +324,13 @@ class CommandTreeTest(unittest.TestCase):
         mode = asyncio.run(payload('mode'))['options'][0]
         self.assertEqual([c['value'] for c in mode['choices']],
                          ['one-shot', 'repeat', 'random', 'autoplay', 'single'])
+        # 选项显示的名字和面板、回复里的一样,不是内部的英文代号
+        for lang, locale in (('zh_CN', None), ('en_US', 'en-US'), ('ja_JP', 'ja')):
+            constants.load_lang(lang)
+            self.addCleanup(constants.load_lang, 'en_US')
+            for choice in mode['choices']:
+                shown = choice['name_localizations'][locale] if locale else choice['name']
+                self.assertEqual(shown, constants.tr_cli(f"np_mode_{choice['value']}"))
         play = asyncio.run(payload('play'))['options'][0]
         self.assertTrue(play['autocomplete'])
         ban = asyncio.run(payload('userban'))['options'][0]
@@ -735,14 +747,27 @@ class RoutingTest(unittest.TestCase):
     def test_unknown_guilds_are_refused_politely(self):
         stranger = fake_interaction(guild_id=3)
         asyncio.run(self.client._invoke('spec', stranger, {}))
-        stranger.response.send_message.assert_awaited_once_with(dl.HOME_ONLY_REPLY, ephemeral=True)
+        stranger.response.send_message.assert_awaited_once_with(
+            constants.tr_cli('home_server_only'), ephemeral=True)
         del self.client._links[1]                       # 主服务器的会话还没建好
         early = fake_interaction(guild_id=1)
         asyncio.run(self.client._on_panel_button(early, 'skip'))
-        early.response.send_message.assert_awaited_once_with(dl.STARTING_REPLY, ephemeral=True)
+        early.response.send_message.assert_awaited_once_with(constants.tr_cli('bot_starting'), ephemeral=True)
         dm = fake_interaction(guild_id=None)
         asyncio.run(self.client._invoke('spec', dm, {}))
-        dm.response.send_message.assert_awaited_once_with(dl.HOME_ONLY_REPLY, ephemeral=True)
+        dm.response.send_message.assert_awaited_once_with(constants.tr_cli('home_server_only'), ephemeral=True)
+
+    def test_refusals_are_in_the_bots_language(self):
+        self.addCleanup(constants.load_lang, 'en_US')
+        constants.load_lang('zh_CN')
+        stranger = fake_interaction(guild_id=3)
+        asyncio.run(self.client._invoke('spec', stranger, {}))
+        self.assertIn('服务器', stranger.response.send_message.await_args.args[0])
+        broken = fake_interaction(guild_id=1)
+        broken.response.is_done = lambda: False
+        with self.assertLogs('bot', 'ERROR'):
+            asyncio.run(self.client._on_tree_error(broken, RuntimeError('x')))
+        broken.response.send_message.assert_awaited_once_with(constants.tr_cli('command_failed'), ephemeral=True)
 
     def test_gateway_events_go_to_their_guild(self):
         guild = types.SimpleNamespace(id=2)
@@ -791,7 +816,7 @@ class RoutingTest(unittest.TestCase):
         slow = fake_interaction(guild_id=3)
         with mock.patch.object(dl, 'SESSION_WAIT', 0.1):
             asyncio.run(self.client._invoke('spec', slow, {}))
-        slow.response.send_message.assert_awaited_once_with(dl.STARTING_REPLY, ephemeral=True)
+        slow.response.send_message.assert_awaited_once_with(constants.tr_cli('bot_starting'), ephemeral=True)
 
     def test_waits_for_a_session_that_is_still_loading(self):
         self.a.ready = False
@@ -922,6 +947,20 @@ class GuildLinkIsolationTest(unittest.TestCase):
                 {'id': '10', 'name': 'general'}, {'id': '11', 'name': 'chat'}, {'id': '30', 'name': 'requests'}])
         with mock.patch.object(self.link, '_guild', return_value=None):
             self.assertEqual(self.link.text_channels(), [])
+
+    def test_voice_reconnecting_tells_a_drop_from_a_kick(self):
+        self.link._me_id = 99
+        self.link._users = {}
+        guild = types.SimpleNamespace(voice_client=object())
+        with mock.patch.object(self.link, '_guild', return_value=guild):
+            self.assertTrue(self.link.voice_reconnecting)      # 退出了频道,连接还留着:在重连
+            self.link._users = {99: dl.User(session=99, name='bot', channel_id=5)}
+            self.assertFalse(self.link.voice_reconnecting)     # 就在频道里
+            self.link._users = {}
+            guild.voice_client = None
+            self.assertFalse(self.link.voice_reconnecting)     # 被踢了 / 连不回来了
+        with mock.patch.object(self.link, '_guild', return_value=None):
+            self.assertFalse(self.link.voice_reconnecting)
 
     def test_voice_lost_after_reconnect_is_reported(self):
         moved = []

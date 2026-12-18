@@ -26,6 +26,7 @@ import re
 import threading
 import time
 
+import util
 import variables as var
 from media import artwork
 
@@ -62,9 +63,9 @@ def folder():
 
 
 def path_for(item_id):
-    if not item_id or not _ID_RE.match(item_id):
+    if not isinstance(item_id, str) or not _ID_RE.fullmatch(item_id):
         return None
-    return os.path.join(folder(), item_id + '.json')
+    return util.path_inside(folder(), item_id + '.json')
 
 
 _memory = {}
@@ -98,7 +99,14 @@ def save(item_id, data):
     tmp = path + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(data, f, ensure_ascii=False)
-    os.replace(tmp, path)
+    from media import same_song
+    with same_song.writing(item_id) as allowed:
+        if allowed:
+            os.replace(tmp, path)
+        else:
+            os.remove(tmp)  # 查歌词的时候这首被并掉、清理了:不留没有主人的文件
+    if not allowed:
+        return
     _remember(item_id, data)
     _prune()
 

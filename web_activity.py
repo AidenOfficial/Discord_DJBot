@@ -31,6 +31,7 @@ import requests
 from flask import Blueprint, Response, abort, current_app, g, has_request_context, jsonify, request
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
+import util
 import variables as var
 import web_auth_discord
 import web_security
@@ -129,7 +130,9 @@ def revoke(jti, expires_at):
 
 
 def revoke_user(discord_id):
-    """作废这个 Discord 账号到现在为止签发的所有 Activity 令牌。"""
+    """作废这个 Discord 账号到现在为止签发的所有 Activity 令牌,连同服务端存的 Discord 登录
+    (不然他的网页会话还拿着同一份 token 接着用)。"""
+    web_auth_discord.forget(discord_id)
     now = time.time()
     with _revoked_lock:
         table = _revocations()
@@ -327,8 +330,7 @@ def channel_kind(guild_id, channel_id):
 
 
 def _for_log(value):
-    """写进日志的外部值:去掉换行,防止伪造日志行。"""
-    return str(value).replace('\r', ' ').replace('\n', ' ')
+    return util.for_log(value)
 
 
 def _snowflake(value):
@@ -489,7 +491,7 @@ def create_blueprint(requires_auth):
     @rate_limited('activity_token_fail', record=False)
     def activity_token():
         if not enabled():
-            abort(404)
+            return _error('activity_disabled', 404)
         body = request.get_json(silent=True)
         if not isinstance(body, dict):
             body = {}
@@ -512,7 +514,7 @@ def create_blueprint(requires_auth):
                 return web_security.too_many(wait)
             guilds = web_auth_discord.fetch_guilds(token['access_token'])
         except web_auth_discord.DiscordError as e:
-            log.warning("web: Activity login failed: %s", e)
+            log.warning("web: Activity login failed: %s", _for_log(e))
             if e.status in (400, 401):
                 _failed()
                 return _error('discord_auth_failed', 401)

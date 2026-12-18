@@ -95,13 +95,13 @@ class SingleQueueTest(SharedCacheBase):
         self.assertIn('S', var.cache)
 
     def test_clear_frees_items_left_behind_by_a_mode_switch(self):
-        # 换成 one-shot 时当前曲之前的条目直接从列表里拿掉、不释放;以前靠 clear() 的 free_all() 回收
+        # 换成 one-shot 时当前曲之前的条目挪到队尾,不离开队列也不释放;清空时一起释放
         q = fill(mp.RepeatPlaylist(), [W('A'), W('B')], 1)
-        q2 = mp.get_playlist('one-shot', q)
-        self.assertEqual(['B'], ids(q2))
-        self.queues[:] = [q2]
+        self.queues[:] = [q]
+        q.switch_mode('one-shot')
+        self.assertEqual(['B', 'A'], ids(q))
         self.assertIn('A', var.cache)
-        q2.clear()
+        q.clear()
         self.assertEqual({}, dict(var.cache))
 
     def test_remove_frees_only_after_the_last_duplicate(self):

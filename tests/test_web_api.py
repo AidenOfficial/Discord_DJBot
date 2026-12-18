@@ -1,4 +1,5 @@
 import base64
+import logging
 import os
 import sys
 import tempfile
@@ -7,6 +8,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import variables as var  # noqa: E402
+from bot.player import PlayerMixin  # noqa: E402
 
 
 class FakeItem:
@@ -18,9 +20,10 @@ class FakeItem:
         self.url = url
         self._title = title
         self.artist = 'Some Artist'
+        self.type = 'url'
 
     def display_type(self):
-        return 'url'
+        return 'URL'
 
     def format_title(self):
         return self._title
@@ -46,6 +49,7 @@ class FakePlaylist(list):
         super().__init__(wrappers)
         import threading
         self.version = 7
+        self.uid = 'fake'
         self.mode = mode
         self.current_index = 0 if wrappers else -1
         self.playlist_lock = threading.RLock()
@@ -63,6 +67,9 @@ class FakePlaylist(list):
 
     def skip_current(self):
         pass
+
+    def history(self):
+        return []
 
     def remove(self, index):
         self.version += 1
@@ -113,6 +120,18 @@ class FakeBot:
 
     def interrupt(self):
         self.calls.append('interrupt')
+
+    # 跳过走真实实现
+    thread = None
+    pause_at_id = ''
+    log = logging.getLogger('test')
+    MAX_SKIP_TRIES = PlayerMixin.MAX_SKIP_TRIES
+    _switches = 0
+    _switch_lock = PlayerMixin._switch_lock
+    _switching = PlayerMixin._switching
+    _advance = PlayerMixin._advance
+    skip = PlayerMixin.skip
+    switch_mode = PlayerMixin.switch_mode
 
     def clear(self):
         self.calls.append('clear')
@@ -190,6 +209,7 @@ class WebApiTestCase(unittest.TestCase):
         self.assertEqual(1, data['queue_length'])
         self.assertEqual('A Song', data['current']['title'])
         self.assertEqual('abc123', data['current']['id'])
+        self.assertEqual('url', data['current']['type'])  # 不是 bot 语言的显示名,前端自己译
         self.assertEqual(180, data['current']['duration'])
         self.assertFalse(data['current']['has_thumbnail'])
         self.assertIn('server_time', data)
@@ -241,10 +261,45 @@ class WebApiTestCase(unittest.TestCase):
             # 有高清图就算有封面
             self.assertTrue(self.client.get('/api/status').get_json()['current']['has_thumbnail'])
 
+    def test_thumbnail_without_library_row_uses_stored_file(self):
+        # 曲库清空后歌单、播放记录里的歌只剩 artwork 目录里的封面
+        from io import BytesIO
+        from PIL import Image
+        var.cache = FakeCache()
+        with tempfile.TemporaryDirectory() as tmp:
+            var.config.set('bot', 'artwork_folder', tmp)
+            Image.new('RGB', (640, 360), 'red').save(os.path.join(tmp, 'gone01.jpg'), format='JPEG')
+            rv = self.client.get('/api/thumbnail/gone01?size=small')
+            self.assertEqual(200, rv.status_code)
+            self.assertEqual('image/jpeg', rv.mimetype)
+            with Image.open(BytesIO(rv.data)) as im:
+                self.assertLessEqual(max(im.size), 100)
+            rv = self.client.get('/api/thumbnail/gone01?v=album')
+            self.assertEqual(200, rv.status_code)
+            rv.close()
+            self.assertEqual(404, self.client.get('/api/thumbnail/other01?size=small').status_code)
+
     def test_thumbnail_rejects_path_traversal(self):
         with tempfile.TemporaryDirectory() as tmp:
             var.config.set('bot', 'artwork_folder', tmp)
             self.assertEqual(404, self.client.get('/api/thumbnail/..%2F..%2Fetc%2Fpasswd').status_code)
+            # 目录外放一张图:各种写法都拿不到它
+            with open(os.path.join(os.path.dirname(tmp), 'outside.jpg'), 'wb') as f:
+                f.write(b'\xff\xd8secret')
+            try:
+                for path in ('..%2Foutside', '..%252Foutside', '%2E%2E%2Foutside', '..%5Coutside',
+                             '%2Fetc%2Fpasswd', 'abc123%0A', '..'):
+                    rv = self.client.get('/api/thumbnail/' + path)
+                    self.assertEqual(404, rv.status_code, path)
+                    self.assertNotIn(b'secret', rv.data)
+            finally:
+                os.remove(os.path.join(os.path.dirname(tmp), 'outside.jpg'))
+            # 正常编号照常给图
+            with open(os.path.join(tmp, 'abc123.jpg'), 'wb') as f:
+                f.write(b'\xff\xd8hd')
+            rv = self.client.get('/api/thumbnail/abc123?v=album')
+            self.assertEqual(200, rv.status_code)
+            rv.close()
 
     def test_thumbnail_missing(self):
         self.assertEqual(404, self.client.get('/api/thumbnail/abc123').status_code)
@@ -254,6 +309,51 @@ class WebApiTestCase(unittest.TestCase):
         self.item.thumbnail = base64.b64encode(b'x').decode()
         data = self.client.get('/api/status').get_json()
         self.assertTrue(data['current']['has_thumbnail'])
+
+    # ---- autopilot --------------------------------------------------------
+
+    def test_status_always_has_autopilot(self):
+        from unittest import mock
+        with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': ''}):
+            data = self.client.get('/api/status').get_json()
+        self.assertEqual({'on': False, 'ai': 'off', 'vibe': None, 'recent': []}, data['autopilot'])
+
+    def test_autopilot_bad_requests(self):
+        from unittest import mock
+        from bot import autopilot
+        autopilot.forget_all()
+        self.addCleanup(autopilot.forget_all)
+        self.assertEqual(400, self.client.post('/api/autopilot', json={'vibe': 'x'}).status_code)
+        rv = self.client.post('/api/autopilot', json={'on': True, 'vibe': ' '})
+        self.assertEqual((400, 'vibe_invalid'), (rv.status_code, rv.get_json()['error']))
+        rv = self.client.post('/api/autopilot', json={'on': True, 'vibe': ['x']})
+        self.assertEqual((400, 'vibe_invalid'), (rv.status_code, rv.get_json()['error']))
+        with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': ''}):
+            rv = self.client.post('/api/autopilot', json={'on': True, 'vibe': 'city pop'})
+        self.assertEqual((409, 'ai_off'), (rv.status_code, rv.get_json()['error']))
+        with mock.patch.object(autopilot, 'start', lambda *a, **k: ('rate_limited', 90)):
+            rv = self.client.post('/api/autopilot', json={'on': True, 'vibe': 'city pop'})
+        self.assertEqual((429, 'rate_limited', 90, '90'),
+                         (rv.status_code, rv.get_json()['error'], rv.get_json()['retry_after'], rv.headers['Retry-After']))
+        with mock.patch.object(autopilot, 'library_has_songs', lambda gid: False):
+            rv = self.client.post('/api/autopilot', json={'on': True})
+        self.assertEqual((409, 'empty_library'), (rv.status_code, rv.get_json()['error']))
+        self.assertEqual('one-shot', var.playlist.mode)
+
+    def test_autopilot_answers_with_the_full_status(self):
+        # 和 /api/controls 一样:前端拿回来的就是下一次轮询会看到的
+        from unittest import mock
+        from bot import autopilot
+        autopilot.forget_all()
+        self.addCleanup(autopilot.forget_all)
+        with mock.patch.object(autopilot, 'start', lambda *a, **k: (None, 0)):
+            data = self.client.post('/api/autopilot', json={'on': True, 'vibe': 'city pop'}).get_json()
+        self.assertIn('autopilot', data)
+        self.assertIn('queue_length', data)
+        with mock.patch.object(autopilot, 'stop', lambda bot: None):
+            rv = self.client.post('/api/autopilot', json={'on': False})
+        self.assertEqual(200, rv.status_code)
+        self.assertIn('autopilot', rv.get_json())
 
     # ---- controls ---------------------------------------------------------
 
@@ -311,12 +411,17 @@ class WebApiTestCase(unittest.TestCase):
         self.assertIn('stop', var.bot.calls)
 
     def test_controls_mode_switch_repeat(self):
-        playlist = self.fill_queue(3)
+        from media.playlist import OneshotPlaylist
+        songs = list(self.fill_queue(3))
+        var.playlist = OneshotPlaylist()    # 换模式走真实的队列
+        list.extend(var.playlist, songs)
+        var.playlist.current_index = 0
         rv = self.post_controls(action='mode', mode='repeat')
         self.assertEqual(200, rv.status_code)
         self.assertEqual('repeat', var.playlist.mode)
-        self.assertEqual(list(playlist), list(var.playlist))
+        self.assertEqual(songs, list(var.playlist))
         self.assertEqual('repeat', var.bot.settings['playback_mode'])
+        self.assertEqual([], var.bot.calls)
 
     # ---- queue ------------------------------------------------------------
 

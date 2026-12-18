@@ -144,6 +144,33 @@ class InstallTest(unittest.TestCase):
             bot_logger.handlers = []
             logbuffer.buffer = saved_buffer
 
+    def test_automatic_reconnects_are_warnings_and_real_errors_stay(self):
+        root = logging.getLogger()
+        saved_root, saved_buffer = root.handlers[:], logbuffer.buffer
+        bot_logger = logging.getLogger('test-install-bot')
+        logbuffer.buffer = logbuffer.LogBuffer()
+        root.handlers = []
+        shard, voice = logging.getLogger('discord.shard'), logging.getLogger('discord.voice_state')
+        try:
+            logbuffer.install(bot_logger)
+            try:
+                raise OSError('closed with 1006')
+            except OSError as e:
+                shard.error('Attempting a reconnect for shard ID %s in %.2fs', 0, 1.43, exc_info=e)
+                voice.exception('Disconnected from voice... Reconnecting in %.2fs.', 1.93)
+                voice.exception('Failed to connect to voice... Retrying in %ss...', 1.0)
+                voice.exception('Error connecting to voice... disconnecting')
+            logging.getLogger('discord.client').error('Ignoring exception in %s', 'on_ready')
+            entries = logbuffer.buffer.query()['entries']
+            self.assertEqual([e['level'] for e in entries], ['WARNING', 'WARNING', 'WARNING', 'ERROR', 'ERROR'])
+            self.assertIn('closed with 1006', entries[0]['exc'])
+        finally:
+            root.handlers = saved_root
+            bot_logger.handlers = []
+            logbuffer.buffer = saved_buffer
+            for name in logbuffer._ReconnectFilter.MESSAGES:
+                logging.getLogger(name).filters.clear()
+
 
 class DebugToggleTest(unittest.TestCase):
     def test_debug_on_and_off_restores_level(self):
@@ -236,6 +263,44 @@ class ApiTest(unittest.TestCase):
             client_log.removeHandler(handler)
             web_logs._client_window[:] = [0.0, 0]
         self.assertIn('TypeError: x is undefined', captured[0].getMessage())
+
+    def test_client_error_report_cannot_forge_log_lines(self):
+        import web_logs
+        captured = []
+        handler = logging.Handler()
+        handler.emit = captured.append
+        client_log = logging.getLogger('bot.webui')
+        client_log.addHandler(handler)
+        web_logs._client_window[:] = [0.0, 0]
+        try:
+            rv = self.client.post('/api/logs/client', json={
+                'message': 'oops\r\n[Dec 18 12:00:00 ERROR] fake', 'url': '/\n[x] fake',
+                'stack': 'at a\r\n[Dec 18 12:00:00 ERROR] fake\nat b'})
+            self.assertEqual(rv.status_code, 200)
+        finally:
+            client_log.removeHandler(handler)
+            web_logs._client_window[:] = [0.0, 0]
+        lines = captured[0].getMessage().split('\n')
+        self.assertIn('fake', lines[0])
+        self.assertTrue(all(line.startswith(' ') for line in lines[1:]), lines)
+        self.assertNotIn('\r', captured[0].getMessage())
+
+    def test_json_that_is_not_an_object_is_a_bad_request(self):
+        import web_logs
+        web_logs._client_window[:] = [0.0, 0]
+        for path in ('/api/logs/client', '/api/logs/debug'):
+            for body in ([{'message': 'x'}], 'x', 1):
+                self.assertEqual(self.client.post(path, json=body).status_code, 400, (path, body))
+
+    def test_json_bodies_are_read_through_json_body(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        # 这两个自己判断了是不是对象,要回各自的错误代码
+        allowed = {'web_security.py', 'web_activity.py', 'web_companion.py'}
+        for name in os.listdir(root):
+            if name.endswith('.py') and name not in allowed:
+                with open(os.path.join(root, name), encoding='utf-8') as f:
+                    self.assertNotIn('request.get_json', f.read(),
+                                     f'{name}: use web_security.json_body(), a JSON list makes .get() fail with a 500')
 
 
 if __name__ == '__main__':

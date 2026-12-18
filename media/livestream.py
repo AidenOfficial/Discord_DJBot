@@ -7,11 +7,14 @@ URLs expire after a while. Playback is ffmpeg reading the stream directly,
 exactly like a radio station.
 """
 import hashlib
+import html
 import logging
 
 import yt_dlp as youtube_dl
 
+from bot.discord_format import chat_text
 from constants import tr_cli as tr
+from media import failure, song_name
 from media.item import (BaseItem, item_builders, item_loaders,
                         item_id_generators, ValidationFailedError)
 import util
@@ -97,11 +100,11 @@ class LiveStreamItem(BaseItem):
             return True
         if not util.is_public_url(self.url):
             self.ready = 'failed'
-            raise ValidationFailedError(tr('bad_url'))
+            raise ValidationFailedError(reason='unreadable')
         info = self._fetch_info()
         if not (info.get('is_live') or info.get('live_status') == 'is_live'):
             self.ready = 'failed'
-            raise ValidationFailedError(tr('live_not_live', item=self.format_title()))
+            raise ValidationFailedError(reason='not_live')
         self.title = (info.get('title') or self.url).strip()
         self.keywords = self.title
         self.thumbnail = ''  # thumbnails of live pages expire; not worth caching
@@ -114,9 +117,9 @@ class LiveStreamItem(BaseItem):
         try:
             with youtube_dl.YoutubeDL(_base_ydl_opts()) as ydl:
                 return ydl.extract_info(self.url, download=False)
-        except youtube_dl.utils.DownloadError:
+        except youtube_dl.utils.DownloadError as e:
             self.ready = 'failed'
-            raise ValidationFailedError(tr('unable_download', item=self.format_title()))
+            raise ValidationFailedError(reason=failure.classify(str(e)))
 
     def uri(self):
         """Resolve a fresh direct audio URL. Called right before ffmpeg is
@@ -132,7 +135,7 @@ class LiveStreamItem(BaseItem):
                     stream_url = fmt['url']
                     break
         if not stream_url:
-            raise ValidationFailedError(tr('unable_download', item=self.format_title()))
+            raise ValidationFailedError(reason='stream_down')
         return stream_url
 
     def to_dict(self):
@@ -144,12 +147,12 @@ class LiveStreamItem(BaseItem):
     def format_debug_string(self):
         return "[livestream] {title} ({url})".format(title=self.title, url=self.url)
 
-    def format_song_string(self, user):
-        return tr("livestream_item", url=self.url,
-                  title=self.title or self.url, user=user)
+    def format_song_string(self, user, guild_id=None):
+        return tr("livestream_item", url=html.escape(self.url, quote=True),
+                  title=chat_text(song_name.shown(self, guild_id).title), user=chat_text(user))
 
-    def format_current_playing(self, user):
-        return tr("now_playing", item=self.format_song_string(user))
+    def format_current_playing(self, user, guild_id=None):
+        return tr("now_playing", item=self.format_song_string(user, guild_id))
 
     def format_title(self):
         return self.title if self.title else self.url

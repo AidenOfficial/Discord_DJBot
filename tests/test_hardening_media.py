@@ -51,9 +51,12 @@ class RecordingYDL:
         return False
 
     def extract_info(self, url, download=True):
-        self.calls += 1
+        self.calls += 1  # 读了几次页面:每次重试都会重新读
         if not download:
             return dict(RecordingYDL.info)
+        return self.process_ie_result(RecordingYDL.info)
+
+    def process_ie_result(self, info, download=True):
         path = self.opts['outtmpl']
         if RecordingYDL.behaviour == 'ok':
             with open(path, 'wb') as f:
@@ -65,8 +68,6 @@ class RecordingYDL:
                 hook({'status': 'downloading', 'downloaded_bytes': self.opts['max_filesize'] + 1})
         # 'skip': yt-dlp 看到 Content-Length 超过 max_filesize 时什么都不写,也不报错
         return {'id': 'x', 'requested_downloads': [{'filepath': path}]}
-
-    process_ie_result = extract_info
 
 
 @pytest.fixture

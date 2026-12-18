@@ -12,11 +12,13 @@ import logging
 import threading
 import time
 
-from flask import Blueprint, abort, jsonify, request
+from flask import Blueprint, abort, jsonify
 
 import web_context
 from bot.channels import FOLLOW_MODES
-from web_users import current_identity, current_user_name
+from util import for_log as _for_log
+from web_security import json_body as _payload
+from web_users import current_identity, current_user_name, for_client
 
 log = logging.getLogger("bot")
 
@@ -25,21 +27,18 @@ _perms_lock = threading.Lock()
 _perms_cache = {}
 
 
-def _payload():
-    return request.get_json(silent=True) or request.form or {}
-
-
 def _sid(value):
     return None if value is None else str(value)
 
 
 def _node(node):
-    """频道树节点里的 ID 转字符串。"""
+    """频道树节点里的 ID 转字符串,头像登记给 Activity 用。"""
     if node is None:
         return None
     out = dict(node)
     out['id'] = _sid(node['id'])
-    out['users'] = [dict(u, session=_sid(u['session'])) for u in node.get('users', [])]
+    out['users'] = [dict(u, session=_sid(u['session']), avatar=for_client(u.get('avatar')))
+                    for u in node.get('users', [])]
     out['children'] = [_node(c) for c in node.get('children', [])]
     return out
 
@@ -236,7 +235,7 @@ def create_blueprint(requires_auth):
         if not changes:
             abort(400)
         web_context.session().save_channel_settings(**changes)
-        log.info("web: %s changed channel settings: %s", current_user_name(), changes)
+        log.info("web: %s changed channel settings: %s", current_user_name(), _for_log(changes))
         return jsonify(overview())
 
     @api.route('/join', methods=['POST'])
