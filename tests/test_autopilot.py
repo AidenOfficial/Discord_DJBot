@@ -462,8 +462,7 @@ class PromptTest(unittest.TestCase):
             self.assertFalse(autopilot.real_song(title, artist), (title, artist))
         for title, artist in real:
             self.assertTrue(autopilot.real_song(title, artist), (title, artist))
-        answer = json.dumps({'songs': [{'title': t, 'artist': a, 'year': 2004} for t, a in junk + real]})
-        client, _ = self.fake_client(text=answer)
+        client, _ = self.fake_client(tool_input={'songs': [{'title': t, 'artist': a, 'year': 2004} for t, a in junk + real]})
         self.assertEqual(real, autopilot.ask('00 年代华语 KTV', [], [], count=20, client=client))
 
     def test_era(self):
@@ -478,25 +477,31 @@ class PromptTest(unittest.TestCase):
             self.assertEqual(want, autopilot.era(vibe), vibe)
 
     def test_songs_outside_the_stated_era_are_dropped(self):
-        answer = json.dumps({'songs': [
+        answer = {'songs': [
             {'title': '忘情水', 'artist': '刘德华', 'year': 1994},
             {'title': '江南', 'artist': '林俊杰', 'year': 2004},
             {'title': '小幸运', 'artist': '田馥甄', 'year': 2015},
             {'title': '童话', 'artist': '光良', 'year': 2005},
-        ]}, ensure_ascii=False)
-        client, _ = self.fake_client(text=answer)
+        ]}
+        client, _ = self.fake_client(tool_input=answer)
         self.assertEqual([('江南', '林俊杰'), ('童话', '光良')], autopilot.ask('00 年代华语 KTV', [], [], client=client))
-        client, _ = self.fake_client(text=answer)
+        client, _ = self.fake_client(tool_input=answer)
         self.assertEqual(4, len(autopilot.ask('华语 KTV', [], [], client=client)))  # 没说年代:不管年份
 
-    def fake_client(self, stop_reason='end_turn', text='{"songs": [{"title": "Plastic Love", "artist": "Mariya Takeuchi"}]}'):
+    PLASTIC = {'songs': [{'title': 'Plastic Love', 'artist': 'Mariya Takeuchi', 'year': 1984}]}
+
+    def fake_client(self, stop_reason='tool_use', tool_input=PLASTIC, tool='queue_songs', text=None):
+        """回答:可选的一段话 + 一次工具调用(tool=None 时不调用)。"""
         sent = []
+        content = [types.SimpleNamespace(type='thinking')]
+        if text is not None:
+            content.append(types.SimpleNamespace(type='text', text=text))
+        if tool is not None:
+            content.append(types.SimpleNamespace(type='tool_use', name=tool, id='t1', input=tool_input))
 
         def create(**kwargs):
             sent.append(kwargs)
-            return types.SimpleNamespace(stop_reason=stop_reason, usage=None,
-                                         content=[types.SimpleNamespace(type='thinking'),
-                                                  types.SimpleNamespace(type='text', text=text)])
+            return types.SimpleNamespace(stop_reason=stop_reason, usage=None, content=content)
         client = types.SimpleNamespace(beta=types.SimpleNamespace(messages=types.SimpleNamespace(create=create)))
         return client, sent
 
@@ -505,17 +510,26 @@ class PromptTest(unittest.TestCase):
         self.assertEqual([('Plastic Love', 'Mariya Takeuchi')], autopilot.ask('city pop', ['X'], [], client=client))
         request = sent[0]
         self.assertEqual('claude-sonnet-5-5', request['model'])
-        self.assertEqual('json_schema', request['output_config']['format']['type'])
-        self.assertEqual('low', request['output_config']['effort'])
+        self.assertEqual([autopilot.TOOL], request['tools'])
+        self.assertEqual({'type': 'auto'}, request['tool_choice'])        # 这个模型强制调用是 400
+        self.assertEqual({'effort': 'low'}, request['output_config'])     # 不再用 JSON schema 输出格式
+        self.assertIn('Answer only by calling queue_songs', autopilot.SYSTEM)
         self.assertEqual({'fallbacks': 'default'}, request['extra_body'])
         self.assertEqual(1, len(request['messages']))
         self.assertNotIn('thinking', request)
 
     def test_unusable_answers_are_empty(self):
-        for stop, text in (('refusal', '{"songs": []}'), ('max_tokens', '{"songs'), ('end_turn', 'nope'),
-                           ('end_turn', '{"songs": [1]}'), ('end_turn', '{"songs": [{"title": ""}]}')):
-            client, _ = self.fake_client(stop, text)
-            self.assertEqual([], autopilot.ask('city pop', [], [], client=client), (stop, text))
+        cases = (
+            dict(stop_reason='end_turn', tool=None, text='Here are 8 songs: ...'),   # 只回了话,没调用工具
+            dict(stop_reason='refusal', tool=None),
+            dict(stop_reason='max_tokens', tool_input={'songs': [{'title': 'Plastic'}]}),
+            dict(tool='other_tool'),
+            dict(tool_input={}), dict(tool_input={'songs': 'nope'}), dict(tool_input={'songs': [1]}),
+            dict(tool_input={'songs': [{'title': ''}]}),
+        )
+        for case in cases:
+            client, _ = self.fake_client(**case)
+            self.assertEqual([], autopilot.ask('city pop', [], [], client=client), case)
 
 
 if __name__ == '__main__':
