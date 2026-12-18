@@ -9,6 +9,7 @@ import {
   faInfinity, faListUl, faLock, faMagnifyingGlass, faMicrophone, faMicrophoneLines, faMicrophoneSlash, faMoon, faMusic,
   faPause, faPen, faPlay, faPlus, faRepeat, faRightFromBracket, faRotateRight, faServer, faShuffle, faSliders, faSun,
   faTag, faThumbtack, faTrashCan, faTriangleExclamation, faUser, faVolumeHigh, faVolumeLow, faVolumeXmark, faXmark,
+  faBan, faKeyboard, faLayerGroup, faRotateLeft, faScissors,
 } from '@fortawesome/free-solid-svg-icons'
 import { faHeart as farHeart } from '@fortawesome/free-regular-svg-icons'
 
@@ -22,6 +23,7 @@ library.add(
   faInfinity, faListUl, faLock, faMagnifyingGlass, faMicrophone, faMicrophoneLines, faMicrophoneSlash, faMoon, faMusic,
   faPause, faPen, faPlay, faPlus, faRepeat, faRightFromBracket, faRotateRight, faServer, faShuffle, faSliders, faSun,
   faTag, faThumbtack, faTrashCan, faTriangleExclamation, faUser, faVolumeHigh, faVolumeLow, faVolumeXmark, faXmark,
+  faBan, faKeyboard, faLayerGroup, faRotateLeft, faScissors,
   farHeart,
 )
 

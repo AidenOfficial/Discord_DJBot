@@ -8,6 +8,7 @@ import {
 import { announce } from '../composables/useAnnounce'
 import { openMenu, type MenuItem } from '../composables/useMenu'
 import { useSongMenu } from '../composables/useSongMenu'
+import { useSongName } from '../composables/useSongName'
 import { useStatus } from '../composables/useStatus'
 import { toast } from '../composables/useToast'
 import { t, typeLabel } from '../i18n'
@@ -18,6 +19,7 @@ import WhoAsked from './WhoAsked.vue'
 
 const { refresh } = useStatus()
 const { songItems } = useSongMenu()
+const { nameItem } = useSongName()
 
 /** 右边列的是哪一组:一位歌手(key)、未分类(uncategorised)、全部歌曲(两个都没有) */
 interface Group { key?: string; uncategorised?: boolean; name: string }
@@ -178,7 +180,7 @@ async function addAll() {
   }
 }
 
-const titleOf = (it: LibraryItem) => it.title || it.path
+const titleOf = (it: LibraryItem) => it.track || it.title || it.path
 // bot 自动打的标签(database.manage_special_tags):行里不显示,筛选菜单里用译名
 const RECENT_TAG = 'recent added'
 const tagName = (tag: string) => (tag === RECENT_TAG ? t('lib.tagRecentAdded') : tag)
@@ -197,6 +199,12 @@ function onMenu(e: MouseEvent, it: LibraryItem) {
       ),
     },
     ...songItems(it.id, { source: 'library', item_id: it.id }),
+    // 改完这一行原地换字:不重新读列表,滚动位置不动
+    nameItem(it.id, (n) => {
+      it.track = n.shown.title === it.title ? '' : n.shown.title
+      it.artist = n.shown.artist
+      it.merged = n.merged.length
+    }),
   ])
 }
 
