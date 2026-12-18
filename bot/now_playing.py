@@ -85,9 +85,20 @@ def _requester(wrapper):
         return user
 
 
-def _cover_source(item):
-    """(key, path, b64):高清封面文件优先,没有就用条目自带的小缩略图。key 变了说明封面换了。"""
-    from media import artwork
+def _cover_source(item, guild_id=None):
+    """(key, path, b64):高清封面文件优先,没有就用条目自带的小缩略图。key 变了说明封面换了。
+    这个服务器说"不是这首歌"时用视频自己的封面(media/song_name.py),还没下好就先不放封面。"""
+    from media import artwork, song_name
+    if song_name.wants_video_cover(item, guild_id):
+        path = song_name.video_cover(item.id)
+        if path is None:
+            song_name.ensure_video_cover(item)
+            return None, None, None
+        try:
+            mtime = os.path.getmtime(path)
+        except OSError:
+            mtime = 0
+        return ('raw', item.id, mtime), path, None
     path = None
     try:
         if artwork.has_hd(item.id):
@@ -125,16 +136,20 @@ def snapshot(bot):
         status = 'playing'
     # 真的在出声(或在为这首做准备)。启动时恢复的队列 is_pause 是 False,但 ffmpeg 没在跑,不算在放
     active = status == 'loading' or (status == 'playing' and getattr(bot, 'thread', None) is not None)
-    cover_key, cover_path, cover_b64 = _cover_source(item)
+    from media import song_name
+    guild_id = getattr(bot, 'guild_id', None)
+    shown = song_name.shown(item, guild_id)
+    cover_key, cover_path, cover_b64 = _cover_source(item, guild_id)
     url = getattr(item, 'url', '') or ''
     volume = getattr(getattr(bot, 'volume_helper', None), 'plain_volume_set', None)
     return {
         'id': item.id,
         'status': status,
         'active': active,
-        'title': getattr(item, 'track', '') or item.format_title(),
-        'artist': getattr(item, 'artist', '') or '',
-        'album': getattr(item, 'album', '') or '',
+        # 这个服务器显示的名字(media/song_name.py),Discord 上怎么转义由 build_panel / voice_status 管
+        'title': shown.title or item.format_title(),
+        'artist': shown.artist,
+        'album': song_name.album(item, guild_id),
         'url': url if url.startswith(('http://', 'https://')) else '',
         'live': item_type in LIVE_TYPES,
         'duration': getattr(item, 'duration', 0) or 0,

@@ -9,6 +9,7 @@ import variables as var
 import web_search
 from pyradios import RadioBrowser
 from database import Condition
+from media import song_name
 from media.item import dict_to_item
 from media.cache import get_cached_wrapper_from_scrap, get_cached_wrapper, get_cached_wrapper_from_dict, \
     get_cached_wrappers_from_dicts, tag_group
@@ -46,7 +47,8 @@ def cmd_play_file(bot, user, text, command, parameter, do_not_refresh_cache=Fals
 
         for music_wrapper in music_wrappers:
             log.info("cmd: add to playlist: " + music_wrapper.format_debug_string())
-            msgs.append("<b>{:s}</b> ({:s})".format(music_wrapper.item().title, music_wrapper.item().path))
+            msgs.append("<b>{:s}</b> ({:s})".format(song_name.chat(music_wrapper, bot.guild_id),
+                                                    music_wrapper.item().path))
 
         bot.playlist.extend(music_wrappers)
 
@@ -71,10 +73,10 @@ def cmd_play_file(bot, user, text, command, parameter, do_not_refresh_cache=Fals
         music_wrapper = get_cached_wrapper_from_dict(matches[0], user)
         bot.playlist.append(music_wrapper)
         log.info("cmd: add to playlist: " + music_wrapper.format_debug_string())
-        msgs = [tr('played_best_match', item=matches[0]['title'])]
+        msgs = [tr('played_best_match', item=song_name.chat(matches[0], bot.guild_id))]
         for index, match in enumerate(matches):
             msgs.append("<b>{:d}</b> - <b>{:s}</b> ({:s})".format(
-                index + 1, match['title'], match['path']))
+                index + 1, song_name.chat(match, bot.guild_id), match['path']))
         msgs.append(tr("shortlist_instruction"))
         send_multi_lines(bot, msgs, text)
         return
@@ -104,7 +106,7 @@ def cmd_play_file_match(bot, user, text, command, parameter, do_not_refresh_cach
                     music_wrapper = get_cached_wrapper(dict_to_item(file_dict), user)
                     music_wrappers.append(music_wrapper)
                     log.info("cmd: add to playlist: " + music_wrapper.format_debug_string())
-                    msgs.append("<li><b>{}</b> ({})</li>".format(music_wrapper.item().title,
+                    msgs.append("<li><b>{}</b> ({})</li>".format(song_name.chat(music_wrapper, bot.guild_id),
                                                                  file[:match.span()[0]]
                                                                  + "<b style='color:pink'>"
                                                                  + file[match.span()[0]: match.span()[1]]

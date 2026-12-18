@@ -12,7 +12,7 @@ import logging
 import yt_dlp as youtube_dl
 
 from constants import tr_cli as tr
-from media import failure
+from media import failure, song_name
 from media.item import (BaseItem, item_builders, item_loaders,
                         item_id_generators, ValidationFailedError)
 import util
@@ -145,12 +145,12 @@ class LiveStreamItem(BaseItem):
     def format_debug_string(self):
         return "[livestream] {title} ({url})".format(title=self.title, url=self.url)
 
-    def format_song_string(self, user):
+    def format_song_string(self, user, guild_id=None):
         return tr("livestream_item", url=self.url,
-                  title=self.title or self.url, user=user)
+                  title=song_name.shown(self, guild_id).title, user=user)
 
-    def format_current_playing(self, user):
-        return tr("now_playing", item=self.format_song_string(user))
+    def format_current_playing(self, user, guild_id=None):
+        return tr("now_playing", item=self.format_song_string(user, guild_id))
 
     def format_title(self):
         return self.title if self.title else self.url

@@ -13,6 +13,7 @@ import time
 from constants import tr_cli as tr
 import variables as var
 import web_users
+from media import song_name
 from media.cache import tag_group
 
 from ._shared import log
@@ -156,4 +157,4 @@ def cmd_favorite(bot, user, text, command, parameter):
     entry = web_users.entry_from_item(current.item())
     added = var.user_db.add_items(identity, playlist_id, [entry])
     key = 'fav_added' if added else 'fav_exists'
-    bot.send_msg(tr(key, song=current.format_title(), name=target['name'] if target else name), text)
+    bot.send_msg(tr(key, song=song_name.chat(current, bot.guild_id), name=target['name'] if target else name), text)

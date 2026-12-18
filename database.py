@@ -195,24 +195,28 @@ class Condition:
         self.filler.extend(filler)
         return self
 
-    def and_artist(self, key):
-        """只要这位歌手的歌(key 是他任意一种写法的 key)。"""
-        return self._and("id IN (SELECT a.item_id FROM music_artist a LEFT JOIN artist_alias g ON g.key = a.key "
+    def and_artist(self, key, guild_id=None):
+        """只要这位歌手的歌(key 是他任意一种写法的 key)。guild_id:按这个服务器改过的歌手算(server_artists)。"""
+        return self._and(f"id IN (SELECT a.item_id FROM {SERVER_ARTISTS} a LEFT JOIN artist_alias g ON g.key = a.key "
                          "WHERE COALESCE(g.grp, a.key) = "
-                         "COALESCE((SELECT grp FROM artist_alias WHERE key = ?), ?))", str(key), str(key))
+                         "COALESCE((SELECT grp FROM artist_alias WHERE key = ?), ?))",
+                         *server_artists(guild_id), str(key), str(key))
 
-    def and_no_artist(self):
+    def and_no_artist(self, guild_id=None):
         """只要没有歌手的(未分类)。"""
-        return self._and("id NOT IN (SELECT item_id FROM music_artist)")
+        return self._and(f"id NOT IN (SELECT item_id FROM {SERVER_ARTISTS})", *server_artists(guild_id))
 
-    def and_keyword(self, keyword, artist_key=''):
-        """歌名里有 keyword,或者歌手名(任意一种写法)里有。"""
+    def and_keyword(self, keyword, artist_key='', guild_id=None):
+        """歌名里有 keyword,或者歌手名(任意一种写法)里有,或者这个服务器给它改的名字里有。"""
+        from media import user_text
+        fixed = (_guild_key(guild_id), f"%{user_text.key(keyword)}%")
         if not artist_key:
-            return self._and("LOWER(keywords) LIKE ?", f"%{keyword.lower()}%")
-        return self._and("(LOWER(keywords) LIKE ? OR id IN ("
-                         "SELECT a.item_id FROM music_artist a LEFT JOIN artist_alias g ON g.key = a.key "
+            return self._and(f"(LOWER(keywords) LIKE ? OR {FIXED_NAME_MATCH})", f"%{keyword.lower()}%", *fixed)
+        return self._and(f"(LOWER(keywords) LIKE ? OR {FIXED_NAME_MATCH} OR id IN ("
+                         f"SELECT a.item_id FROM {SERVER_ARTISTS} a LEFT JOIN artist_alias g ON g.key = a.key "
                          "WHERE a.key LIKE ? OR g.grp IN (SELECT grp FROM artist_alias WHERE key LIKE ?)))",
-                         f"%{keyword.lower()}%", f"%{artist_key}%", f"%{artist_key}%")
+                         f"%{keyword.lower()}%", *fixed, *server_artists(guild_id),
+                         f"%{artist_key}%", f"%{artist_key}%")
 
     def limit(self, limit):
         self._limit = limit
@@ -312,6 +316,76 @@ class SettingsDatabase:
         cursor = conn.cursor()
         cursor.execute("DROP TABLE botamusique")
         conn.close()
+
+
+#: 不按任何服务器看时用的 guild 键:服务器 id 都是数字,撞不上
+NO_GUILD = '*'
+
+#: 一个服务器看到的"每首歌的歌手"(和 music_artist 一样的四列):这个服务器改过名的歌(music_fix 里有它,
+#: 不管哪一种)用 music_fix_artist 里它自己的那几行(可能一行也没有),其余的用 music_artist。
+#: 两个 ? 都是 guild 键。读"服务器 G 里一首歌的歌手"一律经过 server_artists(),不直接读 music_artist。
+SERVER_ARTISTS = ("(SELECT item_id, position, key, name FROM music_fix_artist WHERE guild_id = ? "
+                  "UNION ALL SELECT item_id, position, key, name FROM music_artist "
+                  "WHERE item_id NOT IN (SELECT item_id FROM music_fix WHERE guild_id = ?))")
+
+
+#: 曲库搜索:这个服务器手动改的名字里有没有这个词。参数:guild 键,LIKE 模式(user_text.key 之后)
+FIXED_NAME_MATCH = ("id IN (SELECT item_id FROM music_fix WHERE guild_id = ? AND kind = 'manual' "
+                    "AND search LIKE ?)")
+
+
+def _guild_key(guild_id):
+    return NO_GUILD if guild_id is None else str(guild_id)
+
+
+def server_artists(guild_id):
+    """SERVER_ARTISTS 的参数:服务器 guild_id 看到的歌手行(item_id, position, key, name)。
+    guild_id 为 None = 不按服务器(谁的改名都不算),用于全局的统计。"""
+    key = _guild_key(guild_id)
+    return key, key
+
+
+class SongFixTables:
+    """各服务器自己改的歌名(media/song_name.py)。music 表是所有服务器共用的,改名只记在这里。
+
+      music_fix         每个服务器每首歌一行:kind 'raw'(不是这首歌,显示视频原标题)或 'manual'(自己填的
+                        track / artist);search 是 track + artist 的比较用 key(NFKC + casefold),曲库搜索用
+      music_fix_log     只追加:每次改动之前、之后的状态(JSON),谁、什么时候
+      music_fix_artist  改过名的歌在这个服务器的歌手(和 music_artist 一样的列)
+    """
+
+    @staticmethod
+    def ensure(conn):
+        conn.execute("CREATE TABLE IF NOT EXISTS music_fix ("
+                     "guild_id TEXT NOT NULL, "
+                     "item_id TEXT NOT NULL, "
+                     "kind TEXT NOT NULL, "
+                     "track TEXT NOT NULL DEFAULT '', "
+                     "artist TEXT NOT NULL DEFAULT '', "
+                     "search TEXT NOT NULL DEFAULT '', "
+                     "set_by TEXT, "
+                     "set_by_name TEXT, "
+                     "set_at REAL NOT NULL, "
+                     "PRIMARY KEY (guild_id, item_id))")
+        conn.execute("CREATE TABLE IF NOT EXISTS music_fix_log ("
+                     "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                     "guild_id TEXT NOT NULL, "
+                     "item_id TEXT NOT NULL, "
+                     "action TEXT NOT NULL, "
+                     "before TEXT, "
+                     "after TEXT, "
+                     "user_id TEXT, "
+                     "user_name TEXT, "
+                     "at REAL NOT NULL)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_music_fix_log_item ON music_fix_log (guild_id, item_id, id)")
+        conn.execute("CREATE TABLE IF NOT EXISTS music_fix_artist ("
+                     "guild_id TEXT NOT NULL, "
+                     "item_id TEXT NOT NULL, "
+                     "position INTEGER NOT NULL, "
+                     "key TEXT NOT NULL, "
+                     "name TEXT NOT NULL, "
+                     "PRIMARY KEY (guild_id, item_id, position))")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_music_fix_artist_key ON music_fix_artist (key)")
 
 
 class ArtistTables:
@@ -451,10 +525,11 @@ class ArtistTables:
                 conn.execute("DELETE FROM artist_alias")
                 conn.executemany("INSERT INTO artist_alias (key, grp) VALUES (?, ?)", aliases.items())
 
-    def summary(self, visible, chosen=None, words=()):
+    def summary(self, visible, chosen=None, words=(), guild_id=None):
         """按歌手汇总 → ([{key, name, count, cover}], 未分类的数量)。
 
         visible:这个人看得到的歌;chosen:其中要数的(筛选之后的),不给就是全部。
+        guild_id:歌手按这个服务器看到的算(server_artists)。
         words:只要名字(任意一种写法)里有这些字的歌手,artist_key 的形式。
         一位歌手在看得到的歌里至少当过一次主要歌手才单独成组,只客串过的不另开一组;成组之后,
         他参与的歌都算进去。key 和名字也只取自看得到的歌(最常用的写法),不露出别处有过什么。
@@ -465,8 +540,9 @@ class ArtistTables:
                 "SELECT m.id, a.position, a.key, a.name, COALESCE(g.grp, a.key), m.cover FROM "
                 "(SELECT id, create_at, COALESCE(json_extract(metadata, '$.thumbnail'), '') != '' AS cover "
                 f"FROM music WHERE id != 'info' AND {visible.sql(conn)}) m "
-                "LEFT JOIN music_artist a ON a.item_id = m.id LEFT JOIN artist_alias g ON g.key = a.key "
-                "ORDER BY m.create_at DESC, m.id, a.position", visible.filler).fetchall()
+                f"LEFT JOIN {SERVER_ARTISTS} a ON a.item_id = m.id LEFT JOIN artist_alias g ON g.key = a.key "
+                "ORDER BY m.create_at DESC, m.id, a.position",
+                [*visible.filler, *server_artists(guild_id)]).fetchall()
             counted = None if chosen is None else {i for i, in conn.execute(
                 f"SELECT id FROM music WHERE id != 'info' AND {chosen.sql(conn)}", chosen.filler)}
             spellings = {}
@@ -497,16 +573,17 @@ class ArtistTables:
         artists.sort(key=lambda a: (-a['count'], a['name'].lower()))
         return artists, unclassified
 
-    def names_of(self, item_ids):
-        """{item_id: [歌手名, ...]}。"""
+    def names_of(self, item_ids, guild_id=None):
+        """{item_id: [歌手名, ...]},按服务器 guild_id 看到的(server_artists)。"""
         item_ids = list(item_ids)
         out = {}
         if item_ids:
             conn = self._connect()
             try:
                 for item_id, name in conn.execute(
-                        "SELECT item_id, name FROM music_artist WHERE item_id IN "
-                        f"({','.join('?' * len(item_ids))}) ORDER BY item_id, position", item_ids):
+                        f"SELECT item_id, name FROM {SERVER_ARTISTS} a WHERE item_id IN "
+                        f"({','.join('?' * len(item_ids))}) ORDER BY item_id, position",
+                        [*server_artists(guild_id), *item_ids]):
                     out.setdefault(item_id, []).append(name)
             finally:
                 conn.close()
@@ -934,7 +1011,10 @@ class DatabaseMigration:
         self.origin_table_migrate(conn)
         # 只加表,不动 music 表:换回旧镜像照样能用
         ArtistTables.ensure(conn)
+        SongFixTables.ensure(conn)
         conn.commit()
+        from media import song_name
+        song_name.load(self.music_db.db_path, conn)
         conn.close()
 
     def origin_table_migrate(self, conn):

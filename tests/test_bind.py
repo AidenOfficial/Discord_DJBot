@@ -23,6 +23,7 @@ class FakeDiscordUser:
 class FakeBot:
     # 测试替身:会话的队列就是全局 var.playlist
     playlist = property(lambda self: var.playlist)
+    guild_id = 'g1'  # 每个会话都属于一个服务器(song_name 按服务器显示歌名)
 
     def __init__(self, users):
         self.link = mock.Mock()

@@ -7,6 +7,7 @@ import util
 import variables as var
 import media.livestream
 import media.playlist
+from media import song_name
 from media.cache import get_cached_wrapper_from_scrap
 
 from ._shared import (log, _spotify_available, send_multi_lines_in_channel, send_item_added_message)
@@ -276,11 +277,11 @@ def cmd_play_spotify(bot, user, text, command, parameter):
             return
 
         if len(music_wrappers) == 1:
-            bot.send_channel_msg(tr('file_added', item=music_wrappers[0].format_song_string()))
+            bot.send_channel_msg(tr('file_added', item=music_wrappers[0].format_song_string(bot.guild_id)))
         else:
             msgs = [tr('multiple_file_added')]
             for music_wrapper in music_wrappers:
-                msgs.append("<b>{}</b>".format(music_wrapper.format_title()))
+                msgs.append("<b>{}</b>".format(song_name.chat(music_wrapper, bot.guild_id)))
             send_multi_lines_in_channel(bot, msgs)
 
         bot.async_download_next()

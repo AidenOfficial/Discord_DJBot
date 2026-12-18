@@ -15,6 +15,7 @@ import types
 
 from flask import Blueprint, Response, abort, jsonify, request, send_file
 from PIL import Image
+from werkzeug.exceptions import HTTPException
 
 import media.playlist
 import util
@@ -23,7 +24,7 @@ import web_activity
 import web_context
 import web_search
 from web_security import json_body, rate_limited
-from media import artwork, lyrics
+from media import artwork, lyrics, song_name
 from bot import notices
 from bot.limits import limits_for
 from media.cache import ItemNotCachedError, get_cached_wrapper_from_scrap
@@ -74,9 +75,33 @@ def _item_of(wrapper):
         return wrapper.last_item
 
 
+def _soft_guild_id():
+    """选中的服务器;这个请求选不了服务器(不分服务器的接口)时是 None,只看自动认出的名字。"""
+    try:
+        return web_context.guild_id()
+    except HTTPException:
+        return None
+
+
+def _cover(item, guild_id):
+    """(has_thumbnail, artwork):这个服务器说"不是这首歌"时,专辑封面换成视频自己的封面
+    (artwork='raw',/api/thumbnail 认这个版本号)。"""
+    if song_name.wants_video_cover(item, guild_id):
+        if song_name.video_cover(item.id):
+            return True, 'raw'
+        song_name.ensure_video_cover(item)
+        return False, ''
+    return (bool(getattr(item, 'thumbnail', None)) or artwork.has_hd(item.id),
+            getattr(item, 'artwork', '') or '')
+
+
 def _item_summary(wrapper, index):
     item = _item_of(wrapper)
+    guild_id = web_context.guild_id()
+    shown = song_name.shown(item, guild_id)
+    has_thumbnail, cover = _cover(item, guild_id)
     user, first_asked_at = getattr(wrapper, 'first_asked', None) or (getattr(wrapper, 'user', None), None)
+    title = item.format_title()
     summary = {
         'id': item.id,
         # 队列里这一条的编号(media/cache.py):移动、放过再回来都不变,同一首排两次是两个
@@ -84,16 +109,17 @@ def _item_summary(wrapper, index):
         'index': index,
         # 原样给,显示名由前端按界面语言译;display_type() 是 bot 那边的语言
         'type': item.type,
-        'title': item.format_title(),
-        'artist': getattr(item, 'artist', '') or '',
+        'title': title,
+        # 这个服务器看到的歌手(media/song_name.py:改过名的用改的)
+        'artist': shown.artist,
         'url': getattr(item, 'url', '') or '',
         'duration': getattr(item, 'duration', 0) or 0,
-        'has_thumbnail': bool(getattr(item, 'thumbnail', None)) or artwork.has_hd(item.id),
-        # 封面来源(album / video / embedded / ''),变了说明高清图换了,前端据此刷新图片
-        'artwork': getattr(item, 'artwork', '') or '',
-        'album': getattr(item, 'album', '') or '',
-        # 匹配到专辑时曲库里的正式歌名(没有就是 ''),播放页用它代替视频标题
-        'track': getattr(item, 'track', '') or '',
+        'has_thumbnail': has_thumbnail,
+        # 封面来源(album / video / embedded / raw / ''),变了说明高清图换了,前端据此刷新图片
+        'artwork': cover,
+        'album': song_name.album(item, guild_id),
+        # 这个服务器显示的歌名(认出的正式歌名或改过的名字);和 title 一样时是 '',前端显示 track || title
+        'track': shown.title if shown.title != title else '',
         # 点歌人:网页点的是 Web 显示名,聊天点的绑定了就换成 Web 显示名、否则是 Discord 名
         # 自动播放挑的歌是这个服务器第一次点它的人,没有记录才是 'AutoPlay'
         'requester': requester_display_name(user or ''),
@@ -177,7 +203,7 @@ def _status_payload():
             artwork.ensure(item, urgent=True)
             # 歌词状态(off / waiting / pending / found / none / instrumental),found 时前端再来取
             lyrics.ensure(item, urgent=True)
-            payload['current']['lyrics'] = lyrics.status(item)
+            payload['current']['lyrics'] = _lyrics_status(item, web_context.guild_id())
             # SponsorBlock 要跳过的片段,前端在进度条上标出来
             skip_for = getattr(bot, 'skip_segments_for', None)
             payload['current']['skip_segments'] = skip_for(current.id) if skip_for else []
@@ -195,6 +221,26 @@ def _status_payload():
 
 # 其他蓝图(web_users)复用
 status_payload = _status_payload
+
+
+def _video_cover_response(item_id, small):
+    path = song_name.video_cover(item_id)
+    if not path:
+        abort(404)
+    if not small:
+        return send_file(path, mimetype='image/jpeg', max_age=86400, conditional=True)
+    data = base64.b64decode(song_name.video_cover_small(item_id) or '')
+    if not data:
+        abort(404)
+    return Response(data, mimetype='image/jpeg', headers={'Cache-Control': 'private, max-age=86400'})
+
+
+def _lyrics_status(item, guild_id):
+    """这个服务器说"不是这首歌",或者改成了另一首:歌词是认出的那首的,不给。"""
+    status = lyrics.status(item)
+    if status not in ('off', '') and not song_name.lyrics_allowed(item, guild_id):
+        return 'none'
+    return status
 
 
 def _max_volume(session):
@@ -492,6 +538,9 @@ def create_blueprint(requires_auth):
         item = var.cache.get_item_by_id(item_id)
         if item is None:
             abort(404)
+        guild_id = _soft_guild_id()
+        if not song_name.lyrics_allowed(item, guild_id):
+            return jsonify({'status': _lyrics_status(item, guild_id)})
         data = lyrics.get(item)
         if data is None:
             lyrics.ensure(item, urgent=True)
@@ -527,7 +576,11 @@ def create_blueprint(requires_auth):
         """条目封面。默认给高清图(media/artwork.py 存的),还没准备好时先给 100px 的
         小图并在后台插队准备;?size=small 只要小图(队列行用)。
         前端在 URL 里带上 artwork 来源(?v=album),换图后地址就变了,所以可以长期缓存。
-        和高清图一样不按服务器限定:编号是链接的哈希,拿得到编号的人本来就看得到这首。"""
+        和高清图一样不按服务器限定:编号是链接的哈希,拿得到编号的人本来就看得到这首。
+        ?v=raw:视频自己的封面(某个服务器说"不是这首歌"时队列里给的版本号,见 _cover)。
+        <img> 带不了服务器请求头,所以按版本号选图,不按服务器。"""
+        if request.args.get('v') == 'raw':
+            return _video_cover_response(item_id, request.args.get('size') == 'small')
         path = artwork.path_for(item_id)
         hd = bool(path) and os.path.isfile(path)
         if hd and request.args.get('size') != 'small':

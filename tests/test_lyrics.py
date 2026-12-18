@@ -433,6 +433,7 @@ class EnsureTest(StoreTestCase):
 class CommandTest(StoreTestCase):
     class Bot:
         playlist = property(lambda self: var.playlist)
+        guild_id = 'g1'  # every session belongs to a server (song_name reads that server's fixes)
 
         def __init__(self):
             self.sent = []

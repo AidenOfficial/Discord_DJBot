@@ -6,6 +6,7 @@ import requests
 import traceback
 import hashlib
 
+from media import song_name
 from media.item import BaseItem
 from media.item import item_builders, item_loaders, item_id_generators
 from constants import tr_cli as tr
@@ -168,16 +169,16 @@ class RadioItem(BaseItem):
             url=self.url
         )
 
-    def format_song_string(self, user):
+    def format_song_string(self, user, guild_id=None):
         return tr("radio_item",
                   url=self.url,
                   title=get_radio_title(self.url),  # the title of current song
-                  name=self.title,  # the title of radio station
+                  name=song_name.shown(self, guild_id).title,  # the title of radio station
                   user=user
                   )
 
-    def format_current_playing(self, user):
-        return tr("now_playing", item=self.format_song_string(user))
+    def format_current_playing(self, user, guild_id=None):
+        return tr("now_playing", item=self.format_song_string(user, guild_id))
 
     def format_title(self):
         return self.title if self.title else self.url

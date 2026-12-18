@@ -107,7 +107,7 @@ def test_suggestions_name_the_current_song():
 
     constants.load_lang('en_US')
     songs = Queue(types.SimpleNamespace(format_title=lambda t=t: t) for t in ('One', 'Two'))
-    out = autocomplete._queue(types.SimpleNamespace(playlist=songs), None, '')
+    out = autocomplete._queue(types.SimpleNamespace(playlist=songs, guild_id='g1'), None, '')
     assert out == [('1. One', 1), ('2. Now playing · Two', 2)]
 
 
