@@ -122,10 +122,7 @@ function close(s: Session, outcome: Outcome | null = null) {
 async function pick(s: Session, item: MenuItem, i: number) {
   const row = s.scene?.rows[i] ?? null
   const went = watchPage()
-  const result = item.run()
-  if (result && 'then' in result && row) s.scene?.pressed(row)
-  const next = await result
-  if (open !== s) return
+  const next = item.run()
   if (!next) {
     // 页面已经换好了,翻页也已经开始:菜单和它在同一帧里走
     await nextTick()

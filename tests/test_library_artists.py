@@ -102,6 +102,23 @@ class ArtistApiTest(unittest.TestCase):
         self.assertEqual([], self.titles(keywords='hidden'))
         self.assertEqual(['bliss'], self.titles(uncategorised=True))
 
+    def test_most_played_artists_for_autopilot(self):
+        # Auto Autopilot 的口味提示:这个服务器放得最多的主要歌手,同一位的不同写法算一个
+        from database import PlayHistoryDatabase
+        history = PlayHistoryDatabase(var.music_db.db_path)
+        for item_id, guild, times in (('2', 'g1', 3), ('1', 'g1', 1), ('4', 'g1', 2), ('6', 'g1', 2),
+                                      ('7', 'g1', 5), ('5', 'g2', 9), ('3', 'g1', 4)):
+            for _ in range(times):
+                history.record(item_id, '', 'url', 'u', guild_id=guild)
+
+        def top(limit=15):
+            return var.music_db.top_artists('g1', limit, library_scope.restrict(Condition(), 'g1'))
+        self.assertEqual(['Hidden Artist', '蕭敬騰', 'Bruno Mars', 'ROSÉ'], top())
+        self.assertEqual(['Hidden Artist'], top(1))
+        library_scope.set_scope('g1', 'guild')              # 看不到别的服务器的歌:那些不算
+        self.assertEqual(['Bruno Mars', 'Jam Hsiao', 'ROSÉ'], top())
+        self.assertEqual([], var.music_db.top_artists('', 15, Condition()))
+
     def test_members_of_a_multi_server_bot_only_see_files(self):
         with mock.patch('web_context.hub', return_value=object()), \
                 mock.patch('web_context.is_owner', return_value=False):

@@ -394,8 +394,6 @@ export interface Variant {
   close(s: Scene, how: Outcome): void | Promise<void>
   /** 换成另一组内容。后面可能马上就是 close(),也可能马上就是 open() */
   swap(s: Scene, c: Change): void
-  /** 点下去了,但要等服务器回话才关:先给个回应 */
-  pressed?(s: Scene, row: Row): void
 }
 
 const PAD = 8
@@ -610,9 +608,6 @@ export class Scene {
   }
   open() {
     if (!still()) this.run(() => this.variant.open(this))
-  }
-  pressed(row: Row) {
-    if (!still()) this.run(() => this.variant.pressed?.(this, row))
   }
   leave(how: Outcome) {
     if (this.state !== 'open') return

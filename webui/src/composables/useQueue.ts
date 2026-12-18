@@ -2,6 +2,7 @@
 import { computed, nextTick } from 'vue'
 import type { QueueGroup, QueueItem } from '../api'
 import { t } from '../i18n'
+import { stopAutopilot } from './useAutopilot'
 import { openMenu, type MenuItem } from './useMenu'
 import { songTitle } from './useNow'
 import { useSongMenu } from './useSongMenu'
@@ -93,6 +94,11 @@ export function useQueueMenus() {
       { label: t('queue.groupPlay'), icon: 'play', run: () => { void act(first, 'play') } },
       { label: t('queue.groupRemove'), icon: 'xmark', danger: true, run: () => { void removeGroup(group) } },
     ]),
+    /** Auto Autopilot 挑的那一组:拿掉它们又会补上,所以这里是关掉 Autopilot(还没放的一起拿掉) */
+    openVibeMenu: (e: MouseEvent, first: string) => openMenu(e, [
+      { label: t('queue.groupPlay'), icon: 'play', run: () => { void act(first, 'play') } },
+      { label: t('ap.offLabel'), icon: 'xmark', danger: true, run: () => { void stopAutopilot() } },
+    ]),
     /** 整个队列:存成歌单、清空 */
     openQueueMenu: (e: MouseEvent) => openMenu(e, [
       ...addItem({ source: 'all_queue' }, t('queue.save')),
@@ -100,7 +106,8 @@ export function useQueueMenus() {
         label: t('queue.clear'),
         icon: 'trash-can',
         danger: true,
-        run: async () => { if (!(await editQueue({ action: 'clear' }))) failed() },
+        // 和别的项一样点了就关:等回话的话,清空慢的时候菜单会一直盖在已经空了的页面上
+        run: () => { void editQueue({ action: 'clear' }).then((ok) => ok || failed()) },
       },
     ]),
   }

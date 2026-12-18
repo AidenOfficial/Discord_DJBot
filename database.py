@@ -818,6 +818,32 @@ class MusicDatabase:
             conn.close()
         return {row[0]: row[1:] for row in rows}
 
+    def top_artists(self, guild_id, limit, visible):
+        """这个服务器放得最多的歌手名(只数主要歌手,同一位的不同写法算一个,取最常用的写法)。
+        visible:这个服务器看得到的曲库(library_scope.restrict 过的条件);看不到的歌不算。
+        play_history 和歌手表都在这个库里;还没建出来就是 []。"""
+        if not guild_id or limit <= 0:
+            return []
+        conn = sqlite3.connect(self.db_path, timeout=10)
+        try:
+            rows = conn.execute(
+                "SELECT COALESCE(g.grp, a.key), a.name, COUNT(*) FROM play_history h "
+                "JOIN music_artist a ON a.item_id = h.item_id AND a.position = 0 "
+                "LEFT JOIN artist_alias g ON g.key = a.key "
+                f"WHERE h.guild_id = ? AND h.item_id IN (SELECT id FROM music WHERE id != 'info' AND {visible.sql(conn)}) "
+                "GROUP BY 1, 2", [str(guild_id)] + visible.filler).fetchall()
+        except sqlite3.OperationalError:
+            return []
+        finally:
+            conn.close()
+        groups = {}
+        for group, name, count in rows:
+            entry = groups.setdefault(group, {'count': 0, 'names': {}})
+            entry['count'] += count
+            entry['names'][name] = entry['names'].get(name, 0) + count
+        ranked = sorted(groups.values(), key=lambda e: -e['count'])[:limit]
+        return [max(e['names'], key=lambda n: (e['names'][n], n)) for e in ranked]
+
     def has_origin(self, item_id, guild_id):
         conn = sqlite3.connect(self.db_path, timeout=10)
         try:

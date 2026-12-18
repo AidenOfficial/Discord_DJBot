@@ -1,6 +1,6 @@
 """按歌手分类的最后一层:标题按规则拆不出歌手、或者分不清哪边是歌手时,让 Claude 读一遍。
 
-环境变量 ANTHROPIC_API_KEY 有值才启用。发出去的只有标题、频道名和时长,没有用户和服务器的任何信息。
+环境变量 ANTHROPIC_API_KEY 有值才启用(media/claude_api.py)。发出去的只有标题、频道名和时长,没有用户和服务器的任何信息。
 
 标题是别人写的,当数据看:只接受固定格式的回答,而且每个名字都必须原样出现在那一条的标题
 或频道名里(_grounded),标题里夹带的指令最多让同一批的几首分错,写不进标题里没有的字。
@@ -8,9 +8,9 @@
 
 import json
 import logging
-import os
 
-from media import artist_rules as rules
+from media import artist_rules as rules, claude_api
+from media.claude_api import Unavailable, enabled  # noqa: F401  (artists.py 和测试按这里的名字用)
 
 log = logging.getLogger("bot")
 
@@ -53,21 +53,8 @@ SCHEMA = {
 }
 
 
-class Unavailable(Exception):
-    """这次没问成,过一会儿再试。permanent:密钥不对之类,重启前不再试。"""
-
-    def __init__(self, message, permanent=False):
-        super().__init__(message)
-        self.permanent = permanent
-
-
-def enabled():
-    return bool(os.environ.get('ANTHROPIC_API_KEY', '').strip())
-
-
 def _client():
-    import anthropic
-    return anthropic.Anthropic(api_key=os.environ['ANTHROPIC_API_KEY'].strip(), timeout=TIMEOUT)
+    return claude_api.client(TIMEOUT)
 
 
 def _grounded(name, row):
@@ -77,7 +64,6 @@ def _grounded(name, row):
 
 def ask(rows, client=None):
     """rows:[{id, title, uploader, duration}] → {id: [名字, ...]}。它漏答的不在结果里。"""
-    import anthropic
     entries = [{'n': n, 'title': row['title'][:MAX_TITLE], 'channel': (row['uploader'] or '')[:100],
                 'seconds': int(row['duration'] or 0)} for n, row in enumerate(rows)]
     try:
@@ -88,11 +74,11 @@ def ask(rows, client=None):
             output_config={'effort': 'low', 'format': {'type': 'json_schema', 'schema': SCHEMA}},
             messages=[{'role': 'user', 'content': json.dumps(entries, ensure_ascii=False)}],
         )
-    except (anthropic.AuthenticationError, anthropic.PermissionDeniedError, anthropic.BadRequestError,
-            anthropic.NotFoundError) as e:
-        raise Unavailable(f"{type(e).__name__}: {e.message}", permanent=True) from e
-    except anthropic.APIError as e:  # 限流、服务端错误、连不上
-        raise Unavailable(type(e).__name__) from e
+    except Exception as e:
+        mapped = claude_api.unavailable(e)
+        if mapped is None:
+            raise
+        raise mapped from e
     if response.stop_reason == 'end_turn':
         text = next((b.text for b in response.content if b.type == 'text'), '')
         try:

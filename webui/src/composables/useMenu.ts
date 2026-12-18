@@ -1,5 +1,6 @@
 // 全站共用的弹出菜单:任何按钮 openMenu(事件, 项目) 就行,菜单本身是 App 里的一个 AppMenu。
 // 点一项:run() 返回 undefined 就关掉菜单;返回另一组内容就换成那一组(选歌单、选服务器)。
+// run() 不能等服务器:菜单当场关,结果和失败由页面和提示来说(类型上就写不出 Promise)。
 import { shallowRef } from 'vue'
 
 export interface MenuItem {
@@ -10,7 +11,7 @@ export interface MenuItem {
   danger?: boolean
   /** 单选项:现在选中的是它 */
   checked?: boolean
-  run: () => MenuContent | void | Promise<MenuContent | void>
+  run: () => MenuContent | void
 }
 /** 菜单里的一个输入框(新建歌单) */
 export interface MenuForm { label: string; submitLabel: string; submit: (text: string) => void | Promise<void> }

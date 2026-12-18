@@ -310,6 +310,51 @@ class WebApiTestCase(unittest.TestCase):
         data = self.client.get('/api/status').get_json()
         self.assertTrue(data['current']['has_thumbnail'])
 
+    # ---- autopilot --------------------------------------------------------
+
+    def test_status_always_has_autopilot(self):
+        from unittest import mock
+        with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': ''}):
+            data = self.client.get('/api/status').get_json()
+        self.assertEqual({'on': False, 'ai': 'off', 'vibe': None, 'recent': []}, data['autopilot'])
+
+    def test_autopilot_bad_requests(self):
+        from unittest import mock
+        from bot import autopilot
+        autopilot.forget_all()
+        self.addCleanup(autopilot.forget_all)
+        self.assertEqual(400, self.client.post('/api/autopilot', json={'vibe': 'x'}).status_code)
+        rv = self.client.post('/api/autopilot', json={'on': True, 'vibe': ' '})
+        self.assertEqual((400, 'vibe_invalid'), (rv.status_code, rv.get_json()['error']))
+        rv = self.client.post('/api/autopilot', json={'on': True, 'vibe': ['x']})
+        self.assertEqual((400, 'vibe_invalid'), (rv.status_code, rv.get_json()['error']))
+        with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': ''}):
+            rv = self.client.post('/api/autopilot', json={'on': True, 'vibe': 'city pop'})
+        self.assertEqual((409, 'ai_off'), (rv.status_code, rv.get_json()['error']))
+        with mock.patch.object(autopilot, 'start', lambda *a, **k: ('rate_limited', 90)):
+            rv = self.client.post('/api/autopilot', json={'on': True, 'vibe': 'city pop'})
+        self.assertEqual((429, 'rate_limited', 90, '90'),
+                         (rv.status_code, rv.get_json()['error'], rv.get_json()['retry_after'], rv.headers['Retry-After']))
+        with mock.patch.object(autopilot, 'library_has_songs', lambda gid: False):
+            rv = self.client.post('/api/autopilot', json={'on': True})
+        self.assertEqual((409, 'empty_library'), (rv.status_code, rv.get_json()['error']))
+        self.assertEqual('one-shot', var.playlist.mode)
+
+    def test_autopilot_answers_with_the_full_status(self):
+        # 和 /api/controls 一样:前端拿回来的就是下一次轮询会看到的
+        from unittest import mock
+        from bot import autopilot
+        autopilot.forget_all()
+        self.addCleanup(autopilot.forget_all)
+        with mock.patch.object(autopilot, 'start', lambda *a, **k: (None, 0)):
+            data = self.client.post('/api/autopilot', json={'on': True, 'vibe': 'city pop'}).get_json()
+        self.assertIn('autopilot', data)
+        self.assertIn('queue_length', data)
+        with mock.patch.object(autopilot, 'stop', lambda bot: None):
+            rv = self.client.post('/api/autopilot', json={'on': False})
+        self.assertEqual(200, rv.status_code)
+        self.assertIn('autopilot', rv.get_json())
+
     # ---- controls ---------------------------------------------------------
 
     def post_controls(self, **body):

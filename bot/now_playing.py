@@ -217,7 +217,7 @@ def build_panel(snap):
 
 
 def build_ended(last):
-    """队列放完:面板定格在最后一首,去掉进度条和按钮。"""
+    """队列放完:面板定格在最后一首,去掉进度条和播放按钮,只留一个 Autopilot:没人点歌时一下就能接着放。"""
     return {
         'author': tr('np_status_ended'),
         'title': embed_text(last['title'], EMBED_TITLE_MAX) if last else '',
@@ -227,6 +227,7 @@ def build_ended(last):
         'footer': '',
         'has_cover': bool(last and last['cover_key'] is not None),
         'buttons': False,
+        'ended': True,  # 换上放完后的那组按钮(discord_link.ENDED_BUTTONS)
     }
 
 
@@ -504,6 +505,8 @@ class NowPlaying:
             return 'stop', {}
         if action == 'mode':
             return 'mode', {'mode': next_mode(self.bot.playlist.mode)}
+        if action == 'autopilot':
+            return 'autopilot', {}
         return None
 
     # ---- 重启后接着用上次的面板 ----

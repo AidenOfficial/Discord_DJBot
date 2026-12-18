@@ -49,7 +49,8 @@ It is the Discord port of [Mumble-DJBot](https://github.com/AidenOfficial/Mumble
 - **Stream while downloading.** Playback of long videos starts once roughly 30 seconds of audio is available, and the rest is downloaded in the background.
 - **Non-music segment skipping.** Segments marked by the [SponsorBlock] and [BilibiliSponsorBlock] communities, such as spoken intros and sponsor reads, are skipped automatically.
 - Queue prefetching, loudness normalization (`loudnorm`), smooth volume changes and stereo Opus output.
-- Five playback modes: one-shot, repeat, single-track loop, random and autoplay (random tracks from the library).
+- Five playback modes: one-shot, repeat, single-track loop, random and Autopilot (random tracks from the library).
+- **Autopilot** (`/autopilot`, or the button on the panel once the queue runs out) turns autoplay on and starts the music in one go. **Auto Autopilot** takes one sentence ("rainy day city pop") and lets Claude pick real songs for it, topping up as they play; songs people ask for always go first. Needs `ANTHROPIC_API_KEY`.
 - Voice connections use Discord's end-to-end encryption (DAVE), which Discord requires for voice.
 
 ### Slash commands
@@ -249,6 +250,7 @@ Type `/` in the server to browse every command with its options. `/help` lists t
 | `/pause` / `/skip` / `/stop` / `/last` | Playback control |
 | `/queue` / `/np` / `/remove` / `/shuffle` / `/repeat` / `/clear` | Queue |
 | `/mode` / `/volume` | Playback mode and volume |
+| `/autopilot [vibe] [off]` | Autopilot on; with a vibe sentence, Auto Autopilot; `off:True` turns it off |
 | `/join` / `/leave` | Join your voice channel / stop and leave |
 | `/bind` / `/mylist` / `/fav` | Personal playlists (generate the code in the web interface) |
 | `/lyrics` / `/web` / `/help` / `/version` | Other |

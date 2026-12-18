@@ -402,6 +402,7 @@ class DiscordClient:
         self._close_reason = ''
         self._synced = False
         self._panel_view: Any = None    # 持久按钮(on_ready 里建,View 要在事件循环里创建)
+        self._ended_view: Any = None    # 队列放完后面板上的按钮
 
         self._links: Dict[int, 'GuildLink'] = {}
         self._specs: List[Tuple[str, Any]] = []
@@ -674,6 +675,8 @@ class DiscordClient:
             # 持久按钮:custom_id 固定,bot 重启后旧面板上的按钮照样能用;所有服务器共用一个 View
             self._panel_view = _PanelView(self)
             self.client.add_view(self._panel_view)
+            self._ended_view = _PanelView(self, ended=True)
+            self.client.add_view(self._ended_view)
         log.info("discord: logged in as %s, serving %s", self.client.user, home.name if home else '-')
         self._ready.set()
 
@@ -1549,7 +1552,8 @@ class GuildLink:
             return False
 
     def panel_end(self, panel):
-        """播放结束:面板换成 panel 的内容并去掉按钮;panel 为 None 时只去掉按钮。"""
+        """播放结束:面板换成 panel 的内容,播放按钮换成放完后的那组(panel['ended'],
+        now_playing.build_ended);panel 为 None 时只去掉按钮。"""
         if self._closed.is_set():
             return False
         try:
@@ -1662,7 +1666,8 @@ class GuildLink:
             if panel is None:
                 await msg.edit(view=None)
             else:
-                self._panel_msg = await msg.edit(embed=self._panel_embed(panel), view=None)
+                view = self._dc._ended_view if panel.get('ended') else None
+                self._panel_msg = await msg.edit(embed=self._panel_embed(panel), view=view)
         except discord.NotFound:
             self._panel_msg = None
         except discord.HTTPException as e:
@@ -1821,16 +1826,20 @@ def _clip(text, limit):
 
 #: 面板按钮:(动作, 图标)。custom_id 是 djbot:np:<动作>,重启后旧面板上的按钮照样能点
 PANEL_BUTTONS = (('toggle', '⏯️'), ('skip', '⏭️'), ('stop', '⏹️'), ('mode', '🔁'))
+#: 队列放完后面板上留的按钮:(动作, 文字)。Autopilot 是功能名,各语言都这么叫
+ENDED_BUTTONS = (('autopilot', 'Autopilot'),)
 
 
 class _PanelView(discord.ui.View):
-    """所有服务器共用一个:按钮回调按 interaction.guild_id 找到那个服务器的 GuildLink。"""
+    """所有服务器共用一个:按钮回调按 interaction.guild_id 找到那个服务器的 GuildLink。
+    ended:队列放完后的那一组(ENDED_BUTTONS)。"""
 
-    def __init__(self, client):
+    def __init__(self, client, ended=False):
         super().__init__(timeout=None)
-        for action, emoji in PANEL_BUTTONS:
-            button = discord.ui.Button(emoji=emoji, style=discord.ButtonStyle.secondary,
-                                       custom_id=f'djbot:np:{action}')
+        for action, face in (ENDED_BUTTONS if ended else PANEL_BUTTONS):
+            look = {'label': face, 'style': discord.ButtonStyle.primary} if ended else \
+                {'emoji': face, 'style': discord.ButtonStyle.secondary}
+            button = discord.ui.Button(custom_id=f'djbot:np:{action}', **look)
             button.callback = self._callback(client, action)
             self.add_item(button)
 

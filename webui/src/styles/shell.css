@@ -61,7 +61,7 @@
   .app[data-wait] > * { opacity: 0; }
 
   /* ---- 时间表 ---- */
-  .sched { position: relative; padding: 10px 0 32px; }
+  .sched { --tcol: 78px; position: relative; padding: 10px 0 32px; }
   .slot { position: relative; display: grid; grid-template-columns: 78px auto minmax(0, 1fr) 96px 60px auto; align-items: start; gap: 0 18px; min-height: var(--hgt); padding: 8px 20px 8px var(--pad); }
   .slot > .cv { width: 46px; }
   .slot > .cv-none { padding: 4px; }
@@ -74,6 +74,11 @@
   .slot-t { display: -webkit-box; overflow: hidden; font-size: 1rem; font-weight: 600; line-height: 1.35; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
   .slot-s { overflow: hidden; color: var(--soft); font-size: .875rem; text-overflow: ellipsis; white-space: nowrap; }
   .slot > .who, .slot .len { min-height: 46px; color: var(--soft); font-size: .875rem; }
+  /* 窄一点的窗口里这一栏放不下"∞ Autopilot"(要 6em 左右):只留 ∞,字留给读屏,鼠标停上去有提示 */
+  .slot > .who { container-type: inline-size; }
+  @container (width < 6em) {
+    .who-ap .who-n { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  }
   .slot .len { font-variant-numeric: tabular-nums; line-height: 46px; text-align: end; }
   .dots { display: grid; place-items: center; width: 44px; height: 46px; color: var(--soft); }
   .dots:hover { color: var(--ink); }
@@ -94,17 +99,66 @@
   .grp[aria-expanded="true"] .ic { rotate: 90deg; }
   .slot.rest { min-height: 52px; }
   .slot.rest .btn { grid-column: 2 / 4; justify-self: start; }
-  .slot.end { align-items: center; min-height: 64px; }
+  /* "全部放完"那一行:钟点 | 接下来怎么样(Autopilot 也在这里)| 按钮。点开 Autopilot 的输入框排在下面一层 */
+  .slot.end { grid-template-columns: var(--tcol) minmax(0, 1fr) auto; align-items: center; min-height: 64px; }
   .slot.end::before { bottom: auto; height: 12px; }
-  .slot.end :is(time, p) { color: var(--soft); }
-  .slot.end p { grid-column: 2 / 4; }
+  .slot.end > :is(time, p) { color: var(--soft); }
+  .slot.end > p, .slot.end .apn { grid-column: 2; min-width: 0; }
   .face { margin-inline-end: .25em; white-space: nowrap; }
-  .end-acts { display: flex; grid-column: 4 / -1; align-items: center; justify-content: end; gap: 6px; }
+  .end-acts { display: flex; grid-column: 3; align-items: center; justify-content: end; gap: 6px; }
+  .end-form { grid-column: 2 / -1; margin-top: 10px; }
+  .slot.end:is(.ap, .ap-open) { align-items: start; padding-block: 12px 18px; }
+  .slot.end:is(.ap, .ap-open) > :is(time, p) { line-height: 40px; }
   .only-s { display: none; }
 
-  .none { max-width: 620px; padding: 14vh var(--pad) 0; }
-  .none h1 { font-size: 2.5rem; font-weight: 700; line-height: 1.15; }
-  .none p { margin: 12px 0 22px; color: var(--soft); font-size: 1.0625rem; }
+  /* ---- Autopilot 开着:哪一种、哪句话、谁说的、现在怎么样 ---- */
+  .apn-t { display: flex; align-items: center; gap: 8px; min-height: 40px; font-weight: 600; line-height: 1.3; }
+  .apn-t svg { color: var(--soft); }
+  .apn-v { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .apn-q { min-width: 0; overflow: hidden; font-size: 1rem; text-overflow: ellipsis; white-space: nowrap; }
+  .apn-v .who { flex: none; max-width: 45%; color: var(--soft); font-size: .875rem; }
+  .apn-s { margin-top: 2px; color: var(--soft); font-size: .875rem; text-wrap: pretty; }
+  .apn-s.stuck { color: var(--warn); }
+  .apn-retry { margin-inline-start: 6px; color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+  /* 在挑歌:时间表左边那条线变成虚线,一直往下写,表还没排完 */
+  :is(.slot.end, .none-now)::before { transition: background-color .2s; }
+  :is(.slot.end.picking, .picking .none-now)::before {
+    bottom: 0; height: auto; background: repeating-linear-gradient(to bottom, var(--soft) 0 6px, transparent 6px 12px);
+    animation: ap-write .6s linear infinite;
+  }
+  @keyframes ap-write { to { background-position: 0 12px; } }
+
+  /* ---- 说一句话的输入框 + 现成的几句 + 不带话的 Autopilot ---- */
+  .apf-line { display: flex; gap: 8px; }
+  .apf-field { flex: 1; min-width: 0; min-height: 44px; }
+  .apf-field input { height: 42px; text-overflow: ellipsis; }
+  .apf-field:has(input:disabled) { opacity: .6; }
+  .apf-go { flex: none; min-height: 44px; }
+  .apf-change .apf-go { width: 44px; padding: 0; }
+  .apf-more { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 16px; margin-top: 10px; }
+  .apf-chips { display: flex; flex: 1 1 300px; flex-wrap: wrap; gap: 8px; min-width: 0; }
+  .apf-chips li { max-width: 100%; }
+  .apf-chip { max-width: 100%; min-height: 36px; padding: 0 12px; overflow: hidden; border: 1px solid var(--line); border-radius: var(--btn-r); font-size: .875rem; text-overflow: ellipsis; white-space: nowrap; }
+  .apf-chip:hover { background: var(--hover); }
+  .apf-alt { display: flex; flex-wrap: wrap; gap: 8px; }
+  /* 在最后一行里点开的:"直接 Autopilot"留在刚点的那个按钮正下方 */
+  .apf-row .apf-alt { margin-inline-start: auto; }
+  .apf-note { margin-top: 10px; color: var(--soft); font-size: .875rem; text-wrap: pretty; }
+
+  .none { max-width: 660px; padding: 14vh var(--pad) 0; }
+  .none h1 { margin-bottom: 22px; font-size: 2.5rem; font-weight: 700; line-height: 1.15; }
+  .apf-big .apf-field { min-height: 52px; }
+  .apf-big .apf-field input { height: 50px; font-size: 1.0625rem; }
+  .apf-big .apf-go { min-height: 52px; padding: 0 20px; font-size: 1rem; }
+  .apf-big .apf-more { margin-top: 14px; }
+  .apf-big .apf-chips { flex-basis: 100%; }
+  .none-now { position: relative; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 18px; padding-inline-start: 20px; }
+  .none-now::before { content: ""; position: absolute; inset: 4px auto 4px 0; width: 2px; background: var(--line); }
+  .none-now .apn { min-width: 0; }
+  .none-now .apn-t { font-size: 1.75rem; font-weight: 700; }
+  .none-now .apn-q { font-size: 1.125rem; }
+  .none-now .apn-s { font-size: 1rem; }
+  .slot.vibe .grp-ap { margin-inline-end: 6px; font-size: .75rem; }
 
   /* 提醒:bot 不在语音里、连不上、某首歌放不了。占自己的位置,不盖住内容 */
   .alerts { grid-area: alerts; display: grid; gap: 8px; max-height: 40vh; padding: 14px var(--pad) 0; overflow-y: auto; }
@@ -135,6 +189,7 @@
     .c-vol { gap: 8px; margin-top: 6px; }
     .tabs { margin-inline-start: -11px; }
     .tabs button { padding: 0 11px; }
+    .sched { --tcol: 62px; }
     .slot { grid-template-columns: 62px auto minmax(0, 1fr) 70px 52px auto; gap: 0 14px; padding-inline-end: 8px; }
     .slot::before { left: calc(var(--pad) + 62px + 6px); }
     .slot time { font-size: 1.3125rem; }
@@ -190,11 +245,24 @@
     .slot::before { left: calc(var(--pad) + 56px + 5px); }
     .slot-t { font-size: .9375rem; -webkit-line-clamp: 1; line-clamp: 1; }
     .only-s { display: inline; }
-    .slot.end p { font-size: .875rem; }
-    .end-acts { grid-column: 4; gap: 0; }
-    .end-acts .btn { gap: 6px; padding: 0 10px; }
-    .none { padding-top: 22vh; }
+    .sched { --tcol: 56px; }
+    /* 手机上一行放不下话和三个按钮:按钮排到下一层,"⋯"靠右 */
+    .slot.end { grid-template-columns: var(--tcol) minmax(0, 1fr); padding-inline-end: 8px; }
+    .slot.end > p { font-size: .875rem; }
+    .end-acts { grid-column: 2; justify-content: start; gap: 8px; margin-top: 6px; }
+    .end-acts .dots { margin-inline-start: auto; }
+    .end-acts .btn { gap: 6px; padding: 0 12px; }
+    .slot.end:is(.ap, .ap-open) > :is(time, p) { line-height: 44px; }
+    .apn-t { min-height: 44px; }
+    .apf-more { gap: 10px; }
+    .apf-chips { flex-basis: 100%; }
+    /* 手指刚点的"Autopilot"在左边:不带话的那一个就放在输入框正下方 */
+    .apf-row .apf-alt { order: -1; margin-inline-start: 0; }
+    .apf-chip { min-height: 44px; }
+    .none { padding-top: 12vh; }
     .none h1 { font-size: 2rem; }
+    .none-now { flex-direction: column; gap: 10px; }
+    .none-now .apn-t { font-size: 1.375rem; }
     .alerts { padding: 10px 12px; }
     .toast { bottom: 134px; }
   }
@@ -221,7 +289,13 @@
     .slot.cur { outline: 2px solid Highlight; outline-offset: -2px; }
     :is(.slot.cur, .plate, .side, .mini-p)::after { forced-color-adjust: none; background: Highlight; }
   }
+  @media (pointer: coarse) {
+    .apf-chip { min-height: 44px; }
+    /* 键盘弹出来时底下多留一截,输入框才能滚到键盘上面(AutopilotForm.vue) */
+    .main:has(.apf input:focus) { padding-bottom: 50dvh; }
+  }
   @media (prefers-reduced-motion: reduce) {
     .grp .ic, .toast { transition: none; }
+    :is(.slot.end.picking, .picking .none-now)::before { animation: none; }
   }
 }

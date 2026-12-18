@@ -8,24 +8,60 @@ const showAll = ref<Set<string>>(new Set())
 
 <script setup lang="ts">
 // 播放队列:按时间排的一张表,每首歌写明几点开始。第一行(黄色)是正在放的。
+import { nextTick } from 'vue'
 import type { QueueGroup, QueueItem } from '../api'
+import { autopilot, stopAutopilot, whoAsked } from '../composables/useAutopilot'
 import { AUTOPLAY, firstBy, songArtist, songTitle } from '../composables/useNow'
 import { ordered, place, useQueueMenus, type Entry } from '../composables/useQueue'
 import { formatTime, useStatus } from '../composables/useStatus'
 import { selectedGuild } from '../guild'
 import { t } from '../i18n'
 import { vProgress } from '../progress'
+import AutopilotForm from './AutopilotForm.vue'
+import AutopilotNow from './AutopilotNow.vue'
 import CoverArt from './CoverArt.vue'
+import FaceText from './FaceText.vue'
 import WhoAsked from './WhoAsked.vue'
 
 const emit = defineEmits<{ search: [] }>()
 const { status } = useStatus()
-const { openEntryMenu, openGroupMenu, openQueueMenu } = useQueueMenus()
+const { openEntryMenu, openGroupMenu, openVibeMenu, openQueueMenu } = useQueueMenus()
 
 watch(selectedGuild, () => {
   expanded.value = new Set()
   showAll.value = new Set()
 })
+
+// ---- Autopilot:队列最后一行就是它的家;队列空着时整页就是放大的这一行 ----
+const ap = autopilot
+const picking = computed(() => ap.value.on && ap.value.vibe?.state === 'picking')
+/** 最后一行里"Autopilot"点开了:选项就在按钮下面展开 */
+const apOpen = ref(false)
+const apBtn = ref<HTMLButtonElement | null>(null)
+const apForm = ref<InstanceType<typeof AutopilotForm> | null>(null)
+const coarse = matchMedia('(pointer: coarse)')
+async function toggleAp() {
+  apOpen.value = !apOpen.value
+  if (!apOpen.value) return
+  await nextTick()
+  // 最后一行常常就在屏幕底边:展开的选项整块露出来
+  ;(apForm.value?.$el as HTMLElement | undefined)?.scrollIntoView({ block: 'nearest' })
+  // 手机上不自动弹键盘:可能只是想点一句现成的
+  if (!coarse.matches) apForm.value?.focus()
+}
+function closeAp() {
+  if (ap.value.on || !apOpen.value) return
+  apOpen.value = false
+  apBtn.value?.focus()
+}
+watch(() => ap.value.on, (on) => { if (!on) apOpen.value = false })
+async function turnOff() {
+  const offBtn = document.activeElement
+  void stopAutopilot()
+  await nextTick()
+  // "关掉"按钮换成了"Autopilot":焦点跟过去,不掉回页面开头
+  if (offBtn && !offBtn.isConnected) apBtn.value?.focus()
+}
 
 // ---- 几点 ----
 /** 这首是几点开始的(毫秒)。每次轮询都会算出差几百毫秒的值,差得多(跳转、暂停着)才更新,免得钟点来回跳 */
@@ -82,9 +118,12 @@ const lines = computed<Line[]>(() => {
     // 正在放的总是单独一行
     if (group && i) while (j < cells.length && cells[j]!.item.group?.key === group.key) j++
     const run = cells.slice(i, j)
-    if (group && run.length > 1) {
-      // 歌单是从前面一首一首放掉的,用最后一首认它,放的过程中一直是同一行
-      const key = `g${run.at(-1)!.item.uid}`
+    const vibe = group?.kind === 'vibe'
+    // Auto Autopilot 挑的只有一首也是一组:那一行是"照哪句话挑的",歌一首首进来时不换行的样子
+    if (group && (run.length > 1 || (vibe && i))) {
+      // 歌单是从前面一首一首放掉的,用最后一首认它,放的过程中一直是同一行。
+      // Auto Autopilot 的歌两头都在变(前面放掉、后面补进来),用那句话认
+      const key = vibe ? `v${group.key}` : `g${run.at(-1)!.item.uid}`
       out.push({
         kind: 'group', key, group, first: run[0]!, n: run.length,
         duration: run.reduce((sum, c) => sum + (c.item.duration || 0), 0),
@@ -121,7 +160,12 @@ function subtitle(it: QueueItem) {
     : t('queue.preparing'))
 }
 const askedBy = (name: string) => (name === AUTOPLAY ? t('common.comma') + t('queue.auto') : t('queue.by', { name }))
-const groupName = (g: QueueGroup) => g.name || t('common.untitled')
+const groupName = (g: QueueGroup) => (g.kind === 'vibe' ? t('ap.quoted', { text: g.name }) : g.name || t('common.untitled'))
+const groupSub = (g: QueueGroup, n: number) =>
+  (g.kind === 'vibe' ? t('ap.vibe') + t('common.comma') : '') + t('common.songs', { n })
+/** 这一组是谁让挑的:Auto Autopilot 是说那句话的人(状态里有),歌单是点它的人。整组写他,不挂 ∞:
+ *  那一行已经写着 Auto Autopilot */
+const groupBy = (l: Extract<Line, { kind: 'group' }>) => whoAsked(l.first.item)
 const moreOf = (title: string) => t('common.itemAction', { action: t('common.more'), title })
 
 const endText = computed(() => {
@@ -133,8 +177,6 @@ const endText = computed(() => {
     default: return t('queue.end')
   }
 })
-/** [前面的话, 颜文字, 后面的话]:颜文字读屏会逐个念符号,只给眼睛看 */
-const endParts = computed(() => endText.value.split(/(\([^)]+\)\S*)/))
 
 // ---- 拖着换位置(鼠标);键盘和触屏用菜单里的上移、下移 ----
 const dragged = ref<string | null>(null)
@@ -163,10 +205,13 @@ function onDrop(uid: string) {
 </script>
 
 <template>
-  <div v-if="status && !ordered.length" class="none">
-    <h1>{{ t('queue.empty') }}</h1>
-    <p>{{ t('queue.emptyHint') }}</p>
-    <button type="button" class="btn btn-main" @click="emit('search')">{{ t('queue.goSearch') }}</button>
+  <div v-if="status && !ordered.length" class="none" :class="{ 'none-ap': ap.on, picking }">
+    <h1 v-if="!ap.on">{{ t('queue.empty') }}</h1>
+    <div v-else class="none-now">
+      <AutopilotNow />
+      <button type="button" class="btn" :aria-label="t('ap.offLabel')" @click="stopAutopilot()"><Icon icon="xmark" />{{ t('ap.off') }}</button>
+    </div>
+    <AutopilotForm v-if="!ap.on || ap.ai === 'ready'" :kind="ap.on ? 'change' : 'big'" @search="emit('search')" />
   </div>
   <template v-else-if="status">
     <h1 class="visually-hidden">{{ t('nav.now') }}</h1>
@@ -195,22 +240,29 @@ function onDrop(uid: string) {
             <p class="slot-t">{{ songTitle(l.cell.item) }}</p>
             <p class="slot-s">{{ subtitle(l.cell.item) }}<span v-if="l.cell.item.requester" class="only-s"><span :aria-hidden="l.cell.item.first_asked_at ? true : undefined">{{ askedBy(l.cell.item.requester) }}</span><span v-if="l.cell.item.first_asked_at" class="visually-hidden">{{ t('common.comma') + firstBy(l.cell.item.requester, l.cell.item.first_asked_at) }}</span></span></p>
           </div>
-          <WhoAsked :name="l.cell.item.requester" :avatar="l.cell.item.requester_avatar" :first-at="l.cell.item.first_asked_at" />
+          <WhoAsked v-bind="whoAsked(l.cell.item)" />
           <span class="len">{{ l.cell.item.duration ? formatTime(l.cell.item.duration) : '' }}</span>
           <button type="button" class="dots" :title="t('common.more')" :aria-label="moreOf(songTitle(l.cell.item))" aria-haspopup="menu" @click="openEntryMenu($event, l.cell.item.uid)">
             <Icon icon="ellipsis" />
           </button>
         </li>
-        <li v-else-if="l.kind === 'group'" class="slot" :data-uid="l.key" :data-head="l.first.item.uid" :style="hgt(0)">
+        <li v-else-if="l.kind === 'group'" class="slot" :class="{ vibe: l.group.kind === 'vibe' }" :data-uid="l.key" :data-head="l.first.item.uid" :style="hgt(0)">
           <time>{{ clock(l.first.at) }}</time>
           <CoverArt :item="l.first.item" :title="songTitle(l.first.item)" lazy />
           <button type="button" class="grp" :aria-expanded="expanded.has(l.group.key)" @click="toggleGroup(l.group.key)">
             <span class="slot-t"><Icon icon="angle-right" />{{ groupName(l.group) }}</span>
-            <span class="slot-s">{{ t('common.songs', { n: l.n }) }}</span>
+            <span class="slot-s"><Icon v-if="l.group.kind === 'vibe'" class="grp-ap" icon="infinity" />{{ groupSub(l.group, l.n) }}</span>
           </button>
-          <WhoAsked :name="l.first.item.requester" :avatar="l.first.item.requester_avatar" :first-at="l.first.item.first_asked_at" />
+          <WhoAsked :name="groupBy(l).name" :avatar="groupBy(l).avatar" :first-at="groupBy(l).firstAt" />
           <span class="len">{{ l.duration ? formatTime(l.duration) : '' }}</span>
-          <button type="button" class="dots" :title="t('common.more')" :aria-label="moreOf(groupName(l.group))" aria-haspopup="menu" @click="openGroupMenu($event, l.group, l.first.item.uid)">
+          <button
+            type="button"
+            class="dots"
+            :title="t('common.more')"
+            :aria-label="moreOf(groupName(l.group))"
+            aria-haspopup="menu"
+            @click="l.group.kind === 'vibe' ? openVibeMenu($event, l.first.item.uid) : openGroupMenu($event, l.group, l.first.item.uid)"
+          >
             <Icon icon="ellipsis" />
           </button>
         </li>
@@ -218,15 +270,29 @@ function onDrop(uid: string) {
           <button type="button" class="btn" @click="toggleAll(l.of)">{{ t('queue.showAll', { n: l.n }) }}</button>
         </li>
       </template>
-      <li class="slot end">
+      <li class="slot end" :class="{ ap: ap.on, picking, 'ap-open': apOpen && !ap.on }">
         <time>{{ clock(times.at(-1) ?? null) }}</time>
-        <p>{{ endParts[0] }}<span v-if="endParts[1]" class="face" aria-hidden="true">{{ endParts[1] }}</span>{{ endParts[2] }}</p>
+        <AutopilotNow v-if="ap.on" />
+        <p v-else><FaceText :text="endText" /></p>
         <div class="end-acts">
-          <button type="button" class="btn" @click="emit('search')"><Icon icon="plus" />{{ t('common.queue') }}</button>
+          <button v-if="ap.on" type="button" class="btn" :aria-label="t('ap.offLabel')" @click="turnOff">
+            <Icon icon="xmark" /><span>{{ t('ap.off') }}</span>
+          </button>
+          <button v-else ref="apBtn" type="button" class="btn" :aria-expanded="apOpen" :title="t('ap.plainTitle')" @click="toggleAp">
+            <Icon icon="infinity" /><span>{{ t('ap.open') }}</span>
+          </button>
+          <button type="button" class="btn" :title="t('common.queue')" @click="emit('search')"><Icon icon="plus" /><span>{{ t('common.queue') }}</span></button>
           <button type="button" class="dots" :title="t('queue.actions')" :aria-label="t('queue.actions')" aria-haspopup="menu" @click="openQueueMenu">
             <Icon icon="ellipsis" />
           </button>
         </div>
+        <AutopilotForm
+          v-if="ap.on ? ap.ai === 'ready' : apOpen"
+          ref="apForm"
+          class="end-form"
+          :kind="ap.on ? 'change' : 'row'"
+          @close="closeAp"
+        />
       </li>
     </ol>
   </template>

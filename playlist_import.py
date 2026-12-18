@@ -399,6 +399,13 @@ def _clean_query(text):
 
 def match_on_youtube(track, search=search_youtube):
     """返回 YouTube 链接,没有合适结果返回 None。search 可注入(测试用)。"""
+    found = find_on_youtube(track, search)
+    return found['url'] if found else None
+
+
+def find_on_youtube(track, search=search_youtube):
+    """-> 选中的那个搜索结果 {'url', 'title', 'duration'}(视频本身的标题和时长),没有合适的返回 None。
+    入队时拿它先占位,不用等读完信息队列里才不是一串链接。"""
     artists = _artists(track)
     # 查询只用歌名本体:括号里的别名/版本("(劳伦斯先生圣诞快乐)(Inst.)")只会把搜索带偏
     title = _BRACKETS_RE.sub(' ', track['title']).strip() or track['title']
@@ -425,8 +432,13 @@ def match_on_youtube(track, search=search_youtube):
             best, best_score = cand, s
     if best is None:
         return None
-    return best.get('url') if str(best.get('url', '')).startswith('http') \
+    url = best.get('url') if str(best.get('url', '')).startswith('http') \
         else f"https://www.youtube.com/watch?v={best['id']}"
+    try:
+        duration = int(best.get('duration') or 0)
+    except (TypeError, ValueError):
+        duration = 0
+    return {'url': url, 'title': str(best.get('title') or '').strip(), 'duration': duration}
 
 
 # ---- 任务 ----------------------------------------------------------------------
