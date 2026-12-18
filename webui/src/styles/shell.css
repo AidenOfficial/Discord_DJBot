@@ -62,8 +62,9 @@
   .app[data-wait] > * { opacity: 0; }
 
   /* ---- 时间表 ---- */
-  .sched { --tcol: 78px; position: relative; padding: 10px 0 32px; }
-  .slot { position: relative; display: grid; grid-template-columns: 78px auto minmax(0, 1fr) 96px 60px auto; align-items: start; gap: 0 18px; min-height: var(--hgt); padding: 8px 20px 8px var(--pad); }
+  /* --who:点歌人一栏。宽屏放得下常见的名字(11 个字母、6 个汉字);更长的截成省略号,挂不挂 ∞ 都一样 */
+  .sched { --tcol: 78px; --who: 120px; position: relative; padding: 10px 0 32px; }
+  .slot { position: relative; display: grid; grid-template-columns: 78px auto minmax(0, 1fr) var(--who) 60px auto; align-items: start; gap: 0 18px; min-height: var(--hgt); padding: 8px 20px 8px var(--pad); }
   .slot > .cv { width: 46px; }
   .slot > .cv-none { padding: 4px; }
   .slot > .cv-none b { font-size: .5625rem; line-height: 1.12; -webkit-line-clamp: 4; line-clamp: 4; }
@@ -190,10 +191,15 @@
     .c-vol { gap: 8px; margin-top: 6px; }
     .tabs { margin-inline-start: -11px; }
     .tabs button { padding: 0 11px; }
-    .sched { --tcol: 62px; }
-    .slot { grid-template-columns: 62px auto minmax(0, 1fr) 70px 52px auto; gap: 0 14px; padding-inline-end: 8px; }
+    /* 歌名一栏 = 窗口宽 - 556px - 点歌人一栏。窄于 900 时只留 70px("Mevius"这样的名字),歌名不至于只剩一百来像素 */
+    .sched { --tcol: 62px; --who: 70px; }
+    .slot { grid-template-columns: 62px auto minmax(0, 1fr) var(--who) 52px auto; gap: 0 14px; padding-inline-end: 8px; }
     .slot::before { left: calc(var(--pad) + 62px + 6px); }
     .slot time { font-size: 1.3125rem; }
+  }
+  @media (min-width: 900px) and (max-width: 1199px) {
+    /* 960 的 Discord 活动窗口、1024:点歌人放得下常见名字,歌名还有 290px 上下(900 宽时 230px) */
+    .sched { --who: 112px; }
   }
   @media (min-width: 720px) and (max-width: 899px) {
     .head-end .ch, .head-btn .who-n { display: none; }
