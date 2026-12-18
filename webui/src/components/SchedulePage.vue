@@ -159,6 +159,8 @@ function subtitle(it: QueueItem) {
     ? t('queue.downloading', { pct: Math.round(it.download.progress * 100) })
     : t('queue.preparing'))
 }
+/** 照一句话挑的歌:说那句话的人(手机上副标题写他、挂 ∞,和电脑上点歌人一栏一样);别的是 null */
+const pickBy = (it: QueueItem) => { const w = whoAsked(it); return w.auto ? w.name : null }
 const askedBy = (name: string) => (name === AUTOPLAY ? t('common.comma') + t('queue.auto') : t('queue.by', { name }))
 const groupName = (g: QueueGroup) => (g.kind === 'vibe' ? t('ap.quoted', { text: g.name }) : g.name || t('common.untitled'))
 const groupSub = (g: QueueGroup, n: number) =>
@@ -238,7 +240,7 @@ function onDrop(uid: string) {
           <CoverArt :item="l.cell.item" :title="songTitle(l.cell.item)" :lazy="!l.cur" />
           <div class="mid">
             <p class="slot-t">{{ songTitle(l.cell.item) }}</p>
-            <p class="slot-s">{{ subtitle(l.cell.item) }}<span v-if="l.cell.item.requester" class="only-s"><span :aria-hidden="l.cell.item.first_asked_at ? true : undefined">{{ askedBy(l.cell.item.requester) }}</span><span v-if="l.cell.item.first_asked_at" class="visually-hidden">{{ t('common.comma') + firstBy(l.cell.item.requester, l.cell.item.first_asked_at) }}</span></span></p>
+            <p class="slot-s">{{ subtitle(l.cell.item) }}<span v-if="pickBy(l.cell.item)" class="only-s"><span aria-hidden="true">{{ t('common.comma') }}<Icon class="only-s-ap" icon="infinity" />{{ pickBy(l.cell.item) }}</span><span class="visually-hidden">{{ t('common.comma') + t('queue.autoFor', { name: pickBy(l.cell.item)! }) }}</span></span><span v-else-if="l.cell.item.requester" class="only-s"><span :aria-hidden="l.cell.item.first_asked_at ? true : undefined">{{ askedBy(l.cell.item.requester) }}</span><span v-if="l.cell.item.first_asked_at" class="visually-hidden">{{ t('common.comma') + firstBy(l.cell.item.requester, l.cell.item.first_asked_at) }}</span></span></p>
           </div>
           <WhoAsked v-bind="whoAsked(l.cell.item)" />
           <span class="len">{{ l.cell.item.duration ? formatTime(l.cell.item.duration) : '' }}</span>

@@ -112,6 +112,7 @@
   .slot.end:is(.ap, .ap-open) { align-items: start; padding-block: 12px 18px; }
   .slot.end:is(.ap, .ap-open) > :is(time, p) { line-height: 40px; }
   .only-s { display: none; }
+  .only-s-ap { margin-inline-end: 4px; font-size: .75rem; }
 
   /* ---- Autopilot 开着:哪一种、哪句话、谁说的、现在怎么样 ---- */
   .apn-t { display: flex; align-items: center; gap: 8px; min-height: 40px; font-weight: 600; line-height: 1.3; }
