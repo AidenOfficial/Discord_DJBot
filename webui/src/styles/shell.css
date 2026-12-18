@@ -32,7 +32,8 @@
   .side > .cv { width: 100%; max-height: 45vh; }
   .side .cv-none b { font-size: 1.5rem; }
   .side h2 { display: -webkit-box; margin-top: 20px; overflow: hidden; font-size: 1.5625rem; font-weight: 700; line-height: 1.25; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow-wrap: anywhere; }
-  .meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; margin-top: 8px; color: var(--soft); }
+  /* min-width:手机上它是一格网格,不写的话 32 个字的点歌人会把它撑出屏幕,名字也没有省略号 */
+  .meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; min-width: 0; margin-top: 8px; color: var(--soft); }
   .meta > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .prog { margin-top: 14px; }
   .prog-t { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; color: var(--soft); font-size: .875rem; font-variant-numeric: tabular-nums; }
