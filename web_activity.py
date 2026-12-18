@@ -512,7 +512,7 @@ def create_blueprint(requires_auth):
                 return web_security.too_many(wait)
             guilds = web_auth_discord.fetch_guilds(token['access_token'])
         except web_auth_discord.DiscordError as e:
-            log.warning("web: Activity login failed: %s", e)
+            log.warning("web: Activity login failed: %s", _for_log(e))
             if e.status in (400, 401):
                 _failed()
                 return _error('discord_auth_failed', 401)

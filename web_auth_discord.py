@@ -37,6 +37,7 @@ from markupsafe import Markup, escape
 
 import variables as var
 from bot import discord_users
+from util import for_log
 
 log = logging.getLogger("bot")
 
@@ -125,6 +126,26 @@ class DiscordError(Exception):
         self.retry_after = retry_after
 
 
+class _Secret(dict):
+    """Discord 的 token({access_token, refresh_token, expires_at})。和普通 dict 一样用、一样存 JSON,
+    只是 repr / str 不带内容:哪天有人把它或者装着它的缓存项写进日志,日志面板里也看不到 token。"""
+
+    def __repr__(self):
+        return '<Discord token>'
+
+    __str__ = __repr__
+
+
+def _scrub(error, *secrets_in_request):
+    """requests 的异常文字里可能带着请求头的值(InvalidHeader 会原样贴出 'Bearer <token>'):
+    写进 DiscordError(之后会进日志)之前把这次请求带的密钥抹掉。"""
+    text = str(error)
+    for value in secrets_in_request:
+        if value:
+            text = text.replace(str(value), '<redacted>')
+    return text
+
+
 def _check(resp, what):
     if resp.status_code == 429:
         try:
@@ -167,7 +188,7 @@ def _token_request(data):
         resp = requests.post(TOKEN_URL, data=data, timeout=HTTP_TIMEOUT,
                              headers={'Content-Type': 'application/x-www-form-urlencoded'})
     except requests.RequestException as e:
-        raise DiscordError(f"token: {e}")
+        raise DiscordError(f"token: {_scrub(e, data.get('code'), data.get('refresh_token'), data['client_secret'])}")
     try:
         payload = _check(resp, 'token')
     except DiscordError as e:
@@ -178,11 +199,11 @@ def _token_request(data):
         raise
     if not payload.get('access_token'):
         raise DiscordError('token: no access_token in response')
-    return {
+    return _Secret({
         'access_token': payload['access_token'],
         'refresh_token': payload.get('refresh_token') or '',
         'expires_at': time.time() + float(payload.get('expires_in') or 0),
-    }
+    })
 
 
 def exchange_code(code):
@@ -203,7 +224,7 @@ def _api_get(path, access_token):
         resp = requests.get(API_BASE + path, timeout=HTTP_TIMEOUT,
                             headers={'Authorization': f"Bearer {access_token}"})
     except requests.RequestException as e:
-        raise DiscordError(f"{path}: {e}")
+        raise DiscordError(f"{path}: {_scrub(e, access_token)}")
     return _check(resp, path)
 
 
@@ -248,9 +269,18 @@ SAVED_SECTION = 'discord_oauth'
 SAVED_MAX_USERS = 5000
 
 
+class _Entry(dict):
+    """一个人的缓存项。repr 不带 token 和服务器列表,理由同 _Secret。"""
+
+    def __repr__(self):
+        return f"<Discord login: {len(self.get('guilds') or [])} guilds>"
+
+    __str__ = __repr__
+
+
 def _new_entry(token=None, guilds=None, fetched_at=0.0):
-    return {'guilds': guilds or [], 'fetched_at': fetched_at, 'retry_at': 0.0, 'token': token,
-            'lock': threading.Lock()}
+    return _Entry(guilds=guilds or [], fetched_at=fetched_at, retry_at=0.0, token=token,
+                  lock=threading.Lock())
 
 
 def _put(user_id, entry):
@@ -274,7 +304,7 @@ def _save(user_id, entry):
             db.set(SAVED_SECTION, user_id, json.dumps(
                 {'token': entry['token'], 'guilds': entry['guilds'], 'fetched_at': entry['fetched_at']}))
     except Exception:
-        log.warning("web: could not save the Discord login of %s", user_id, exc_info=True)
+        log.warning("web: could not save the Discord login of %s", for_log(user_id), exc_info=True)
 
 
 def _trim_saved():
@@ -305,7 +335,7 @@ def _load(user_id):
     try:
         raw = db.get(SAVED_SECTION, user_id, fallback=None)
     except Exception:
-        log.warning("web: could not read the saved Discord login of %s", user_id, exc_info=True)
+        log.warning("web: could not read the saved Discord login of %s", for_log(user_id), exc_info=True)
         return None
     if not raw:
         return None
@@ -314,10 +344,10 @@ def _load(user_id):
         token = data['token']
         if not token.get('access_token'):
             raise ValueError('no access_token')
-        return _new_entry(dict(token), [dict(g) for g in data['guilds']], float(data['fetched_at']))
+        return _new_entry(_Secret(token), [dict(g) for g in data['guilds']], float(data['fetched_at']))
     except (ValueError, TypeError, KeyError, AttributeError):
         # 读不懂的行当成没登录:重新登录一次会把它覆盖掉
-        log.warning("web: ignoring an unreadable saved Discord login of %s", user_id)
+        log.warning("web: ignoring an unreadable saved Discord login of %s", for_log(user_id))
         return None
 
 
@@ -363,7 +393,7 @@ def _refresh(user_id, entry):
             _save(user_id, entry)
         guilds = fetch_guilds(token['access_token'])
     except DiscordError as e:
-        log.warning("web: could not refresh Discord guilds for %s: %s", user_id, e)
+        log.warning("web: could not refresh Discord guilds for %s: %s", for_log(user_id), for_log(e))
         if e.status in _TOKEN_DEAD:
             # 用户取消了授权 / refresh token 失效(invalid_grant):不能再按旧列表给权限
             entry['guilds'] = []
@@ -465,7 +495,7 @@ def forget(user_id):
         try:
             db.remove_option(SAVED_SECTION, str(user_id))
         except Exception:
-            log.warning("web: could not forget the saved Discord login of %s", user_id, exc_info=True)
+            log.warning("web: could not forget the saved Discord login of %s", for_log(user_id), exc_info=True)
 
 
 # =====================================================================
@@ -511,7 +541,7 @@ def identity_key_for(user):
     try:
         return var.user_db.identity_for_discord(key) or key
     except Exception:
-        log.debug("web: discord_link lookup failed for %s", key, exc_info=True)
+        log.debug("web: discord_link lookup failed for %s", for_log(key), exc_info=True)
         return key
 
 
@@ -525,7 +555,7 @@ def _link_on_login(user):
     try:
         identity, created = var.user_db.link_discord_login(key, display_name(user))
     except Exception:
-        log.warning("web: could not link Discord login %s", key, exc_info=True)
+        log.warning("web: could not link Discord login %s", for_log(key), exc_info=True)
         return key
     if created and not var.user_db.get_alias(identity):
         import web_users
@@ -635,7 +665,7 @@ def create_blueprint():
         state = request.args.get('state', '')
         failed = (tr_web('discord_login_failed'), tr_web('discord_login_failed_message'))
         if not expected or not hmac.compare_digest(state.encode(), expected.encode()):
-            log.info("web: Discord login with bad state from %s", request.remote_addr)
+            log.info("web: Discord login with bad state from %s", for_log(request.remote_addr))
             return _page(*failed, status=400, show_login=True)
         if request.args.get('error') in _NEEDS_INTERACTION:
             query = {'prompt': 'consent'}
@@ -650,7 +680,7 @@ def create_blueprint():
             user = fetch_user(token['access_token'])
             guilds = fetch_guilds(token['access_token'])
         except DiscordError as e:
-            log.warning("web: Discord login failed: %s", e)
+            log.warning("web: Discord login failed: %s", for_log(e))
             return _page(*failed, status=502, show_login=True)
 
         identity = _link_on_login(user)
@@ -659,7 +689,7 @@ def create_blueprint():
         session.permanent = True
         session[SESSION_USER] = user
         log.info("web: %s (discord:%s) logged in with Discord as %s from %s",
-                 display_name(user), user['id'], identity, request.remote_addr)
+                 for_log(display_name(user)), for_log(user['id']), for_log(identity), for_log(request.remote_addr))
         return redirect(_safe_next(next_path) or request.script_root + '/', code=302)
 
     @bp.route('/auth/logout', methods=['GET', 'POST'])
