@@ -44,7 +44,9 @@ SQL_CALLS = {'execute', 'executemany', 'executescript'}
 
 # Existing SQL built from non-constant pieces (mostly Condition.sql(), whose own values are parameters,
 # and table / column names from code). The count per file may only go down.
-SQL_BASELINE = {'database.py': 17, 'bot/store.py': 1}
+# database.py went 17 -> 18 when this guard met MusicDatabase.top_artists (Auto Autopilot, written before
+# the guard existed): its only non-constant piece is the visible library's Condition.sql(), same as the rest.
+SQL_BASELINE = {'database.py': 18, 'bot/store.py': 1}
 
 
 def _constant_name(node, constants):
