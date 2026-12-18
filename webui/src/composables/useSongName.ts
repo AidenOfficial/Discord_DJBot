@@ -107,12 +107,17 @@ export function useSongName() {
         label: t('name.form'),
         submitLabel: t('common.save'),
         backLabel: t('name.back'),
+        // 输入框不设 maxlength:粘贴进去的长名字会被浏览器悄悄截掉、截过的名字照样存下。
+        // 超长在这里先拦(按码位数,和 media/user_text.clean 一样),不白占改名次数
         fields: [
-          { label: t('name.fieldTitle'), value: n.shown.title, max: n.limits.title },
-          { label: t('name.fieldArtist'), value: n.shown.artist, max: n.limits.artist },
+          { label: t('name.fieldTitle'), value: n.shown.title },
+          { label: t('name.fieldArtist'), value: n.shown.artist },
         ],
         submit: async ([title = '', artist = '']) => {
           if (!title) return { error: t('name.empty'), field: 0 }
+          const over = [title, artist].findIndex((v, i) =>
+            [...v.replace(/\s+/gu, ' ')].length > (i ? n.limits.artist : n.limits.title))
+          if (over >= 0) return { error: t('name.tooLong', { n: over ? n.limits.artist : n.limits.title }), field: over }
           try {
             await send({ action: 'manual', title, artist })
             return main()

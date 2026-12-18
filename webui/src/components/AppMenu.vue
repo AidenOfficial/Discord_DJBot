@@ -313,7 +313,6 @@ onBeforeUnmount(() => {
               :id="`mf-${s.id}-${s.turn}-${i}`"
               v-model="s.values[i]"
               class="inp"
-              :maxlength="f.max"
               autocomplete="off"
               autocapitalize="off"
               spellcheck="false"

@@ -39,7 +39,7 @@ export interface MenuPage {
 }
 
 /** 表单里的一个输入框 */
-export interface MenuField { label: string; value?: string; max?: number }
+export interface MenuField { label: string; value?: string }
 /** 提交后:没有返回就关菜单;返回内容就回到上一页并换成它;返回 error 就留在表单上。
  * 等服务器的提交只能回一页或一个错误,和 MenuItem.run 一样写不出"等完再关" */
 export type MenuSubmit = void | MenuContent | MenuProblem
