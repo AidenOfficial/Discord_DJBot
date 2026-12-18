@@ -52,7 +52,8 @@ export function useSongMenu() {
       {
         label: t('atp.new'),
         icon: 'plus',
-        run: () => ({ label: t('atp.name'), submitLabel: t('atp.add'), submit: (name) => createAndAdd(name, source) }),
+        // 不等服务器:菜单先关,结果用提示条说
+        run: () => ({ label: t('atp.name'), submitLabel: t('atp.add'), submit: ([name]) => { void createAndAdd(name!, source) } }),
       },
     ]
   }
