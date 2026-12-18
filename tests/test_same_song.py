@@ -360,6 +360,112 @@ class NotStartedTest(Base):
         self.assertIsNotNone(var.music_db.query_music_by_id(d))
 
 
+class DownloadingTest(Base):
+    """2026-12-18 staging:D 正在下载时被并了。下载停下来记了一行 ERROR、条目成了 failed,
+    D 的 music 行、封面和缓存对象要等以后某次开播才清掉。"""
+
+    class MergingYDL:
+        """yt-dlp 替身:下到一半时 Artwork 线程认出了 D(并掉它),接着进度钩子照常被调用。"""
+        merge = None
+
+        def __init__(self, opts):
+            self.opts = opts
+            self.cookiejar = mock.MagicMock()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def extract_info(self, url, download=True):
+            with open(self.opts['outtmpl'], 'wb') as fh:
+                fh.write(b'half')
+            DownloadingTest.MergingYDL.merge()
+            for hook in self.opts['progress_hooks']:
+                hook({'status': 'downloading', 'downloaded_bytes': 4, 'total_bytes': 8})
+            return {'id': 'x'}
+
+    def setUp(self):
+        super().setUp()
+        import configparser
+        import util
+        var.config = configparser.ConfigParser(interpolation=None, allow_no_value=True)
+        var.config.read(util.solve_filepath('configuration.default.ini'), encoding='utf-8')
+        var.config.set('bot', 'tmp_folder_max_size', '-1')
+        var.config.set('bot', 'download_attempts', '2')
+
+    def test_merge_during_download_stops_quietly_and_cleans_up(self):
+        import media.url
+        from bot import downloads, notices
+        from bot.player import PlayerMixin
+        o = self.song('https://www.youtube.com/watch?v=PhTzPJtQ6hY', '海芋恋 萧敬腾 (歌词版)', '海芋恋', '萧敬腾', 240,
+                      owners=[(G, ALICE)])
+        d = self.song('https://www.youtube.com/watch?v=dUpLiCaTe01', '萧敬腾《海芋恋》百万豪装录音棚大声听',
+                      '海芋恋', '萧敬腾', 240)
+        item = var.cache.get_item_by_id(d)
+        os.remove(item.path)  # 还没下载
+        item.ready = 'validated'
+        var.music_db.insert_music(item.to_dict())
+        session = self.queue(G, [d], current=0)
+        session.wait_for_ready = True
+        wrapper = self.requested(session, d)
+        self.MergingYDL.merge = lambda: same_song.on_recognised(item)
+        player = types.SimpleNamespace(guild_id=G, playlist=session.playlist, log=item.log,
+                                       _sponsorblock_prefetch=lambda w: None, _mark_failed=PlayerMixin._mark_failed,
+                                       drop_from_queue=lambda item_id: None)
+        downloads.begin(d)  # async_download 登记的
+        with mock.patch.object(media.url.youtube_dl, 'YoutubeDL', self.MergingYDL), \
+                mock.patch.object(artwork, 'ensure'), mock.patch.object(media.url.time, 'sleep'), \
+                mock.patch.object(notices, 'report') as report, \
+                self.assertLogs('bot', level='INFO') as logs:
+            self.assertFalse(PlayerMixin._download(player, wrapper))
+        self.assertEqual([], [r.getMessage() for r in logs.records if r.levelno >= 40])
+        report.assert_not_called()
+        self.assertNotEqual('failed', item.ready)
+        self.assertEqual([o], [w.id for w in session.playlist])
+        # 停下来的下载一结束就清掉,不等下一次开播
+        self.assertFalse(downloads.is_active(d))
+        self.assertIsNone(var.music_db.query_music_by_id(d))
+        self.assertEqual([], self.files_of(d))
+        self.assertNotIn(d, var.cache)
+
+
+class EndedTest(Base):
+    """D 是队列里最后一首:放完之后没有下一次开播,以前要等下一次开播才清掉。"""
+
+    def merged_while_last(self):
+        o, d = self.original_and_duplicate()
+        session = self.queue(G, [d], current=0, cls=OneshotPlaylist)
+        self.play(session, self.requested(session, d))
+        same_song.on_recognised(var.cache.get_item_by_id(d))
+        self.assertIsNotNone(var.music_db.query_music_by_id(d))  # 还在放
+        return d, session
+
+    def test_cleaned_up_when_the_queue_runs_out(self):
+        from bot.player import PlayerMixin
+        d, session = self.merged_while_last()
+        player = types.SimpleNamespace(playlist=session.playlist, song_start_at=0, playhead=0)
+        self.assertIs(False, PlayerMixin._advance(player))
+        self.assertIsNone(var.music_db.query_music_by_id(d))
+        self.assertEqual([], self.files_of(d))
+
+    def test_cleaned_up_when_the_queue_is_cleared(self):
+        from bot.player import PlayerMixin
+        d, session = self.merged_while_last()
+        player = types.SimpleNamespace(playlist=session.playlist, interrupt=lambda: None, log=mock.Mock())
+        PlayerMixin.clear(player)
+        self.assertIsNone(var.music_db.query_music_by_id(d))
+
+    def test_cleaned_up_when_the_bot_stops(self):
+        from bot.player import PlayerMixin
+        d, session = self.merged_while_last()
+        session.playlist.next()  # 放完了,队列空了;接着有人按了停止
+        player = types.SimpleNamespace(playlist=session.playlist, interrupt=lambda: None, log=mock.Mock())
+        PlayerMixin.stop(player)
+        self.assertIsNone(var.music_db.query_music_by_id(d))
+
+
 class PlayingTest(Base):
     @staticmethod
     def web_queue(session):

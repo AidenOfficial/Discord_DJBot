@@ -10,7 +10,7 @@ import variables as var
 from constants import tr_cli as tr
 from media import lyrics, same_song, song_name, sponsorblock
 from media.cache import ItemNotCachedError, discard_everywhere
-from media.item import BlockedHereError, SongError, ValidationFailedError, validating_for
+from media.item import BlockedHereError, DownloadStopped, SongError, ValidationFailedError, validating_for
 
 from . import downloads, notices
 from .discord_format import plain_text
@@ -530,6 +530,7 @@ class PlayerMixin(SessionQueue):
         return len(indexes)
 
     def _download(self, item):
+        stopped = False
         try:
             ver = item.version
             try:
@@ -569,6 +570,10 @@ class PlayerMixin(SessionQueue):
                 return True
             except ItemNotCachedError:
                 return False  # 同上:开始下载前被删掉了
+            except DownloadStopped:
+                # 下载时被认成了曲库里另一个视频的同一首,队列已经换过去了:不是失败,不告诉谁
+                stopped = True
+                return False
             except SongError as e:
                 self._mark_failed(item, e)
                 return False
@@ -578,6 +583,9 @@ class PlayerMixin(SessionQueue):
                 return False
         finally:
             downloads.end(item.id)
+            if stopped:
+                # 并的时候它还在下载,清不掉;现在下载结束了,没人要的文件、封面和曲库记录马上清
+                same_song.cleanup(item.id)
 
     @staticmethod
     def _mark_failed(wrapper, error):
@@ -686,6 +694,8 @@ class PlayerMixin(SessionQueue):
                     break
             except Exception:
                 break
+            if getattr(item, '_abort_reason', None) == same_song.MERGED and not getattr(item, 'downloading', False):
+                break  # 下载被叫停了(并进了同一首的另一个视频):既不会就绪也不算失败,不会再有进度
 
             now = time.time()
             # 只在 bot 真的在等这首时才播报:后台预下载、边下边播已经在放的,都不刷屏
@@ -1005,12 +1015,15 @@ class PlayerMixin(SessionQueue):
         那首)返回 None;没有下一首了返回 False。"""
         playlist = self.playlist
         with playlist.playlist_lock:
-            if not playlist.next():
-                return False
-            current = playlist.current_item()
-            # 和指针一起换,这时候读状态的不会看到新歌配着旧进度
-            self.song_start_at = -1
-            self.playhead = 0
+            moved = playlist.next()
+            if moved:
+                current = playlist.current_item()
+                # 和指针一起换,这时候读状态的不会看到新歌配着旧进度
+                self.song_start_at = -1
+                self.playhead = 0
+        if not moved:
+            same_song.ended()  # 放完的是队列里最后一首
+            return False
         self._quiet_relaunch = False  # 换了新歌,跳片段留下的静默标记作废
         try:
             self.log.debug(f"bot: next into the song: {current.format_debug_string()}")
@@ -1190,6 +1203,7 @@ class PlayerMixin(SessionQueue):
         self.wait_for_ready = False
         self.pause_reason = None
         self.log.info("bot: music stopped. playlist trashed.")
+        same_song.ended()
 
     def stop(self):
         self.interrupt()
@@ -1200,6 +1214,7 @@ class PlayerMixin(SessionQueue):
         else:
             self.wait_for_ready = False
         self.log.info("bot: music stopped.")
+        same_song.ended()
 
     def interrupt(self):
         # Kill the ffmpeg thread

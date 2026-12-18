@@ -5,6 +5,7 @@ import time
 import traceback
 
 import media.playlist
+from media import same_song
 import util
 import variables as var
 from constants import tr_cli as tr
@@ -550,3 +551,4 @@ class DJBot(PlayerMixin, ChannelMixin):
             return
         self._leaving_until = time.time() + 15
         self.link.leave_voice()
+        same_song.ended()

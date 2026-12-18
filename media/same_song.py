@@ -74,6 +74,8 @@ MIN_DURATION_SLACK = 15    # 秒
 DURATION_SLACK_RATIO = 0.15
 # 点歌时间和来历时间的误差:来历是校验时按点歌时间记的,同一次点歌两边几乎一样
 NEW_REQUEST_SLACK = 2.0
+# 下载中止的原因(URLItem._abort_reason):并掉了,不是失败
+MERGED = 'merged'
 
 _ID_RE = re.compile(r'^[0-9a-f]{32}$')
 _PART_RE = re.compile(r'^\d{1,4}$')
@@ -654,7 +656,7 @@ def _cancel_download(item_id):
     if item is not None and getattr(item, 'downloading', False) and not needed(item_id):
         # 进度钩子看到它就中止下载,URLItem._download 会删掉下了一半的文件
         item._download_abort = 'merged into another video of the same song'
-        item._abort_reason = 'error'
+        item._abort_reason = MERGED
 
 
 # ---- 并、拆 ----------------------------------------------------------------------
@@ -828,6 +830,14 @@ def sweep():
         conn.close()
     for item_id in ids:
         cleanup(item_id)
+
+
+def ended():
+    """播放停下来了(队列放完、停止、清空、离开频道):刚放完的 D 没有下一次开播来清,在这里清。"""
+    try:
+        sweep()
+    except Exception:
+        log.warning("same song: could not clean up after playback stopped", exc_info=True)
 
 
 # ---- 挂钩 ------------------------------------------------------------------------

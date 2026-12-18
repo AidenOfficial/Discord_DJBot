@@ -19,7 +19,7 @@ from constants import tr_cli as tr
 from media import artwork, bilibili, failure, same_song, song_name
 import variables as var
 from media.item import BaseItem, item_builders, item_loaders, item_id_generators, ValidationFailedError, \
-    PreparationFailedError, BlockedHereError, validation_guild
+    PreparationFailedError, BlockedHereError, DownloadStopped, validation_guild
 from bot.limits import limits_for
 import util
 from util import format_time
@@ -373,6 +373,8 @@ class URLItem(BaseItem):
     def _download(self):
         self._enforce_cache_limit()
 
+        # 先清上一次的中止原因,再标"正在下载":标上之后别的线程(same_song 并掉它)才会来叫停
+        self._download_abort = self._abort_reason = None
         self.downloading = True
         self.progress = 0.0
         self.speed = 0.0
@@ -380,7 +382,6 @@ class URLItem(BaseItem):
         self.download_eta = None
         self._download_cap = self._max_download_bytes()
         self._download_deadline = time.time() + max(3600, 3 * (self.duration or 0))
-        self._download_abort = None
         base_path = var.tmp_folder + self.id
         save_path = base_path
 
@@ -479,8 +480,11 @@ class URLItem(BaseItem):
                     error = error_traceback.rstrip().split("\n")[-1]
                     if self._download_abort:
                         # 超大小/超时重试也一样,直接放弃(下面会删掉已下载的部分)
-                        self.log.error("bot: download aborted: %s", self._download_abort)
                         reason = self._abort_reason
+                        if reason == same_song.MERGED:
+                            self.log.info("url: stopped downloading %s: %s", self.id[:7], self._download_abort)
+                        else:
+                            self.log.error("bot: download aborted: %s", self._download_abort)
                         break
                     if isinstance(e, bilibili.DownloadFailed):
                         reason = e.reason
@@ -536,6 +540,11 @@ class URLItem(BaseItem):
                         os.remove(f)
                     except OSError:
                         pass  # 清理线程可能已经删掉了
+                if reason == same_song.MERGED:
+                    # 不是失败:队列里已经换成了同一首的另一个视频,没人要这个了
+                    self.ready, self.failure, self.downloading = 'validated', None, False
+                    self._set_stage('pending')
+                    raise DownloadStopped(self._download_abort)
                 params = {'max': '%d MB' % (self._download_cap // 1024 ** 2)} if reason == 'too_big' else {}
                 self.failure = PreparationFailedError(reason=reason, **params)
                 self.ready = "failed"
