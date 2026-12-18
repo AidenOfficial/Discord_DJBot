@@ -12,11 +12,14 @@ import { toast } from './useToast'
 
 export interface Entry { item: QueueItem; index: number }
 
-/** 按播放顺序:正在放的、后面的,再绕回排在它前面的(列表循环时接着放那些) */
+/** 按播放顺序:正在放的、后面的,再绕回排在它前面的(列表循环时接着放那些)。
+ *  有歌在放就一定有它这一行:手上的队列可能是另一次回答带来的、还没有它(空队列那一页只看这里) */
 export const ordered = computed<Entry[]>(() => {
   const list = queue.value.map((item, index) => ({ item, index }))
-  const uid = status.value?.current?.uid
-  const at = Math.max(0, list.findIndex((e) => e.item.uid === uid))
+  const current = status.value?.current
+  if (!current) return list
+  const at = list.findIndex((e) => e.item.uid === current.uid)
+  if (at < 0) return [{ item: { ...current, is_current: true, group: null }, index: status.value!.current_index }, ...list]
   return [...list.slice(at), ...list.slice(0, at)]
 })
 
