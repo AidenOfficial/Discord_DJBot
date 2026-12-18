@@ -52,15 +52,28 @@ def scoped_guild(guild_id, store=None):
 
 
 def restrict(condition, guild_id, store=None):
-    """按这个服务器的曲库范围收窄查询条件(原地修改并返回)。"""
+    """按这个服务器的曲库范围收窄查询条件(原地修改并返回)。
+    在这里并进了别的歌的视频(media/same_song.py)不管哪种范围都不列。"""
     gid = scoped_guild(guild_id, store)
     if gid:
         condition.and_from_guild(gid)
+    hide_merged(condition, guild_id)
+    return condition
+
+
+def hide_merged(condition, guild_id):
+    """去掉在这个服务器并进了别的歌的视频(没有的话不加条件)。"""
+    from media import same_song
+    if guild_id and same_song.has_merged(guild_id):
+        condition.and_not_merged(guild_id)
     return condition
 
 
 def in_scope(item_id, guild_id, store=None):
     """这首在不在这个服务器能看到的曲库里。"""
+    from media import same_song
+    if guild_id and same_song.merged_into(guild_id, item_id):
+        return False
     gid = scoped_guild(guild_id, store)
     if not gid:
         return True
@@ -101,6 +114,9 @@ def note(item_id, guild_id, requester=None, asked_at=None):
     db = getattr(var, 'music_db', None)
     if db is None or not item_id or not guild_id:
         return
+    from media import same_song
+    if same_song.merged_into(guild_id, item_id):
+        return  # 在这里算作另一首歌了:播完 / 再校验时别又把它加回这里的曲库
     discord_id = getattr(requester, 'discord_id', None)
     if requester in NOBODY and not discord_id:
         requester = None  # 认不出是谁:空着,不然以后点它的人永远记不上

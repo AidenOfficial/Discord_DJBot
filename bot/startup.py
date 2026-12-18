@@ -335,6 +335,9 @@ def main():
     # 曲库按歌手分类(后台慢慢补,不影响播放)
     from media import artists
     artists.start()
+    # 以前认过的歌补上可信度(同一首歌去重要用,只读存着的字段)
+    from media import same_song
+    same_song.start()
 
     # ============================
     #   Crash safety / watchdog

@@ -230,6 +230,11 @@ class Condition:
 
         return self
 
+    def and_not_merged(self, guild_id):
+        """去掉在这个服务器被认成同一首、并进了别的歌的视频(media/same_song.py)。"""
+        return self._and("id NOT IN (SELECT item_id FROM music_same WHERE guild_id=? AND state='merged')",
+                         str(guild_id or ''))
+
 
 SETTING_DB_VERSION = 3
 MUSIC_DB_VERSION = 4
@@ -934,6 +939,7 @@ class DatabaseMigration:
         self.origin_table_migrate(conn)
         # 只加表,不动 music 表:换回旧镜像照样能用
         ArtistTables.ensure(conn)
+        SameSongTables.ensure(conn)
         conn.commit()
         conn.close()
 
@@ -1126,6 +1132,7 @@ class PlayHistoryDatabase:
             conn.execute("ALTER TABLE play_history ADD COLUMN guild_id TEXT")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_play_history_guild "
                      "ON play_history (guild_id, played_at)")
+        SameSongTables.ensure(conn)  # via_id:迁移时这张表可能还没建
         conn.commit()
         conn.close()
 
@@ -1141,12 +1148,14 @@ class PlayHistoryDatabase:
         conn.close()
 
     def mark_skipped(self, item_id, guild_id=None):
-        """Flag the most recent play of item_id (in that guild, when given) as skipped."""
-        guild_sql, params = ("AND guild_id = ? ", (item_id, guild_id)) if guild_id else ("", (item_id,))
+        """Flag the most recent play of item_id (in that guild, when given) as skipped.
+        A play already counted on the original song (via_id, media/same_song.py) is found too."""
+        guild_sql, params = ("AND guild_id = ? ", (item_id, item_id, guild_id)) if guild_id \
+            else ("", (item_id, item_id))
         conn = sqlite3.connect(self.db_path)
         conn.execute(
             "UPDATE play_history SET skipped = 1 WHERE id = ("
-            "SELECT id FROM play_history WHERE item_id = ? " + guild_sql +
+            "SELECT id FROM play_history WHERE (item_id = ? OR via_id = ?) " + guild_sql +
             "ORDER BY played_at DESC LIMIT 1)", params)
         conn.commit()
         conn.close()
@@ -1235,3 +1244,38 @@ class PlayHistoryDatabase:
             'busiest_day': busiest_day,
             'last_30d': last_30d,
         }
+
+
+class SameSongTables:
+    """同一首歌去重(media/same_song.py)用的表,和 music 表在同一个库。
+
+      music_same   这个服务器里,哪个视频(item_id)被认成了哪首已有的歌(same_as)。
+                   state:merged = 并过去了;split = 有人说不是同一首,这里再也不并。
+                   snapshot:拆回来时要用的东西(当时的 music 行、本服务器的来历)。
+      play_history.via_id  这次播放其实放的是哪个视频(并过去的那首);平时是 NULL。
+    """
+
+    @staticmethod
+    def ensure(conn):
+        conn.execute("CREATE TABLE IF NOT EXISTS music_same ("
+                     "guild_id TEXT NOT NULL, "
+                     "item_id TEXT NOT NULL, "
+                     "same_as TEXT NOT NULL, "
+                     "state TEXT NOT NULL, "
+                     "basis TEXT NOT NULL DEFAULT '', "
+                     "url TEXT NOT NULL DEFAULT '', "
+                     "snapshot TEXT, "
+                     "requester TEXT, "
+                     "requester_id TEXT, "
+                     "asked_at REAL, "
+                     "decided_at REAL NOT NULL, "
+                     "decided_by TEXT NOT NULL DEFAULT '', "
+                     "PRIMARY KEY (guild_id, item_id))")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_music_same_original ON music_same (guild_id, same_as)")
+        has_history = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='play_history'"
+                                   ).fetchone() is not None
+        if has_history:
+            # 只加列,不升库版本:旧镜像按列名写这张表,换回去照样能用
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(play_history)")}
+            if 'via_id' not in columns:
+                conn.execute("ALTER TABLE play_history ADD COLUMN via_id TEXT")

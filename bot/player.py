@@ -8,7 +8,7 @@ import time
 
 import variables as var
 from constants import tr_cli as tr
-from media import lyrics, sponsorblock
+from media import lyrics, same_song, sponsorblock
 from media.cache import ItemNotCachedError, discard_everywhere
 from media.item import BlockedHereError, SongError, ValidationFailedError, validating_for
 
@@ -259,6 +259,7 @@ class PlayerMixin(SessionQueue):
                 music_wrapper.note_origin(self.guild_id)
             except Exception:
                 self.log.debug("bot: could not record play history", exc_info=True)
+            same_song.on_launch(self, music_wrapper)
 
         # 开着"正在播放"面板时不再另发一条文字公告(面板本身就是)
         panel = getattr(getattr(self, 'now_playing', None), 'panel_enabled', False)
