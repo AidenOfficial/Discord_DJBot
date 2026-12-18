@@ -245,13 +245,18 @@ CLAUDE_CALLS = {'create', 'stream', 'parse'}
 CLAUDE_BASELINE = {}
 
 
+def claude_calls(tree):
+    """client.messages.create(...) / client.beta.messages.create(...) and the other CLAUDE_CALLS."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+                and node.func.attr in CLAUDE_CALLS and isinstance(node.func.value, ast.Attribute) \
+                and node.func.value.attr == 'messages':
+            yield node
+
+
 def claude_hits(tree):
     constants = module_constants(tree)
-    for node in ast.walk(tree):
-        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                and node.func.attr in CLAUDE_CALLS and isinstance(node.func.value, ast.Attribute)
-                and node.func.value.attr == 'messages'):
-            continue
+    for node in claude_calls(tree):
         system = next((k.value for k in node.keywords if k.arg == 'system'), None)
         if system is None:
             continue
@@ -281,6 +286,26 @@ def test_claude_guard_sees_the_patterns_it_is_for():
                      "client.messages.create(system='You sort.', messages=[])\n")
     assert sorted(set(claude_hits(bad))) == [1, 2]
     assert list(claude_hits(good)) == []
+    beta = ast.parse("client.beta.messages.create(system=f'pick for {vibe}', messages=[])\n")
+    assert list(claude_hits(beta)) == [1]
+
+
+def test_claude_guard_reaches_every_module_that_talks_to_claude():
+    """Every module that builds a Claude client (media/claude_api.client or anthropic.Anthropic) has its
+    request calls seen by the guard above, each with a system= argument for it to check."""
+    talking = set()
+    for rel, path in python_files():
+        if rel.startswith('tests/'):
+            continue
+        with open(path, encoding='utf-8') as f:
+            source = f.read()
+        if 'claude_api.client(' in source or 'anthropic.Anthropic(' in source:
+            talking.add(rel)
+            calls = list(claude_calls(ast.parse(source, path)))
+            if rel != 'media/claude_api.py':  # builds the client, sends nothing itself
+                assert calls, f"{rel} builds a Claude client but the guard sees no request call in it"
+            assert all(any(k.arg == 'system' for k in c.keywords) for c in calls), rel
+    assert {'media/claude_api.py', 'bot/autopilot.py', 'media/artist_ai.py'} <= talking
 
 
 def test_a_typed_name_reaches_claude_only_as_json_data(tmp_path, monkeypatch):
