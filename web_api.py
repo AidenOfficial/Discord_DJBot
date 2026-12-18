@@ -408,14 +408,15 @@ def create_blueprint(requires_auth):
     @requires_auth
     def api_autopilot():
         """Autopilot 开 / 关 / 换 vibe。Body:{"on": true} | {"on": true, "vibe": "<一句话>"} |
-        {"on": true, "vibe": null}(不要 vibe,留在 Autopilot)| {"on": false}。权限和换播放模式一样。"""
+        {"on": true, "vibe": null}(不要 vibe,留在 Autopilot)| {"on": false}。权限和换播放模式一样。
+        成功时和 /api/controls 一样回整份状态(里面有 autopilot 字段)。"""
         payload = json_body()
         if not isinstance(payload, dict) or not isinstance(payload.get('on'), bool):
             abort(400)
         bot = web_context.session()
         if not payload['on']:
             autopilot.stop(bot)
-            return jsonify({'ok': True, 'autopilot': _autopilot_status(bot)})
+            return jsonify(_status_payload())
         vibe = payload['vibe'] if 'vibe' in payload else autopilot.KEEP
         if vibe is not None and vibe is not autopilot.KEEP and not isinstance(vibe, str):
             return jsonify({'error': 'vibe_invalid'}), 400
@@ -425,7 +426,7 @@ def create_blueprint(requires_auth):
             return web_security.too_many(wait)
         if error:
             return jsonify({'error': error}), 400 if error == 'vibe_invalid' else 409
-        return jsonify({'ok': True, 'autopilot': _autopilot_status(bot)})
+        return jsonify(_status_payload())
 
     @api.route('/queue', methods=['GET'])
     @requires_auth

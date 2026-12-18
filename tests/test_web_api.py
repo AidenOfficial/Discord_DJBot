@@ -340,6 +340,21 @@ class WebApiTestCase(unittest.TestCase):
         self.assertEqual((409, 'empty_library'), (rv.status_code, rv.get_json()['error']))
         self.assertEqual('one-shot', var.playlist.mode)
 
+    def test_autopilot_answers_with_the_full_status(self):
+        # 和 /api/controls 一样:前端拿回来的就是下一次轮询会看到的
+        from unittest import mock
+        from bot import autopilot
+        autopilot.forget_all()
+        self.addCleanup(autopilot.forget_all)
+        with mock.patch.object(autopilot, 'start', lambda *a, **k: (None, 0)):
+            data = self.client.post('/api/autopilot', json={'on': True, 'vibe': 'city pop'}).get_json()
+        self.assertIn('autopilot', data)
+        self.assertIn('queue_length', data)
+        with mock.patch.object(autopilot, 'stop', lambda bot: None):
+            rv = self.client.post('/api/autopilot', json={'on': False})
+        self.assertEqual(200, rv.status_code)
+        self.assertIn('autopilot', rv.get_json())
+
     # ---- controls ---------------------------------------------------------
 
     def post_controls(self, **body):
