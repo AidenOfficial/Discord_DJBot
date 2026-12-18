@@ -95,8 +95,14 @@ def save(item_id, im):
     big.thumbnail((MAX_EDGE, MAX_EDGE), Image.LANCZOS)
     tmp = path + '.tmp'
     big.save(tmp, format='JPEG', quality=88, optimize=True)
-    os.replace(tmp, path)
-    _note_saved()
+    from media import same_song
+    with same_song.writing(item_id) as allowed:
+        if allowed:
+            os.replace(tmp, path)
+        else:
+            os.remove(tmp)  # 找封面的时候这首被并掉、清理了:不留没有主人的文件
+    if allowed:
+        _note_saved()
     return small
 
 
@@ -789,13 +795,12 @@ def recognise_stored(db, item_id, timeout):
 
 
 def _save_stored(item):
-    """补认歌的结果直接写库。期间有人点了这首:缓存里的是另一个对象,它会自己走一遍,别覆盖它。"""
-    cache, db = getattr(var, 'cache', None), getattr(var, 'music_db', None)
+    """补认歌的结果写库。期间有人点了这首(缓存里是另一个对象):结果也给它,它没走完的再自己走一遍。"""
+    _persist(item)
+    cache = getattr(var, 'cache', None)
     in_use = cache.get(item.id) if cache is not None else None
     if in_use is not None:
         ensure(in_use)
-    elif db is not None and db.query_music_by_id(item.id):
-        db.insert_music(item.to_dict())
 
 
 def start():
@@ -854,7 +859,7 @@ def _notify_lyrics(item):
 def _quick_video(item, info):
     try:
         if not has_hd(item.id) and _video_step(item, info or {}):
-            _persist(item)
+            _persist(item, VIDEO_FIELDS)
     except Exception:
         log.debug("artwork: video cover failed for %s", item.id, exc_info=True)
     finally:
@@ -862,15 +867,39 @@ def _quick_video(item, info):
             _quick.discard(item.id)
 
 
-def _persist(item):
-    """后台改完直接存库:wrapper 只在校验/下载时同步版本,封面常常在那之后才好。
-    条目已经不在缓存里(被删了)就不写,免得把删掉的记录又写回去。"""
+# 封面和认歌写在条目上的字段(都在 music.metadata 里)
+RESULT_FIELDS = ('thumbnail', 'artwork', 'artwork_done', 'artist', 'album', 'track', 'shazam', 'uploader', 'recog')
+FILE_FIELDS = ('thumbnail', 'artwork', 'artwork_done')
+VIDEO_FIELDS = ('thumbnail', 'artwork')
+
+
+def _persist(item, fields=None):
+    """后台改完直接存库:wrapper 只在校验/下载时同步版本,封面和认歌常常在那之后才好。
+    缓存里还是这个对象:整条存。已经不是了(放完移出了缓存、又被点了换成从库里新读的对象):
+    结果照样写进库里还在的那一行,缓存里的新对象也带上,免得它下次存库时把结果盖回去。
+    行已经删了就不写,删掉的记录不会被写回来。fields:只写这几项(视频封面只写封面)。"""
     cache = getattr(var, 'cache', None)
-    if cache is not None and getattr(cache, 'get', lambda _id: None)(item.id) is item:
+    current = getattr(cache, 'get', lambda _id: None)(item.id) if cache is not None else None
+    if current is item:
         cache.save_item(item)
+        return
+    if fields is None:
+        fields = RESULT_FIELDS if getattr(item, 'type', '') in URL_TYPES else FILE_FIELDS
+    result = {name: getattr(item, name) for name in fields if hasattr(item, name)}
+    # 视频封面晚到:专辑 / 内嵌封面已经有了就不换(和 _apply 一样)
+    keep_album = fields is VIDEO_FIELDS
+    if current is not None and not (keep_album and getattr(current, 'artwork', '') in ('album', 'embedded')):
+        for name, value in result.items():
+            setattr(current, name, value)
+        current.version += 1
+    db = getattr(var, 'music_db', None)
+    if db is not None:
+        db.update_metadata(item.id, result,
+                           skip=(lambda meta: meta.get('artwork') in ('album', 'embedded')) if keep_album else None)
 
 
-def _apply(item, im, state, match=None):
+def _apply(item, im, state, match=None, video_artist=''):
+    """video_artist:yt-dlp 读到的视频自己的歌手(评认歌可信度用)。"""
     with _apply_lock:
         if state == 'video' and getattr(item, 'artwork', '') in ('album', 'embedded') and has_hd(item.id):
             return False  # 专辑封面已经先到了,别被视频封面盖掉
@@ -883,7 +912,7 @@ def _apply(item, im, state, match=None):
                 from media import same_song
                 item.track = match.get('title') or ''
                 item.recog = same_song.recog_for(item, match.get('source'), match.get('ref'),
-                                                 match.get('duration') or 0)
+                                                 match.get('duration') or 0, video_artist)
         item.version += 1  # 通知 wrapper 存库
     log.info("artwork: %s cover for %s%s", state, item.format_title(),
              f" ({match['source']}: {', '.join(match['artists'])} - {match['title']})" if match else '')
@@ -960,7 +989,7 @@ def resolve(item, info=None, providers=None):
         match = find_album(meta, providers)
         if match:
             try:
-                found = _apply(item, _fetch_image(match['image']), 'album', match)
+                found = _apply(item, _fetch_image(match['image']), 'album', match, meta['artist'])
             except Exception:
                 log.debug("artwork: album image download failed", exc_info=True)
             if found and meta['track']:
@@ -972,7 +1001,7 @@ def resolve(item, info=None, providers=None):
         if known and not getattr(item, 'track', ''):
             from media import same_song
             item.track, item.artist, item.album = known.track, known.artist, known_album
-            item.recog = same_song.recog_for(item, 'ytdlp' if meta['track'] else 'card')
+            item.recog = same_song.recog_for(item, 'ytdlp' if meta['track'] else 'card', video_artist=meta['artist'])
         if not (item.artwork == 'video' and has_hd(item.id)):
             _video_step(item, info)  # 查不到专辑封面:用视频封面
     if not has_hd(item.id):

@@ -79,6 +79,11 @@ class PreparationFailedError(SongError):
     pass
 
 
+class DownloadStopped(Exception):
+    """下载被叫停了,不是失败:这首在下载时被认成了曲库里另一个视频的同一首(media/same_song.py),
+    队列里已经换成了那首。不告诉谁,不标 failed。"""
+
+
 class BaseItem:
     def __init__(self, from_dict=None):
         self.log = logging.getLogger("bot")

@@ -4,10 +4,12 @@
 → 换 token、读 /users/@me 和 /users/@me/guilds → 写进会话 → 回到 Web 首页。
 
 - 会话 Cookie 里只放 Discord 用户的基本信息(Flask 会话只签名不加密,token 不能放进去);
-  token 和服务器列表放在本进程的内存缓存里,按 Discord user id 索引,超过 GUILDS_TTL 才在
-  下次用到时重新拉取(遇到 429 按 retry_after 退避)。Discord 说 token 无效(400/401/403,
-  比如用户取消了授权)就清空服务器列表;拉取一直失败、列表旧过 2*GUILDS_TTL 也不再认。
-  重启后缓存为空,会话随之失效,要重新登录(prompt=none,授权过的人不用再点确认)。
+  token 和服务器列表放在服务端,按 Discord user id 索引:内存里一份,settings 库
+  ([discord_oauth] 段)里一份,重启后从库里接上,已登录的人不会因为重启掉线。超过 GUILDS_TTL
+  才在下次用到时重新拉取(遇到 429 按 retry_after 退避)。Discord 说 token 无效(400/401/403,
+  比如用户取消了授权)就清空服务器列表并删掉库里那一行;拉取一直失败、列表旧过 2*GUILDS_TTL
+  也不再认。退出登录、/globalban、新列表里没有 bot 服务的服务器、超过 SAVED_IDLE_MAX 没用过,
+  那一行也删掉。
 - 换 token 的请求有熔断:Discord 回 429 后到 retry_after 为止不再请求;另外整个进程
   有个总预算(TOKEN_BUDGET),超了直接报 503,不去打 Discord。
 - 身份:discord_link 里已经有 discord:<id>(用过 /bind)就用绑定的那个 Web 身份,
@@ -21,6 +23,7 @@
 """
 
 import hmac
+import json
 import logging
 import os
 import secrets
@@ -35,6 +38,7 @@ from markupsafe import Markup, escape
 
 import variables as var
 from bot import discord_users
+from util import for_log
 
 log = logging.getLogger("bot")
 
@@ -123,6 +127,26 @@ class DiscordError(Exception):
         self.retry_after = retry_after
 
 
+class _Secret(dict):
+    """Discord 的 token({access_token, refresh_token, expires_at})。和普通 dict 一样用、一样存 JSON,
+    只是 repr / str 不带内容:哪天有人把它或者装着它的缓存项写进日志,日志面板里也看不到 token。"""
+
+    def __repr__(self):
+        return '<Discord token>'
+
+    __str__ = __repr__
+
+
+def _scrub(error, *secrets_in_request):
+    """requests 的异常文字里可能带着请求头的值(InvalidHeader 会原样贴出 'Bearer <token>'):
+    写进 DiscordError(之后会进日志)之前把这次请求带的密钥抹掉。"""
+    text = str(error)
+    for value in secrets_in_request:
+        if value:
+            text = text.replace(str(value), '<redacted>')
+    return text
+
+
 def _check(resp, what):
     if resp.status_code == 429:
         try:
@@ -165,7 +189,7 @@ def _token_request(data):
         resp = requests.post(TOKEN_URL, data=data, timeout=HTTP_TIMEOUT,
                              headers={'Content-Type': 'application/x-www-form-urlencoded'})
     except requests.RequestException as e:
-        raise DiscordError(f"token: {e}")
+        raise DiscordError(f"token: {_scrub(e, data.get('code'), data.get('refresh_token'), data['client_secret'])}")
     try:
         payload = _check(resp, 'token')
     except DiscordError as e:
@@ -176,11 +200,11 @@ def _token_request(data):
         raise
     if not payload.get('access_token'):
         raise DiscordError('token: no access_token in response')
-    return {
+    return _Secret({
         'access_token': payload['access_token'],
         'refresh_token': payload.get('refresh_token') or '',
         'expires_at': time.time() + float(payload.get('expires_in') or 0),
-    }
+    })
 
 
 def exchange_code(code):
@@ -201,7 +225,7 @@ def _api_get(path, access_token):
         resp = requests.get(API_BASE + path, timeout=HTTP_TIMEOUT,
                             headers={'Authorization': f"Bearer {access_token}"})
     except requests.RequestException as e:
-        raise DiscordError(f"{path}: {e}")
+        raise DiscordError(f"{path}: {_scrub(e, access_token)}")
     return _check(resp, path)
 
 
@@ -240,29 +264,158 @@ def fetch_guilds(access_token):
 
 _cache_lock = threading.Lock()
 _cache = {}  # Discord user id -> {'guilds', 'fetched_at', 'retry_at', 'token', 'lock'}
+# settings 库里每个 Discord 用户一行 {token, guilds, fetched_at}:_cache 只是它在内存里的副本。
+# 登录状态只放内存的话,每次重启所有网页会话都变成 401(tests/test_login_survives_restart.py 守着)
+SAVED_SECTION = 'discord_oauth'
+SAVED_MAX_USERS = 5000
+# 用到一次就记下 used_at,但最多这么久才写一次库(面板每几秒轮询一次)
+USED_TOUCH_EVERY = GUILDS_TTL
+# 多久没用就删。这一行只有会话 Cookie 找得到它,Cookie 从最后一次请求起活 7 天
+# (bot/startup.SESSION_LIFETIME,每个请求续期);used_at 最多落后真实使用 USED_TOUCH_EVERY。
+# 过了这个时间,不会再有 Cookie 指向它,留着的 refresh token 对谁都没用了
+SAVED_IDLE_MAX = 7 * 24 * 3600 + USED_TOUCH_EVERY
+
+
+class _Entry(dict):
+    """一个人的缓存项。repr 不带 token 和服务器列表,理由同 _Secret。"""
+
+    def __repr__(self):
+        return f"<Discord login: {len(self.get('guilds') or [])} guilds>"
+
+    __str__ = __repr__
+
+
+def _new_entry(token=None, guilds=None, fetched_at=0.0, used_at=None):
+    return _Entry(guilds=guilds or [], fetched_at=fetched_at, retry_at=0.0, token=token,
+                  used_at=time.time() if used_at is None else used_at, lock=threading.Lock())
+
+
+def _put(user_id, entry):
+    """放进内存(调用方持有 _cache_lock);满了先挤掉最旧的,它在库里的那行还在,用到时再读回来。"""
+    if user_id not in _cache and len(_cache) >= CACHE_MAX_USERS:
+        oldest = min(_cache, key=lambda k: _cache[k]['fetched_at'])
+        _cache.pop(oldest, None)
+    _cache[user_id] = entry
+    return entry
+
+
+def _save(user_id, entry):
+    """写进库;token 没了(Discord 判死)就删掉那一行,重启后也不能再用。
+    forget() 过的项也是删:别的线程可能正拿着它向 Discord 续期,续完不能把刚删掉的那行又写回去。"""
+    db = getattr(var, 'db', None)
+    if db is None:
+        return
+    try:
+        if entry['token'] is None or entry.get('gone'):
+            db.remove_option(SAVED_SECTION, user_id)
+        else:
+            db.set(SAVED_SECTION, user_id, json.dumps(
+                {'token': entry['token'], 'guilds': entry['guilds'], 'fetched_at': entry['fetched_at'],
+                 'used_at': entry['used_at']}))
+    except Exception:
+        log.warning("web: could not save the Discord login of %s", for_log(user_id), exc_info=True)
+
+
+def _trim_saved():
+    """库里最多 SAVED_MAX_USERS 行,超了删最久没用的(那些人要重新登录)。"""
+    db = getattr(var, 'db', None)
+    if db is None:
+        return
+    try:
+        rows = db.items(SAVED_SECTION)
+        if len(rows) <= SAVED_MAX_USERS:
+            return
+        for user_id, _ in sorted(rows, key=lambda row: _used_at(row[1]))[:len(rows) - SAVED_MAX_USERS]:
+            db.remove_option(SAVED_SECTION, user_id)
+    except Exception:
+        log.warning("web: could not trim the saved Discord logins", exc_info=True)
+
+
+def _used_at(raw):
+    """库里一行的 used_at;读不懂算 0(最先被删)。"""
+    try:
+        return float(json.loads(raw)['used_at'])
+    except (ValueError, TypeError, KeyError):
+        return 0.0
+
+
+def purge_saved():
+    """启动时调用:删掉 SAVED_IDLE_MAX 没用过的行和读不懂的行。不会再回来的人的 token 不能一直留在库里。"""
+    db = getattr(var, 'db', None)
+    if db is None:
+        return 0
+    try:
+        cutoff = time.time() - SAVED_IDLE_MAX
+        stale = [user_id for user_id, raw in db.items(SAVED_SECTION) if _used_at(raw) < cutoff]
+        for user_id in stale:
+            db.remove_option(SAVED_SECTION, user_id)
+    except Exception:
+        log.warning("web: could not purge the saved Discord logins", exc_info=True)
+        return 0
+    if stale:
+        log.info("web: dropped %d saved Discord logins unused for over %d days", len(stale),
+                 SAVED_IDLE_MAX // 86400)
+    return len(stale)
+
+
+def _load(user_id):
+    db = getattr(var, 'db', None)
+    if db is None:
+        return None
+    try:
+        raw = db.get(SAVED_SECTION, user_id, fallback=None)
+    except Exception:
+        log.warning("web: could not read the saved Discord login of %s", for_log(user_id), exc_info=True)
+        return None
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+        token = data['token']
+        if not token.get('access_token'):
+            raise ValueError('no access_token')
+        return _new_entry(_Secret(token), [dict(g) for g in data['guilds']], float(data['fetched_at']),
+                          float(data['used_at']))
+    except (ValueError, TypeError, KeyError, AttributeError):
+        # 读不懂的行当成没登录:重新登录一次会把它覆盖掉
+        log.warning("web: ignoring an unreadable saved Discord login of %s", for_log(user_id))
+        return None
 
 
 def _store(user_id, token=None, guilds=None):
     with _cache_lock:
         entry = _cache.get(user_id)
         if entry is None:
-            if len(_cache) >= CACHE_MAX_USERS:
-                oldest = min(_cache, key=lambda k: _cache[k]['fetched_at'])
-                _cache.pop(oldest, None)
-            entry = {'guilds': [], 'fetched_at': 0.0, 'retry_at': 0.0, 'token': None,
-                     'lock': threading.Lock()}
-            _cache[user_id] = entry
+            entry = _put(user_id, _new_entry())
+        entry['used_at'] = time.time()
         if token is not None:
             entry['token'] = token
         if guilds is not None:
             entry['guilds'] = guilds
             entry['fetched_at'] = time.time()
             entry['retry_at'] = 0.0
-        return entry
+    _save(user_id, entry)
+    _trim_saved()
+    return entry
 
 
 def _entry(user_id):
-    return _cache.get(user_id)
+    entry = _cache.get(user_id)
+    if entry is None:
+        loaded = _load(user_id)
+        if loaded is None:
+            return None
+        with _cache_lock:
+            entry = _cache.get(user_id) or _put(user_id, loaded)
+    now = time.time()
+    if now - entry['used_at'] > SAVED_IDLE_MAX:
+        # 和启动时的 purge_saved() 同一条线:过期的读到了也不认
+        forget(user_id)
+        return None
+    if now - entry['used_at'] > USED_TOUCH_EVERY:
+        entry['used_at'] = now
+        _save(user_id, entry)
+    return entry
 
 
 def _refresh(user_id, entry):
@@ -276,21 +429,47 @@ def _refresh(user_id, entry):
                 raise DiscordError('access token expired', 401)
             token = refresh_access_token(token['refresh_token'])
             entry['token'] = token
+            # Discord 换出新 refresh token 后旧的就作废:马上存,不然重启后只剩一个用不了的
+            _save(user_id, entry)
         guilds = fetch_guilds(token['access_token'])
     except DiscordError as e:
-        log.warning("web: could not refresh Discord guilds for %s: %s", user_id, e)
+        log.warning("web: could not refresh Discord guilds for %s: %s", for_log(user_id), for_log(e))
         if e.status in _TOKEN_DEAD:
             # 用户取消了授权 / refresh token 失效(invalid_grant):不能再按旧列表给权限
             entry['guilds'] = []
             entry['token'] = None
             entry['fetched_at'] = now
             entry['retry_at'] = now + GUILDS_TTL
+            _save(user_id, entry)
             return
         entry['retry_at'] = now + (e.retry_after if e.retry_after else FAILURE_BACKOFF)
         return
     entry['guilds'] = guilds
     entry['fetched_at'] = time.time()
     entry['retry_at'] = 0.0
+    _save(user_id, entry)
+    if _in_no_served_guild(user_id, guilds):
+        # Discord 刚给的新列表说他和 bot 没有共同的服务器了:门禁本来就会拒他,token 不留。
+        # 只在拉取成功后判断,Discord 暂时连不上(上面的 except)不算
+        log.info("web: discord:%s shares no server with the bot any more, dropping the saved Discord login",
+                 for_log(user_id))
+        forget(user_id)
+
+
+def _bot_guilds_known():
+    """bot 这边的服务器列表是全的。Hub 还没连上 Discord 时只知道主服务器(Hub.guild_ids),
+    这时候不能拿它判断"不在任何服务器"。"""
+    hub = getattr(var, 'hub', None)
+    if hub is not None:
+        return getattr(hub, 'client', None) is not None
+    return bool(bot_guild_ids())
+
+
+def _in_no_served_guild(user_id, guilds):
+    if is_bot_owner(user_id) or not _bot_guilds_known():
+        return False
+    bot_ids = bot_guild_ids()
+    return not any(g['id'] in bot_ids for g in guilds)
 
 
 def discord_user_id(identity=None):
@@ -371,8 +550,24 @@ def shares_guild_with_bot(identity=None):
 
 
 def forget(user_id):
+    """删掉这个人在服务端的 Discord 登录(内存和库里):他所有浏览器的会话都要重新登录。"""
     with _cache_lock:
-        _cache.pop(str(user_id), None)
+        entry = _cache.pop(str(user_id), None)
+    if entry is not None:
+        entry['gone'] = True
+    db = getattr(var, 'db', None)
+    if db is not None:
+        try:
+            db.remove_option(SAVED_SECTION, str(user_id))
+        except Exception:
+            log.warning("web: could not forget the saved Discord login of %s", for_log(user_id), exc_info=True)
+
+
+def forget_banned(user_id):
+    """全局封禁(/globalban)了:他在哪个服务器都用不了 bot,服务端存的 token 不再留着。
+    全局封禁管不到 bot 主人(DJBot.banned),主人的登录也就不删。"""
+    if not is_bot_owner(str(user_id)):
+        forget(user_id)
 
 
 # =====================================================================
@@ -381,8 +576,8 @@ def forget(user_id):
 
 def session_user():
     """当前请求里登录的 Discord 用户 {id, username, global_name, avatar};没有返回 None。
-    关掉 Discord 登录(删了 client id/secret)后旧会话一律不认;服务端没有这个人的 token
-    (重启过 / 被挤出缓存)的会话也不认,重新登录一次。"""
+    关掉 Discord 登录(删了 client id/secret)后旧会话一律不认;服务端(内存和库里)都没有
+    这个人的 token 的会话也不认,重新登录一次。"""
     if not has_request_context() or not configured():
         return None
     # Activity 的 Bearer 令牌(web_activity.check_bearer 校验过才会有)
@@ -418,7 +613,7 @@ def identity_key_for(user):
     try:
         return var.user_db.identity_for_discord(key) or key
     except Exception:
-        log.debug("web: discord_link lookup failed for %s", key, exc_info=True)
+        log.debug("web: discord_link lookup failed for %s", for_log(key), exc_info=True)
         return key
 
 
@@ -432,7 +627,7 @@ def _link_on_login(user):
     try:
         identity, created = var.user_db.link_discord_login(key, display_name(user))
     except Exception:
-        log.warning("web: could not link Discord login %s", key, exc_info=True)
+        log.warning("web: could not link Discord login %s", for_log(key), exc_info=True)
         return key
     if created and not var.user_db.get_alias(identity):
         import web_users
@@ -542,7 +737,7 @@ def create_blueprint():
         state = request.args.get('state', '')
         failed = (tr_web('discord_login_failed'), tr_web('discord_login_failed_message'))
         if not expected or not hmac.compare_digest(state.encode(), expected.encode()):
-            log.info("web: Discord login with bad state from %s", request.remote_addr)
+            log.info("web: Discord login with bad state from %s", for_log(request.remote_addr))
             return _page(*failed, status=400, show_login=True)
         if request.args.get('error') in _NEEDS_INTERACTION:
             query = {'prompt': 'consent'}
@@ -557,7 +752,7 @@ def create_blueprint():
             user = fetch_user(token['access_token'])
             guilds = fetch_guilds(token['access_token'])
         except DiscordError as e:
-            log.warning("web: Discord login failed: %s", e)
+            log.warning("web: Discord login failed: %s", for_log(e))
             return _page(*failed, status=502, show_login=True)
 
         identity = _link_on_login(user)
@@ -566,7 +761,7 @@ def create_blueprint():
         session.permanent = True
         session[SESSION_USER] = user
         log.info("web: %s (discord:%s) logged in with Discord as %s from %s",
-                 display_name(user), user['id'], identity, request.remote_addr)
+                 for_log(display_name(user)), for_log(user['id']), for_log(identity), for_log(request.remote_addr))
         return redirect(_safe_next(next_path) or request.script_root + '/', code=302)
 
     @bp.route('/auth/logout', methods=['GET', 'POST'])
@@ -576,6 +771,10 @@ def create_blueprint():
         from constants import tr_web
 
         if request.method == 'POST':
+            user = session.get(SESSION_USER)
+            if user and user.get('id'):
+                # 退出就是收回:服务端存的 token 一起删,不等它过期
+                forget(user['id'])
             session.clear()
             if not _prefers_html():
                 return jsonify({'ok': True})

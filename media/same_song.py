@@ -4,10 +4,13 @@
   by     ytdlp(视频自带的官方歌名) / card(YouTube「Music」卡片) / netease / itunes / deezer(按标题查曲库)
          / shazam(听歌识曲) / stored(这次改动之前认的,只按库里存的字段重算,见 backfill)
   ref    曲库自己的曲目编号("netease:186016"、"itunes:…"、"deezer:…"、"shazam:<track key>"),没有是 None
-  level  sure   视频自带官方歌名;或者认出的歌名和歌手都能在视频标题(歌手也可以在 UP 主)里找到,
+  level  sure   视频自带官方歌名;或者认出的歌名和歌手都能在视频标题(歌手也可以在 UP 主,
+                写法按歌手架的别名分组:iTunes 的 "Jay Chou" 对得上标题里的 "周杰伦")里找到,
                 曲库给了时长的还要和视频时长对得上(durations_match)
          guess  有反证:认出的是标题没提到的另一个版本(artwork.is_variant);
-                或者听歌识曲认出的歌名、歌手和标题 / UP 主一个字都不沾
+                或者听歌识曲认出的歌名、歌手和标题 / UP 主一个字都不沾;
+                或者歌手名就是歌名("七里香 歌词版" → iTunes 上叫 "七里香" 的歌手),
+                除非视频自己的歌手(yt-dlp)/ UP 主就是这个名字
          likely 其余(过了原来的关卡,但标题证实不了)
   用法:guess 不改显示的歌名、不去重;likely 改歌名、不去重;sure 两样都做。
   没有 recog 的旧记录读的时候当 likely。
@@ -23,7 +26,8 @@
 
 同一首(same):同一个视频(vid,不管链接怎么写);或者两边都是 sure,并且
   - 曲目编号相同,或者歌名一样(artwork.full_key:括号里的版本也要一样)、歌手对得上
-    (主唱相同,一边的歌手是另一边的子集:"伍佰 & China Blue" 和 "伍佰" 算同一首);
+    (主唱相同,一边的歌手是另一边的子集:"伍佰 & China Blue" 和 "伍佰" 算同一首;
+    同一位歌手的不同写法按别名分组算一位);
   - 两个视频标题里的版本标注一样(live / remix / cover / 翻唱 / 伴奏 / DJ版 / sped up / nightcore / 中文版…:
     artwork.is_variant 双向查,再比一次两边标注的个数);
   - 时长对得上:差不超过 max(15 秒, 较短的 15%)。MV 片头片尾实测多出 21-35 秒
@@ -48,6 +52,7 @@
 队列只在 playlist_lock 里换。
 """
 
+import contextlib
 import importlib
 import json
 import logging
@@ -70,6 +75,8 @@ MIN_DURATION_SLACK = 15    # 秒
 DURATION_SLACK_RATIO = 0.15
 # 点歌时间和来历时间的误差:来历是校验时按点歌时间记的,同一次点歌两边几乎一样
 NEW_REQUEST_SLACK = 2.0
+# 下载中止的原因(URLItem._abort_reason):并掉了,不是失败
+MERGED = 'merged'
 
 _ID_RE = re.compile(r'^[0-9a-f]{32}$')
 _PART_RE = re.compile(r'^\d{1,4}$')
@@ -100,6 +107,67 @@ def vid_of(url, info=None):
 
 # ---- 可信度 ----------------------------------------------------------------------
 
+class Aliases:
+    """同一位歌手的不同写法:曲库歌手架的分组(artist_alias,media/artists.group_names 算的),
+    写法取自歌手架(music_artist)和查过的歌手名(artist_lookup)。"周杰伦" 和 "Jay Chou" 是一组。"""
+
+    def __init__(self, groups=None, spellings=None):
+        self.groups = groups or {}        # artist_key -> 组
+        self._spellings = spellings or {}  # 组 -> [写法]
+
+    @classmethod
+    def read(cls, conn):
+        """从曲库读;还没有歌手架的表(没迁移过的库)就是没有别名。"""
+        from media import artist_rules as rules
+        try:
+            groups = dict(conn.execute("SELECT key, grp FROM artist_alias").fetchall())
+            names = conn.execute("SELECT DISTINCT key, name FROM music_artist").fetchall()
+            found = [f for f, in conn.execute("SELECT found FROM artist_lookup")]
+        except sqlite3.Error:
+            return cls()
+        spellings = {}
+        for key, name in names:
+            if key in groups:
+                spellings.setdefault(groups[key], []).append(name)
+        for text in found:
+            try:
+                people = json.loads(text or '[]')
+            except ValueError:
+                continue
+            for person in people if isinstance(people, list) else []:
+                for name in person if isinstance(person, list) else []:
+                    group = groups.get(rules.artist_key(name)) if isinstance(name, str) else None
+                    if group is not None:
+                        spellings.setdefault(group, []).append(name)
+        return cls(groups, {g: list(dict.fromkeys(names)) for g, names in spellings.items()})
+
+    def group(self, name):
+        """name 所在的组;不在任何组里就是它自己的 key。"""
+        from media import artist_rules as rules
+        base = artwork.key(name)
+        return self.groups.get(rules.artist_key(name)) or self.groups.get(base) or base
+
+    def spellings(self, name):
+        from media import artist_rules as rules
+        group = self.groups.get(rules.artist_key(name)) or self.groups.get(artwork.key(name))
+        return self._spellings.get(group, []) if group else []
+
+
+NO_ALIASES = Aliases()
+
+
+def aliases():
+    """这个 bot 曲库现在的别名分组;没有曲库(内存库)时是空的。"""
+    path = _db_path()
+    if not path:
+        return NO_ALIASES
+    conn = _connect()
+    try:
+        return Aliases.read(conn)
+    finally:
+        conn.close()
+
+
 def _flat(text):
     return re.sub(r'[\W_]+', '', artwork._base(text or ''))
 
@@ -112,8 +180,11 @@ def _track_in(track, title):
     return False
 
 
-def _artist_in(artist, text):
-    return artwork.artist_in(artwork._artist_names([artist or '']), artwork.words(text))
+def _artist_in(artist, text, names=NO_ALIASES):
+    """认出的歌手(任何一种写法)出现在 text 里:iTunes 给 "Jay Chou",标题写的是 "周杰伦"。"""
+    found = artwork._artist_names([artist or ''])
+    found += [s for name in list(found) for s in names.spellings(name)]
+    return artwork.artist_in(found, artwork.words(text))
 
 
 def _uploader(uploader):
@@ -132,17 +203,24 @@ def durations_match(a, b):
     return abs(a - b) <= max(MIN_DURATION_SLACK, DURATION_SLACK_RATIO * min(a, b))
 
 
-def confidence(by, track, artist, title, uploader='', duration=0, provider_duration=0, album='', heard=False):
+def confidence(by, track, artist, title, uploader='', duration=0, provider_duration=0, album='', heard=False,
+               names=NO_ALIASES, video_artist=''):
     """认出的 (track, artist) 有多可信:'sure' / 'likely' / 'guess';没认出歌名是 None。
-    heard:是听歌识曲认的(只有它会认出和标题毫不相干的歌)。规则和依据见模块说明。"""
+    heard:是听歌识曲认的(只有它会认出和标题毫不相干的歌)。names:歌手的别名分组(aliases())。
+    video_artist:yt-dlp 读到的视频自己的歌手。规则和依据见模块说明。"""
     if not track:
         return None
     if by == 'ytdlp':
         return 'sure'
     if artwork.is_variant({'title': track, 'album': album}, title):
         return 'guess'
+    if artwork.key(artist) and artwork.key(artist) == artwork.key(track) \
+            and not _artist_in(artist, f"{_uploader(uploader)} {video_artist}", names):
+        # 歌手名就是歌名("七里香 歌词版" → iTunes 上叫 "七里香" 的歌手唱的七里香):标题里的歌名
+        # 证明不了歌手,多半是同名的错结果;视频自己的歌手 / UP 主是这个名字才算
+        return 'guess'
     track_in = _track_in(track, title)
-    artist_in = _artist_in(artist, f"{title} {_uploader(uploader)}")
+    artist_in = _artist_in(artist, f"{title} {_uploader(uploader)}", names)
     if track_in and artist_in and durations_match(duration, provider_duration):
         return 'sure'
     if heard and not track_in and not artist_in:
@@ -150,22 +228,23 @@ def confidence(by, track, artist, title, uploader='', duration=0, provider_durat
     return 'likely'
 
 
-def recog_for(item, by, ref=None, provider_duration=0):
-    """按条目上刚写好的 track / artist 算 recog。"""
+def recog_for(item, by, ref=None, provider_duration=0, video_artist=''):
+    """按条目上刚写好的 track / artist 算 recog。video_artist:yt-dlp 读到的视频自己的歌手。"""
     level = confidence(by, getattr(item, 'track', '') or '', getattr(item, 'artist', '') or '',
                        getattr(item, 'title', '') or '', getattr(item, 'uploader', '') or '',
                        getattr(item, 'duration', 0) or 0, provider_duration or 0,
-                       getattr(item, 'album', '') or '', heard=by == 'shazam')
+                       getattr(item, 'album', '') or '', heard=by == 'shazam', names=aliases(),
+                       video_artist=video_artist or '')
     if level is None:
         return None
     return {'by': by, 'level': level, 'ref': str(ref) if ref else None}
 
 
-def stored_recog(meta, title):
+def stored_recog(meta, title, names=NO_ALIASES):
     """这次改动之前认的(没有 recog):只按存着的字段重算,不联网。by = stored,没有 ref。"""
     level = confidence('stored', meta.get('track') or '', meta.get('artist') or '', title or '',
                        meta.get('uploader') or '', meta.get('duration') or 0, 0, meta.get('album') or '',
-                       heard=meta.get('shazam') == 'done')
+                       heard=meta.get('shazam') == 'done', names=names)
     return {'by': 'stored', 'level': level, 'ref': None} if level else None
 
 
@@ -213,24 +292,26 @@ def variant_gap(title_a, title_b):
     return artwork.is_variant(a, b) or artwork.is_variant(b, a) or _markers(title_a) != _markers(title_b)
 
 
-def _artist_keys(artist):
+def _artist_keys(artist, names=NO_ALIASES):
     keys = []
     for name in artwork._artist_names([artist or '']):
-        k = artwork.key(name)
+        k = names.group(name)
         if k and k not in keys:
             keys.append(k)
     return keys
 
 
-def artists_match(a, b):
-    ka, kb = _artist_keys(a), _artist_keys(b)
+def artists_match(a, b, names=NO_ALIASES):
+    """主唱相同、一边的歌手是另一边的子集;同一位歌手的不同写法(names 的分组)算同一位。"""
+    ka, kb = _artist_keys(a, names), _artist_keys(b, names)
     if not ka or not kb or ka[0] != kb[0]:
         return False
     return set(ka) <= set(kb) or set(kb) <= set(ka)
 
 
-def same(a, b):
-    """a、b 是 facts()。同一首返回依据('vid' / 'ref' / 'name'),否则 None。规则见模块说明。"""
+def same(a, b, names=NO_ALIASES):
+    """a、b 是 facts()。同一首返回依据('vid' / 'ref' / 'name'),否则 None。规则见模块说明。
+    names:歌手的别名分组(aliases())。"""
     if a['vid'] and a['vid'] == b['vid']:
         return 'vid'
     if level_of(a['recog']) != 'sure' or level_of(b['recog']) != 'sure' or not a['recog'] or not b['recog']:
@@ -241,12 +322,12 @@ def same(a, b):
     if ref_a and ref_a == ref_b:
         return 'ref'
     track_a, track_b = artwork.full_key(a['track']), artwork.full_key(b['track'])
-    if track_a and track_a == track_b and artists_match(a['artist'], b['artist']):
+    if track_a and track_a == track_b and artists_match(a['artist'], b['artist'], names):
         return 'name'
     return None
 
 
-def duplicates(rows):
+def duplicates(rows, names=NO_ALIASES):
     """曲库里按 same() 是同一首的 [(a, b, 依据)](rows 是 music 行 dict,a 是先进库的)。
     只读;没有 recog 的旧记录按 stored_recog 现算。scripts/list_duplicate_songs.py 用。"""
     songs = []
@@ -254,7 +335,7 @@ def duplicates(rows):
         if row.get('type') not in URL_TYPES:
             continue
         if not isinstance(row.get('recog'), dict) and row.get('track'):
-            row = dict(row, recog=stored_recog(row, row.get('title')))
+            row = dict(row, recog=stored_recog(row, row.get('title'), names))
         songs.append((row, facts(row)))
     buckets = {}
     for index, (row, f) in enumerate(songs):
@@ -273,7 +354,7 @@ def duplicates(rows):
                 if pair in seen:
                     continue
                 seen.add(pair)
-                basis = same(songs[pair[0]][1], songs[pair[1]][1])
+                basis = same(songs[pair[0]][1], songs[pair[1]][1], names)
                 if basis:
                     found.append((songs[pair[0]][0], songs[pair[1]][0], basis))
     return found
@@ -300,6 +381,7 @@ def _guild(guild_id):
 
 def _forget_cache():
     _merged.clear()
+    _merged_vids.clear()
 
 
 def _merged_map(guild_id):
@@ -320,6 +402,27 @@ def _merged_map(guild_id):
     return found
 
 
+_merged_vids = {}  # (库, guild) -> {vid: O},和 _merged 一起清
+
+
+def _merged_vid_map(guild_id):
+    path, guild_id = _db_path(), _guild(guild_id)
+    if not path:
+        return {}
+    found = _merged_vids.get((path, guild_id))
+    if found is None:
+        conn = _connect()
+        try:
+            found = dict(conn.execute("SELECT vid, same_as FROM music_same WHERE guild_id=? AND state='merged' "
+                                      "AND vid IS NOT NULL AND vid != ''", (guild_id,)).fetchall())
+        except sqlite3.Error:
+            return {}
+        finally:
+            conn.close()
+        _merged_vids[(path, guild_id)] = found
+    return found
+
+
 def has_merged(guild_id):
     """这个服务器有没有并过的视频(查曲库时要不要加条件)。"""
     return bool(_merged_map(guild_id))
@@ -328,6 +431,18 @@ def has_merged(guild_id):
 def merged_into(guild_id, item_id):
     """在这个服务器,item_id 并进了哪首;没有是 None。"""
     return _merged_map(guild_id).get(str(item_id or ''))
+
+
+def original_for(guild_id, item_id, vid=None):
+    """点的这个链接在这个服务器该换成哪首:它自己并过,或者同一个视频(vid,别的写法)并过。不联网。"""
+    return merged_into(guild_id, item_id) or (_merged_vid_map(guild_id).get(vid) if vid else None)
+
+
+def stored_vid(url, snapshot):
+    """music_same 里已有的一行是哪个视频:当时的 music 行记着的,没有就按链接算。"""
+    music = _load(snapshot).get('music')
+    vid = music.get('vid') if isinstance(music, dict) else None
+    return vid if isinstance(vid, str) and vid else vid_of(url)
 
 
 def _row(guild_id, item_id):
@@ -486,8 +601,9 @@ def find_original(guild_id, d, asked_at=None):
             return None  # 早就在这里的曲库里:已有的重复不自动并(列出来让人决定)
         d_added = min(asked, float(origin[0])) if origin and origin[0] is not None else asked
         best = None
+        names = Aliases.read(conn)
         for meta in _candidates(conn, d):
-            basis = same(d, facts(meta))
+            basis = same(d, facts(meta), names)
             if not basis:
                 continue
             o = meta['id']
@@ -572,10 +688,49 @@ def needed(item_id):
 def _cancel_download(item_id):
     cache = getattr(var, 'cache', None)
     item = cache.get(item_id) if cache is not None else None
-    if item is not None and getattr(item, 'downloading', False) and not needed(item_id):
+    if item is not None:
+        _stop(item)
+
+
+def _stop(item):
+    if getattr(item, 'downloading', False) and not needed(item.id):
         # 进度钩子看到它就中止下载,URLItem._download 会删掉下了一半的文件
         item._download_abort = 'merged into another video of the same song'
-        item._abort_reason = 'error'
+        item._abort_reason = MERGED
+
+
+def _merged_anywhere(item_id):
+    if not _db_path():
+        return False
+    conn = _connect()
+    try:
+        return conn.execute("SELECT 1 FROM music_same WHERE item_id=? AND state='merged' LIMIT 1",
+                            (item_id,)).fetchone() is not None
+    finally:
+        conn.close()
+
+
+def download_starting(item):
+    """URLItem._download 标上 downloading 之后马上调。下载线程已经起来、还没标 downloading 的时候并掉的 D
+    (校验中、排队等下载),merge() 的 _cancel_download 看到 downloading=False 叫停不了,在这里补上。
+    这边先标 downloading 再查 music_same,merge() 先写 music_same 再看 downloading:
+    不管谁先谁后,至少有一边看得到另一边,不用加锁。"""
+    if _merged_anywhere(item.id):
+        _stop(item)
+
+
+def download_ended(item_id):
+    """下载线程结束(下完、失败、被叫停都算),downloads.end() 之后调。下载期间并掉的 D,merge() 那时
+    因为 downloads.is_active 清不掉;这里 is_active 已经是 False,和 merge() 一样交给 cleanup()。
+    merge() 先写 music_same 再 cleanup,这里先 end() 再 cleanup:两次 cleanup 至少有一次能清掉。
+    没并过的 cleanup 查一下库就返回。"""
+    if not _db_path():
+        return
+    try:
+        cleanup(item_id)
+    except Exception:
+        log.warning("same song: could not clean up %s after its download", util.for_log(item_id[:7]),
+                    exc_info=True)
 
 
 # ---- 并、拆 ----------------------------------------------------------------------
@@ -601,13 +756,15 @@ def merge(guild_id, d_id, o_id, basis, item=None, requester=None, asked_at=None)
                 requester = str(requester) if requester and (requester_id or requester not in NOBODY) else None
             snapshot = {'music': record, 'origin': list(origin) if origin else None,
                         'o_origin_added': not o_had_origin}
+            url = (record or {}).get('url') or ''
+            vid = getattr(item, 'vid', None) or (record or {}).get('vid') or vid_of(url) or ''
             created = conn.execute(
                 "INSERT INTO music_same (guild_id, item_id, same_as, state, basis, url, snapshot, requester, "
-                "requester_id, asked_at, decided_at, decided_by) VALUES (?, ?, ?, 'merged', ?, ?, ?, ?, ?, ?, ?, '') "
+                "requester_id, asked_at, decided_at, decided_by, vid) "
+                "VALUES (?, ?, ?, 'merged', ?, ?, ?, ?, ?, ?, ?, '', ?) "
                 "ON CONFLICT (guild_id, item_id) DO NOTHING",
-                (guild_id, d_id, o_id, basis, (record or {}).get('url') or '',
-                 json.dumps(snapshot, ensure_ascii=False), requester, requester_id, asked_at,
-                 time.time())).rowcount
+                (guild_id, d_id, o_id, basis, url, json.dumps(snapshot, ensure_ascii=False), requester,
+                 requester_id, asked_at, time.time(), vid)).rowcount
             if not created:
                 return False
             conn.execute("DELETE FROM music_origin WHERE item_id=? AND guild_id=?", (d_id, guild_id))
@@ -651,6 +808,7 @@ def split(guild_id, item_id, by_id='', by_name=''):
     if row is None or row[1] != 'merged':
         return False
     o_id, snapshot = row[0], _load(row[2])
+    revived(item_id)  # 拆回来就是曲库里自己的一首了,封面、歌词照常存
     record = snapshot.get('music')
     db = var.music_db
     if isinstance(record, dict) and record.get('title') and db.query_music_by_id(item_id) is None:
@@ -715,17 +873,39 @@ def cleanup(item_id):
         conn.close()
     if not merged or owned:
         return False
-    for path, _, _ in cache_store.scan_files().get(item_id, []):
-        _remove(path)
-    for path in (artwork.path_for(item_id), lyrics.path_for(item_id)):
-        if path:
+    from media import song_name
+    with _files_lock:
+        # 先记下删了:封面 / 歌词线程手上可能还拿着它,之后再写的一律不写(writing)
+        _removed.add(item_id)
+        var.music_db.delete_music(Condition().and_equal('id', item_id))
+        cache = getattr(var, 'cache', None)
+        if cache is not None:
+            cache.pop(item_id, None)
+        for path, _, _ in cache_store.scan_files().get(item_id, []):
             _remove(path)
-    cache = getattr(var, 'cache', None)
-    if cache is not None:
-        cache.pop(item_id, None)
-    var.music_db.delete_music(Condition().and_equal('id', item_id))
+        for path in (artwork.path_for(item_id), lyrics.path_for(item_id), song_name.video_cover_path(item_id)):
+            if path:
+                _remove(path)
     log.info("same song: removed %s, nobody needs it any more", util.for_log(item_id[:7]))
     return True
+
+
+# 清理和写封面 / 歌词互斥:写的线程正在换文件时清理等它写完再删;清理之后再来的不写
+_files_lock = threading.Lock()
+_removed = set()  # 清理删掉的 id,这一条重新有了条目对象(revived)之前不给它写文件
+
+
+@contextlib.contextmanager
+def writing(item_id):
+    """封面 / 歌词写盘的最后一步(把新文件换上去)包在里面:得到 False 就别写,这首已经被清理删掉了。"""
+    with _files_lock:
+        yield item_id not in _removed
+
+
+def revived(item_id):
+    """这个 id 又有了条目对象(又有人点了这个链接、拆回来了):可以再给它写文件。"""
+    with _files_lock:
+        _removed.discard(item_id)
 
 
 def _remove(path):
@@ -751,7 +931,43 @@ def sweep():
         cleanup(item_id)
 
 
+def ended():
+    """播放停下来了(队列放完、停止、清空、离开频道):刚放完的 D 没有下一次开播来清,在这里清。"""
+    try:
+        sweep()
+    except Exception:
+        log.warning("same song: could not clean up after playback stopped", exc_info=True)
+
+
 # ---- 挂钩 ------------------------------------------------------------------------
+
+def redirect(playlist, wrapper):
+    """点的歌进队列之前(BasePlaylist 的 append / insert / extend):这个链接、或者同一个视频的别的写法,
+    在这个服务器已经并进了 O,就把这一条就地改成 O。之后不校验、不下载它,也不建 music 行;
+    点歌人、uid、分组、点歌时间不变,调用方手上的还是这个对象(聊天里说"加了"的也就是 O)。不联网。"""
+    try:
+        if getattr(wrapper, 'type', '') not in URL_TYPES or not _db_path():
+            return wrapper
+        guild_id = _guild(getattr(_session_of(playlist), 'guild_id', ''))
+        cache = var.cache
+        asked = cache.get(wrapper.id)  # 点歌时按链接建的(或者库里读来的),不联网
+        o_id = original_for(guild_id, wrapper.id, getattr(asked, 'vid', None) or vid_of(getattr(asked, 'url', '')))
+        if not o_id or o_id == wrapper.id:
+            return wrapper
+        original = cache.get_item_by_id(o_id)
+        if original is None:
+            return wrapper
+        d_id = wrapper.id
+        wrapper.id, wrapper.type, wrapper.last_item = o_id, original.type, original
+        wrapper.version, wrapper.unsaved = 0, False
+        cache.free(d_id)  # 为这次点歌建的 D 没人要了(别的队列还排着的不动)
+        log.info("same song: %s requested in %s is %s, queued that instead", util.for_log(d_id[:7]),
+                 util.for_log(guild_id or '-'), util.for_log(o_id[:7]))
+    except Exception:
+        log.warning("same song: could not check the request %s", util.for_log(getattr(wrapper, 'id', '?')),
+                    exc_info=True)
+    return wrapper
+
 
 def on_request(playlist, wrapper):
     """校验线程拿到刚点的一条(还没校验、没下载)时:在这个服务器该换成 O 的,原地换掉。
@@ -839,6 +1055,7 @@ def backfill(db):
     conn = sqlite3.connect(db.db_path, timeout=10)
     done = 0
     try:
+        names = Aliases.read(conn)
         rows = conn.execute("SELECT id, title, metadata FROM music WHERE id != 'info' "
                             "AND type IN ('url', 'url_from_playlist')").fetchall()
         for item_id, title, metadata in rows:
@@ -846,7 +1063,7 @@ def backfill(db):
                 meta = json.loads(metadata or '{}')
             except ValueError:
                 continue
-            recog = None if meta.get('recog') else stored_recog(meta, title)
+            recog = None if meta.get('recog') else stored_recog(meta, title, names)
             vid = None if meta.get('vid') else vid_of(meta.get('url'))
             if recog is None and vid is None:
                 continue

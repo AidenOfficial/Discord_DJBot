@@ -333,8 +333,14 @@ def _fetch_video_cover(item):
             big = im.convert('RGB')
             big.thumbnail((artwork.MAX_EDGE, artwork.MAX_EDGE), Image.LANCZOS)
             big.save(path + '.tmp', format='JPEG', quality=88, optimize=True)
-            os.replace(path + '.tmp', path)
-            item.version += 1  # queue rows pick up the new cover on the next poll
+            from media import same_song
+            with same_song.writing(item.id) as allowed:
+                if allowed:
+                    os.replace(path + '.tmp', path)
+                else:
+                    os.remove(path + '.tmp')  # merged and cleaned up meanwhile: leave no file without a song
+            if allowed:
+                item.version += 1  # queue rows pick up the new cover on the next poll
             return
     except Exception:
         log.debug("song name: video cover failed for %s", item.id, exc_info=True)

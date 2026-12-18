@@ -147,6 +147,8 @@ def cmd_global_ban(bot, user, text, command, parameter):
     if target:
         name = html.escape(target_name or target)
         bot.store.add_rule(GLOBAL, 'user_ban', target, created_by=_actor(text), note=name)
+        import web_auth_discord
+        web_auth_discord.forget_banned(target)
         bot.send_msg(tr("user_ban_success", user=name), text)
     if raw_url or not target:
         url, item_id = _resolve_url(bot, raw_url)

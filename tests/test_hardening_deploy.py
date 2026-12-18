@@ -129,6 +129,8 @@ def test_webui_doc_covers_public_checklist():
         assert needle in doc, needle
     assert 'GET 显示页面' not in doc
     assert '重启不掉登录' not in doc
+    # Discord 登录存在 settings 库里,重启不再要求重新登录
+    assert '重启后要重新登录' not in doc and '重启后大家要重新' not in doc
 
 
 def test_docs_put_x_scheme_behind_honor_script_name():

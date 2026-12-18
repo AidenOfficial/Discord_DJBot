@@ -186,7 +186,8 @@ def test_oauth_token_not_in_cookie(env):
 
 def test_session_needs_the_server_side_token(env):
     login(env.client)
-    env.auth._cache.clear()  # 重启
+    env.auth._cache.clear()
+    env.db.remove_option(env.auth.SAVED_SECTION, USER)   # 内存和库里都没有这个人的 token
     rv = env.client.get('/api/me')
     assert rv.status_code == 401 and rv.get_json()['error'] == 'login_required'
 

@@ -69,6 +69,10 @@ LEVELS = [
     # 歌手对上了、歌名是另一首:不确定,但不是反证
     ('shazam', 'Ji Fen Shang Xin Ji Fen Chi', '王杰', '王杰一場遊戲一場夢粵語版。', '', 254, 0, 'likely'),
     ('netease', '', '', '随便一个视频', '', 100, 0, None),
+    # 2026-12-18 staging:iTunes 上叫 "七里香" 的歌手唱的七里香。标题里的歌名证明不了歌手
+    ('itunes', '七里香', '七里香', '七里香 歌词版', 'Lyrics Channel', 299, 299, 'guess'),
+    # 视频自己的频道就是这个名字时才信
+    ('itunes', '七里香', '七里香', '七里香 歌词版', '七里香 - Topic', 299, 299, 'sure'),
 ]
 
 
@@ -78,6 +82,21 @@ class ConfidenceTest(unittest.TestCase):
             with self.subTest(title=title):
                 self.assertEqual(want, same_song.confidence(by, track, artist, title, uploader, duration, provider,
                                                             heard=by == 'shazam'))
+
+    def test_artist_named_like_the_song_needs_the_video_to_say_so(self):
+        self.assertEqual('sure', same_song.confidence('itunes', '七里香', '七里香', '七里香 歌词版', 'x', 299, 299,
+                                                      video_artist='七里香'))
+        # shown as the raw title, not as "七里香 — 七里香"
+        from media import song_name
+        item = URLItem('https://www.youtube.com/watch?v=qilixiang01')
+        item.title, item.duration = '七里香 歌词版', 299
+        with mock.patch.object(same_song, 'aliases', return_value=same_song.NO_ALIASES), \
+                mock.patch.object(artwork, 'save', return_value=''):
+            artwork._apply(item, Image.new('RGB', (10, 10)), 'album',
+                           {'title': '七里香', 'artists': ['七里香'], 'album': '', 'duration': 299,
+                            'source': 'itunes', 'ref': 'itunes:9'})
+        self.assertEqual('guess', item.recog['level'])
+        self.assertEqual('七里香 歌词版', song_name.automatic(item).label)
 
     def test_rows_without_recog_read_as_likely(self):
         self.assertEqual('likely', same_song.level_of(None))
@@ -341,6 +360,270 @@ class NotStartedTest(Base):
         self.assertIsNotNone(var.music_db.query_music_by_id(d))
 
 
+class DownloadingTest(Base):
+    """2026-12-18 staging:D 正在下载时被并了。下载停下来记了一行 ERROR、条目成了 failed,
+    D 的 music 行、封面和缓存对象要等以后某次开播才清掉。"""
+
+    class MergingYDL:
+        """yt-dlp 替身:下到一半时 Artwork 线程认出了 D(并掉它),接着进度钩子照常被调用。"""
+        merge = None
+
+        def __init__(self, opts):
+            self.opts = opts
+            self.cookiejar = mock.MagicMock()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def extract_info(self, url, download=True):
+            with open(self.opts['outtmpl'], 'wb') as fh:
+                fh.write(b'half')
+            DownloadingTest.MergingYDL.merge()
+            for hook in self.opts['progress_hooks']:
+                hook({'status': 'downloading', 'downloaded_bytes': 4, 'total_bytes': 8})
+            return {'id': 'x'}
+
+    def setUp(self):
+        super().setUp()
+        import configparser
+        import util
+        var.config = configparser.ConfigParser(interpolation=None, allow_no_value=True)
+        var.config.read(util.solve_filepath('configuration.default.ini'), encoding='utf-8')
+        var.config.set('bot', 'tmp_folder_max_size', '-1')
+        var.config.set('bot', 'download_attempts', '2')
+
+    class CompletingYDL:
+        """yt-dlp 替身:一口气下完整首,不调进度钩子(小文件就是这样,钩子来不及叫停)。"""
+        calls = 0
+
+        def __init__(self, opts):
+            self.opts = opts
+            self.cookiejar = mock.MagicMock()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def extract_info(self, url, download=True):
+            DownloadingTest.CompletingYDL.calls += 1
+            with open(self.opts['outtmpl'], 'wb') as fh:
+                fh.write(b'whole song')
+            return {'id': 'x'}
+
+    def downloading_duplicate(self):
+        """D 排在 G 的队列里等下载,下载线程已经登记(async_download 里的 downloads.begin)。"""
+        from bot import downloads
+        from bot.player import PlayerMixin
+        o = self.song('https://www.youtube.com/watch?v=PhTzPJtQ6hY', '海芋恋 萧敬腾 (歌词版)', '海芋恋', '萧敬腾', 240,
+                      owners=[(G, ALICE)])
+        d = self.song('https://www.youtube.com/watch?v=dUpLiCaTe01', '萧敬腾《海芋恋》百万豪装录音棚大声听',
+                      '海芋恋', '萧敬腾', 240)
+        item = var.cache.get_item_by_id(d)
+        os.remove(item.path)
+        item.ready = 'validated'
+        var.music_db.insert_music(item.to_dict())
+        session = self.queue(G, [d], current=0)
+        session.wait_for_ready = True
+        wrapper = self.requested(session, d)
+        player = types.SimpleNamespace(guild_id=G, playlist=session.playlist, log=item.log,
+                                       _sponsorblock_prefetch=lambda w: None, _mark_failed=PlayerMixin._mark_failed,
+                                       drop_from_queue=lambda item_id: None)
+        downloads.begin(d)
+        self.CompletingYDL.calls = 0
+        return o, d, item, session, wrapper, player
+
+    def assert_cleaned(self, o, d, item, session, logs):
+        from bot import downloads
+        self.assertEqual([], [r.getMessage() for r in logs.records if r.levelno >= 40])
+        self.assertNotEqual('failed', item.ready)
+        self.assertEqual([o], [w.id for w in session.playlist])
+        self.assertFalse(downloads.is_active(d))
+        self.assertIsNone(var.music_db.query_music_by_id(d))
+        self.assertEqual([], self.files_of(d))
+        self.assertNotIn(d, var.cache)
+        self.assertTrue(os.path.exists(os.path.join(var.tmp_folder, o)))
+
+    def test_merge_before_the_download_marks_itself_stops_it_before_any_byte(self):
+        # 2026-12-18 staging:下载线程起来了(校验中 / 排队),还没标 downloading 时并掉了 D。
+        # merge() 叫停不了也清不掉,下载照常下完,D 的曲库记录、缓存和封面一直留着
+        import media.url
+        from bot.player import PlayerMixin
+        o, d, item, session, wrapper, player = self.downloading_duplicate()
+        same_song.on_recognised(item)                       # 并发生在 _download 之前
+        self.assertIsNotNone(var.music_db.query_music_by_id(d))   # 下载线程登记着,这时还清不掉
+        with mock.patch.object(media.url.youtube_dl, 'YoutubeDL', self.CompletingYDL), \
+                mock.patch.object(artwork, 'ensure'), mock.patch.object(media.url.time, 'sleep'), \
+                self.assertLogs('bot', level='INFO') as logs:
+            self.assertFalse(PlayerMixin._download(player, wrapper))
+        self.assertEqual(0, self.CompletingYDL.calls)       # 一个字节都没下
+        self.assert_cleaned(o, d, item, session, logs)
+
+    def test_merge_right_after_the_download_finished_cleans_up_at_once(self):
+        # 下完了(downloading 已经是 False),线程还没走到 downloads.end():merge() 清不掉,
+        # 线程结束时清
+        import media.url
+        from bot.player import PlayerMixin
+        o, d, item, session, wrapper, player = self.downloading_duplicate()
+
+        def ensure(target, info=None):
+            if target is item and item.ready == 'yes':     # _download 的最后一步:音频已经就绪
+                same_song.on_recognised(item)
+        with mock.patch.object(media.url.youtube_dl, 'YoutubeDL', self.CompletingYDL), \
+                mock.patch.object(artwork, 'ensure', ensure), mock.patch.object(media.url.time, 'sleep'), \
+                self.assertLogs('bot', level='INFO') as logs:
+            self.assertTrue(PlayerMixin._download(player, wrapper))
+        self.assertEqual(1, self.CompletingYDL.calls)
+        self.assertEqual(o, same_song.merged_into(G, d))
+        self.assert_cleaned(o, d, item, session, logs)
+
+    def test_finished_download_of_an_unmerged_song_is_kept(self):
+        import media.url
+        from bot.player import PlayerMixin
+        o, d, item, session, wrapper, player = self.downloading_duplicate()
+        with mock.patch.object(media.url.youtube_dl, 'YoutubeDL', self.CompletingYDL), \
+                mock.patch.object(artwork, 'ensure'), mock.patch.object(media.url.time, 'sleep'):
+            self.assertTrue(PlayerMixin._download(player, wrapper))
+        self.assertEqual('yes', item.ready)
+        self.assertIsNotNone(var.music_db.query_music_by_id(d))
+        self.assertTrue(os.path.exists(os.path.join(var.tmp_folder, d)))
+
+    def test_merge_during_download_stops_quietly_and_cleans_up(self):
+        import media.url
+        from bot import downloads, notices
+        from bot.player import PlayerMixin
+        o = self.song('https://www.youtube.com/watch?v=PhTzPJtQ6hY', '海芋恋 萧敬腾 (歌词版)', '海芋恋', '萧敬腾', 240,
+                      owners=[(G, ALICE)])
+        d = self.song('https://www.youtube.com/watch?v=dUpLiCaTe01', '萧敬腾《海芋恋》百万豪装录音棚大声听',
+                      '海芋恋', '萧敬腾', 240)
+        item = var.cache.get_item_by_id(d)
+        os.remove(item.path)  # 还没下载
+        item.ready = 'validated'
+        var.music_db.insert_music(item.to_dict())
+        session = self.queue(G, [d], current=0)
+        session.wait_for_ready = True
+        wrapper = self.requested(session, d)
+        self.MergingYDL.merge = lambda: same_song.on_recognised(item)
+        player = types.SimpleNamespace(guild_id=G, playlist=session.playlist, log=item.log,
+                                       _sponsorblock_prefetch=lambda w: None, _mark_failed=PlayerMixin._mark_failed,
+                                       drop_from_queue=lambda item_id: None)
+        downloads.begin(d)  # async_download 登记的
+        with mock.patch.object(media.url.youtube_dl, 'YoutubeDL', self.MergingYDL), \
+                mock.patch.object(artwork, 'ensure'), mock.patch.object(media.url.time, 'sleep'), \
+                mock.patch.object(notices, 'report') as report, \
+                self.assertLogs('bot', level='INFO') as logs:
+            self.assertFalse(PlayerMixin._download(player, wrapper))
+        self.assertEqual([], [r.getMessage() for r in logs.records if r.levelno >= 40])
+        report.assert_not_called()
+        self.assertNotEqual('failed', item.ready)
+        self.assertEqual([o], [w.id for w in session.playlist])
+        # 停下来的下载一结束就清掉,不等下一次开播
+        self.assertFalse(downloads.is_active(d))
+        self.assertIsNone(var.music_db.query_music_by_id(d))
+        self.assertEqual([], self.files_of(d))
+        self.assertNotIn(d, var.cache)
+
+
+class LateWriterTest(Base):
+    """2026-12-18 staging:清理删 D 的同一秒,Lyrics 线程把 D 的歌词写了进去,留下一个没有主人的文件。"""
+
+    def cleaned(self):
+        o, d = self.original_and_duplicate()
+        session = self.queue(G, [d], current=-1)
+        self.requested(session, d)
+        item = var.cache.get_item_by_id(d)
+        same_song.on_recognised(item)
+        self.assertIsNone(var.music_db.query_music_by_id(d))
+        return d, item
+
+    def test_writers_after_the_cleanup_write_nothing(self):
+        d, item = self.cleaned()
+        lyrics.save(d, {'status': 'none', 'lines': []})
+        artwork.save(d, Image.new('RGB', (10, 10)))
+        from media import song_name
+        with mock.patch.object(artwork, '_video_thumbnail_urls', return_value=['https://i.example/x.jpg']), \
+                mock.patch.object(artwork, '_fetch_image', return_value=Image.new('RGB', (10, 10))):
+            song_name._fetch_video_cover(item)
+        self.assertEqual([], self.files_of(d))
+        self.assertIsNone(song_name.video_cover(d))
+        self.assertEqual([], [n for n in os.listdir(artwork.folder()) if n.startswith(d)])
+        self.assertEqual([], [n for n in os.listdir(lyrics.folder()) if n.startswith(d)])
+
+    def test_a_writer_already_writing_finishes_before_the_cleanup(self):
+        import threading
+        o, d = self.original_and_duplicate()
+        os.remove(lyrics.path_for(d))
+        session = self.queue(G, [d], current=-1)
+        self.requested(session, d)
+        replacing, go = threading.Event(), threading.Event()
+        real_replace = os.replace
+
+        def slow_replace(src, dst):
+            if dst.endswith('.json'):
+                replacing.set()
+                go.wait(5)
+            real_replace(src, dst)
+
+        with mock.patch.object(lyrics.os, 'replace', slow_replace):
+            writer = threading.Thread(target=lyrics.save, args=(d, {'status': 'none', 'lines': []}))
+            writer.start()
+            self.assertTrue(replacing.wait(5))  # the Lyrics thread is about to put the file in place
+            merger = threading.Thread(target=same_song.on_recognised, args=(var.cache.get_item_by_id(d),))
+            merger.start()
+            merger.join(0.3)
+            go.set()
+            writer.join(5)
+            merger.join(5)
+        self.assertEqual(o, same_song.merged_into(G, d))
+        self.assertIsNone(var.music_db.query_music_by_id(d))
+        self.assertEqual([], self.files_of(d))
+
+    def test_a_new_request_of_the_link_may_write_again(self):
+        d, item = self.cleaned()
+        again = URLItem(item.url)  # another server asks for the same video later: a new life of the id
+        lyrics.save(again.id, {'status': 'none', 'lines': []})
+        self.assertTrue(os.path.exists(lyrics.path_for(d)))
+
+
+class EndedTest(Base):
+    """D 是队列里最后一首:放完之后没有下一次开播,以前要等下一次开播才清掉。"""
+
+    def merged_while_last(self):
+        o, d = self.original_and_duplicate()
+        session = self.queue(G, [d], current=0, cls=OneshotPlaylist)
+        self.play(session, self.requested(session, d))
+        same_song.on_recognised(var.cache.get_item_by_id(d))
+        self.assertIsNotNone(var.music_db.query_music_by_id(d))  # 还在放
+        return d, session
+
+    def test_cleaned_up_when_the_queue_runs_out(self):
+        from bot.player import PlayerMixin
+        d, session = self.merged_while_last()
+        player = types.SimpleNamespace(playlist=session.playlist, song_start_at=0, playhead=0)
+        self.assertIs(False, PlayerMixin._advance(player))
+        self.assertIsNone(var.music_db.query_music_by_id(d))
+        self.assertEqual([], self.files_of(d))
+
+    def test_cleaned_up_when_the_queue_is_cleared(self):
+        from bot.player import PlayerMixin
+        d, session = self.merged_while_last()
+        player = types.SimpleNamespace(playlist=session.playlist, interrupt=lambda: None, log=mock.Mock())
+        PlayerMixin.clear(player)
+        self.assertIsNone(var.music_db.query_music_by_id(d))
+
+    def test_cleaned_up_when_the_bot_stops(self):
+        from bot.player import PlayerMixin
+        d, session = self.merged_while_last()
+        session.playlist.next()  # 放完了,队列空了;接着有人按了停止
+        player = types.SimpleNamespace(playlist=session.playlist, interrupt=lambda: None, log=mock.Mock())
+        PlayerMixin.stop(player)
+        self.assertIsNone(var.music_db.query_music_by_id(d))
+
+
 class PlayingTest(Base):
     @staticmethod
     def web_queue(session):
@@ -532,6 +815,56 @@ class RequestTest(Base):
         self.assertEqual(0, same_song.merged_count(G, ['x'])['x'])
 
 
+class RequestTimeTest(Base):
+    """2026-12-18 staging:并掉的 D 又被点了。原链接整首重新下载、之后才并;youtu.be / &t= 的写法是新的 id,
+    认完歌约 4 秒后才并。合约 2.5:点的时候就换成 O,不校验、不下载、不建 music 行。"""
+
+    D_URL = 'https://www.youtube.com/watch?v=dUpLiCaTe01'
+
+    def merged_and_cleaned(self):
+        o = self.song('https://www.youtube.com/watch?v=PhTzPJtQ6hY', '海芋恋 萧敬腾 (歌词版)', '海芋恋', '萧敬腾', 240,
+                      owners=[(G, ALICE)])
+        d = self.song(self.D_URL, '萧敬腾《海芋恋》百万豪装录音棚大声听', '海芋恋', '萧敬腾', 240)
+        session = self.queue(G, [d], current=-1)
+        self.requested(session, d)
+        same_song.on_recognised(var.cache.get_item_by_id(d))
+        self.assertIsNone(var.music_db.query_music_by_id(d))
+        self.queues.clear()
+        return o, d
+
+    def test_requests_of_a_merged_video_get_the_original_at_once(self):
+        from media.cache import get_cached_wrapper_from_scrap
+        o, d = self.merged_and_cleaned()
+        session = self.queue(G, [], current=-1)
+        links = [self.D_URL, 'https://youtu.be/dUpLiCaTe01', 'https://youtu.be/dUpLiCaTe01?t=30',
+                 'https://www.youtube.com/watch?v=dUpLiCaTe01&t=42s']
+        with mock.patch.object(type(session.playlist), 'async_validate') as validate, \
+                mock.patch.object(URLItem, 'validate', side_effect=AssertionError('no validation of D')), \
+                mock.patch.object(URLItem, 'prepare', side_effect=AssertionError('no download of D')):
+            for url in links:
+                wrapper = get_cached_wrapper_from_scrap(type='url', url=url, user=BOB)
+                uid_before = wrapper.uid
+                got = session.playlist.append(wrapper)
+                self.assertEqual((o, uid_before, 'Bob'), (got.id, got.uid, str(got.user)), url)
+                self.assertEqual('海芋恋 萧敬腾 (歌词版)', got.format_title())
+                self.assertIsNone(var.music_db.query_music_by_id(uid(url)), url)
+                self.assertNotIn(uid(url), var.cache, url)
+            # the other ways in: next in line, and a whole list at once
+            session.playlist.insert(0, get_cached_wrapper_from_scrap(type='url', url=links[1], user=BOB))
+            session.playlist.extend([get_cached_wrapper_from_scrap(type='url', url=links[2], user=BOB)])
+        self.assertEqual([o] * 6, [w.id for w in session.playlist])
+        self.assertEqual([o] * 6, [w.id for w in session.playlist.pending_items])
+        self.assertTrue(validate.called)
+
+    def test_other_servers_still_get_the_video_they_asked_for(self):
+        from media.cache import get_cached_wrapper_from_scrap
+        o, d = self.merged_and_cleaned()
+        session = self.queue(H, [], current=-1)
+        with mock.patch.object(type(session.playlist), 'async_validate'):
+            got = session.playlist.append(get_cached_wrapper_from_scrap(type='url', url=self.D_URL, user=BOB))
+        self.assertEqual(d, got.id)
+
+
 class SplitTest(Base):
     def merged_while_playing(self):
         o, d = self.original_and_duplicate()
@@ -617,11 +950,127 @@ class RecogWrittenTest(Base):
         with mock.patch.object(artwork, '_get_json', return_value={'result': {'songs': [{'name': 'Lemon', 'id': 9}]}}):
             self.assertEqual('netease:9', artwork.search_netease('Lemon')[0]['ref'])
 
+    # 2026-12-18 staging: O finished playing (one-shot took it out of the queue and the cache) before
+    # its Shazam answer came back; "shazam matched" was logged but the row kept no recog, so a later
+    # video of the same song never merged into it
+    HEARD = {'title': '海芋恋', 'artists': ['萧敬腾'], 'album': '', 'duration': 0, 'image': None,
+             'source': 'shazam', 'ref': 'shazam:186016'}
+
+    def waiting_for_shazam(self):
+        o = self.song('https://www.youtube.com/watch?v=PhTzPJtQ6hY', '海芋恋 萧敬腾 (歌词版)', '', '', 240,
+                      recog=None, owners=[(G, ALICE)])
+        item = var.cache.get_item_by_id(o)
+        item.shazam = 'pending'
+        var.music_db.insert_music(item.to_dict())
+        return item
+
+    @staticmethod
+    def artwork_thread(item, stored=False):
+        """What artwork._run does once resolve() is through (no network: Shazam and the catalogs are stubbed)."""
+        with mock.patch.object(recognize, 'shazam', return_value=dict(RecogWrittenTest.HEARD)), \
+                mock.patch.object(artwork, 'find_album', return_value=None):
+            artwork.resolve(item)
+        if stored:
+            artwork._save_stored(item)
+        else:
+            artwork._persist(item)
+            same_song.on_recognised(item)
+
+    def test_recognition_after_the_song_left_the_cache_is_stored(self):
+        item = self.waiting_for_shazam()
+        var.cache.free(item.id)  # played to the end in one-shot mode: out of the queue and the cache
+        self.artwork_thread(item)
+        row = var.music_db.query_music_by_id(item.id)
+        self.assertEqual(('海芋恋', '萧敬腾', 'done'), (row['track'], row['artist'], row['shazam']))
+        self.assertEqual({'by': 'shazam', 'level': 'sure', 'ref': 'shazam:186016'}, row['recog'])
+        # so the next video of the same song merges into it
+        d = self.song('https://www.bilibili.com/video/av115942575112231', '萧敬腾《海芋恋》百万豪装录音棚大声听',
+                      '海芋恋', '萧敬腾', 240)
+        session = self.queue(G, [d], current=-1)
+        self.requested(session, d, BOB)
+        same_song.on_recognised(var.cache.get_item_by_id(d))
+        self.assertEqual(item.id, same_song.merged_into(G, d))
+
+    def test_recognition_reaches_the_object_that_replaced_it(self):
+        item = self.waiting_for_shazam()
+        var.cache.free(item.id)
+        newer = var.cache.get_item_by_id(item.id)  # requested again meanwhile: a fresh object from the row
+        self.assertIsNot(item, newer)
+        self.artwork_thread(item)
+        self.assertEqual(('海芋恋', 'sure'), (newer.track, newer.recog['level']))
+        var.cache.save_item(newer)  # its own next save must not write the old fields back
+        self.assertEqual('sure', var.music_db.query_music_by_id(item.id)['recog']['level'])
+
+    def test_recognition_of_a_removed_row_is_not_written_back(self):
+        item = self.waiting_for_shazam()
+        var.cache.free(item.id)
+        var.music_db.delete_music(Condition().and_equal('id', item.id))
+        self.artwork_thread(item)
+        self.assertIsNone(var.music_db.query_music_by_id(item.id))
+
+    def test_stored_pass_result_is_stored_while_the_song_is_in_use(self):
+        item = self.waiting_for_shazam()
+        var.cache.free(item.id)
+        stored = artwork.dict_to_item(var.music_db.query_music_by_id(item.id))  # what recognise_stored works on
+        in_use = var.cache.get_item_by_id(item.id)  # somebody queued it meanwhile
+        self.artwork_thread(stored, stored=True)
+        self.assertEqual({'by': 'shazam', 'level': 'sure', 'ref': 'shazam:186016'},
+                         var.music_db.query_music_by_id(item.id)['recog'])
+        self.assertEqual('sure', in_use.recog['level'])
+
     def test_forgetting_another_version_forgets_the_rating(self):
         item = self.item('陶喆 - 天天')
         item.track, item.recog = '天天 (Live)', {'by': 'netease', 'level': 'guess', 'ref': None}
         self.assertTrue(artwork._forget_version(item))
         self.assertIsNone(item.recog)
+
+
+# ---- 同一位歌手的别的写法 --------------------------------------------------------
+
+class AliasTest(Base):
+    """2026-12-18 staging:"反方向的钟 周杰伦 (歌词版)" 被 iTunes 认成 Jay Chou 唱的,标题写的是周杰伦:
+    只到 likely,没有并;可歌手架早就把周杰伦和 Jay Chou 分在一组了。"""
+
+    def setUp(self):
+        super().setUp()
+        conn = sqlite3.connect(var.music_db.db_path)
+        with conn:
+            # 和 media/artists.group_names 存的一样:key 是 artist_rules.artist_key,组是最常见的写法
+            conn.executemany("INSERT INTO artist_alias (key, grp) VALUES (?, ?)",
+                             [('周杰伦', '周杰伦'), ('jaychou', '周杰伦'), ('林俊杰', '林俊杰'), ('jjlin', '林俊杰')])
+            conn.executemany("INSERT INTO music_artist (item_id, position, key, name) VALUES (?, 0, ?, ?)",
+                             [('x1', '周杰伦', '周杰伦'), ('x2', '林俊杰', '林俊杰')])
+            conn.executemany("INSERT INTO artist_lookup (key, name, found, label, checked_at) VALUES (?, ?, ?, 0, 1)",
+                             [('周杰伦', '周杰伦', json.dumps([['周杰倫', 'Jay Chou']])),
+                              ('林俊杰', '林俊杰', json.dumps([['林俊傑', 'JJ Lin']]))])
+        conn.close()
+
+    @staticmethod
+    def rated(title, track, artist):
+        item = URLItem('https://www.youtube.com/watch?v=' + hashlib.md5(title.encode()).hexdigest()[:11])
+        item.title, item.duration, item.track, item.artist = title, 258, track, artist
+        return same_song.recog_for(item, 'itunes', 'itunes:1', 258)['level']
+
+    def test_the_artist_in_the_title_under_another_spelling_is_sure(self):
+        self.assertEqual('sure', self.rated('反方向的钟 周杰伦 (歌词版)', '反方向的钟', 'Jay Chou'))
+        self.assertEqual('sure', self.rated('Jay Chou - 晴天', '晴天', '周杰倫'))
+
+    def test_another_artist_stays_another_artist(self):
+        self.assertEqual('likely', self.rated('江南 林俊杰', '江南', 'Jay Chou'))
+        names = same_song.aliases()
+        self.assertTrue(same_song.artists_match('Jay Chou', '周杰伦', names))
+        self.assertFalse(same_song.artists_match('Jay Chou', '林俊杰', names))
+        self.assertFalse(same_song.artists_match('JJ Lin', '周杰倫', names))
+
+    def test_spellings_merge_a_new_video(self):
+        o = self.song('https://www.youtube.com/watch?v=HxRALvwsGcQ', '周杰倫 Jay Chou【反方向的鐘】Official MV',
+                      '反方向的钟', '周杰伦', 258, owners=[(G, ALICE)])
+        d = self.song('https://www.bilibili.com/video/BV1fx411N7bU', '反方向的钟 周杰伦 (歌词版)', '反方向的钟', 'Jay Chou',
+                      258, recog={'by': 'itunes', 'level': 'sure', 'ref': 'itunes:1'})
+        session = self.queue(G, [d], current=-1)
+        self.requested(session, d, BOB)
+        same_song.on_recognised(var.cache.get_item_by_id(d))
+        self.assertEqual(o, same_song.merged_into(G, d))
 
 
 # ---- 旧记录、迁移、只读列表 -------------------------------------------------------
@@ -696,6 +1145,40 @@ class MigrationTest(unittest.TestCase):
             self.assertEqual([(uid('x'), None)], conn.execute("SELECT item_id, via_id FROM play_history").fetchall())
         finally:
             conn.close()
+
+    def test_database_of_the_first_release_gets_vid_on_merged_rows(self):
+        """20e38e5 (the first de-dupe release) had music_same without vid: rows it merged are found by video too."""
+        conn = sqlite3.connect(self.path)
+        with conn:
+            conn.execute("CREATE TABLE music_same (guild_id TEXT NOT NULL, item_id TEXT NOT NULL, same_as TEXT NOT NULL, "
+                         "state TEXT NOT NULL, basis TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', "
+                         "snapshot TEXT, requester TEXT, requester_id TEXT, asked_at REAL, decided_at REAL NOT NULL, "
+                         "decided_by TEXT NOT NULL DEFAULT '', PRIMARY KEY (guild_id, item_id))")
+            conn.execute("CREATE INDEX idx_music_same_original ON music_same (guild_id, same_as)")
+            conn.execute("ALTER TABLE play_history ADD COLUMN via_id TEXT")
+            rows = [(G, uid('https://youtu.be/dUpLiCaTe01?t=3'), 'o' * 32, 'merged', 'vid', 'https://youtu.be/dUpLiCaTe01?t=3',
+                     '{"music": null}'),
+                    (G, uid('https://example.com/x'), 'o' * 32, 'merged', 'name', 'https://example.com/x',
+                     json.dumps({'music': {'vid': 'soundcloud:123'}})),
+                    (H, uid('https://example.com/y'), 'o' * 32, 'split', 'name', 'https://example.com/y', None)]
+            conn.executemany("INSERT INTO music_same (guild_id, item_id, same_as, state, basis, url, snapshot, decided_at) "
+                             "VALUES (?, ?, ?, ?, ?, ?, ?, 1)", rows)
+        conn.close()
+        self.migrate()
+        first = self.dump()
+        self.migrate()
+        self.assertEqual(first, self.dump())
+        conn = sqlite3.connect(self.path)
+        try:
+            self.assertEqual([('youtube:dUpLiCaTe01',), ('soundcloud:123',), ('',)],
+                             conn.execute("SELECT vid FROM music_same ORDER BY rowid").fetchall())
+            self.assertIn('idx_music_same_vid', [r[0] for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='index'")])
+            self.assertEqual(3, conn.execute("SELECT COUNT(*) FROM music_same").fetchone()[0])
+        finally:
+            conn.close()
+        self.assertEqual('o' * 32, same_song.original_for(G, uid('https://www.youtube.com/watch?v=dUpLiCaTe01'),
+                                                          'youtube:dUpLiCaTe01'))
 
     def test_play_history_created_later_gets_via_id(self):
         os.remove(self.path)

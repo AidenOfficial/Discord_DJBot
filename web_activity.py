@@ -130,7 +130,9 @@ def revoke(jti, expires_at):
 
 
 def revoke_user(discord_id):
-    """作废这个 Discord 账号到现在为止签发的所有 Activity 令牌。"""
+    """作废这个 Discord 账号到现在为止签发的所有 Activity 令牌,连同服务端存的 Discord 登录
+    (不然他的网页会话还拿着同一份 token 接着用)。"""
+    web_auth_discord.forget(discord_id)
     now = time.time()
     with _revoked_lock:
         table = _revocations()
@@ -512,7 +514,7 @@ def create_blueprint(requires_auth):
                 return web_security.too_many(wait)
             guilds = web_auth_discord.fetch_guilds(token['access_token'])
         except web_auth_discord.DiscordError as e:
-            log.warning("web: Activity login failed: %s", e)
+            log.warning("web: Activity login failed: %s", _for_log(e))
             if e.status in (400, 401):
                 _failed()
                 return _error('discord_auth_failed', 401)

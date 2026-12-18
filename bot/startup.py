@@ -260,6 +260,9 @@ def main():
     # Web 用户(Access 邮箱 → 别名)与个人歌单。放 settings 库:它总在磁盘上,
     # 而 save_music_library=False 时 music_db 是 :memory:。
     var.user_db = UserDatabase(var.settings_db_path)
+    # 很久没用的 Discord 网页登录(Cookie 早过期了)不留着 token;Web 界面关着时也要清
+    import web_auth_discord
+    web_auth_discord.purge_saved()
 
     var.music_folder = util.solve_filepath(var.config.get('bot', 'music_folder'))
     if not var.music_folder.endswith(os.sep):

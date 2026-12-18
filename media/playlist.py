@@ -114,6 +114,7 @@ class BasePlaylist(list):
         return len(self)
 
     def append(self, item: CachedItemWrapper):
+        same_song.redirect(self, item)  # 这里并过的视频:点的时候就换成原来那首,不校验、不下载
         with self.playlist_lock:
             self.check_room(1)
             self.version += 1
@@ -125,6 +126,7 @@ class BasePlaylist(list):
         return item
 
     def insert(self, index, item):
+        same_song.redirect(self, item)
         with self.playlist_lock:
             self.check_room(1)
             self.version += 1
@@ -146,6 +148,8 @@ class BasePlaylist(list):
 
     def extend(self, items):
         items = list(items)
+        for item in items:
+            same_song.redirect(self, item)
         with self.playlist_lock:
             self.check_room(len(items))
             self.version += 1

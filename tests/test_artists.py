@@ -757,19 +757,20 @@ class ReadingsTest(Base):
 
 
 class RecogniseStoredTest(Base):
-    def test_an_item_in_use_is_left_to_the_normal_flow(self):
+    def test_an_item_in_use_gets_the_result_too(self):
         self.add('a', 'bliss', artwork='video', artwork_done=False)
         item = var.cache.get_item_by_id('a')
         self.assertFalse(artwork.recognise_stored(var.music_db, 'a', 1))
-        # 排队期间被点了:不覆盖正在用的那个
-        stale = wl.FakeCache()
-        with mock.patch.object(var, 'cache', stale):
-            copy = stale.get_item_by_id('a')
-        copy.artist = 'Stale'
+        # 补认歌期间被点了:认出来的照样进库(以前被丢掉,之后同一首的别的视频就并不进来),
+        # 正在用的那个对象也带上,它存库时不会盖回去;没走完的它再自己走一遍
+        other = wl.FakeCache()
+        with mock.patch.object(var, 'cache', other):
+            copy = other.get_item_by_id('a')
+        copy.artist = 'Found'
         with mock.patch.object(artwork, 'ensure') as ensure:
             artwork._save_stored(copy)
         ensure.assert_called_once_with(item)
-        self.assertFalse(var.music_db.query_music_by_id('a').get('artist'))
+        self.assertEqual(('Found', 'Found'), (var.music_db.query_music_by_id('a').get('artist'), item.artist))
 
     def test_another_version_in_use_goes_through_the_normal_flow(self):
         self.add('a', '天天', artist='陶喆', track='天天 (Live)', album='Soul Power', shazam='done')
