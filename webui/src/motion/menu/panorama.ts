@@ -189,4 +189,4 @@ function swap(s: Scene, { old, picked }: Change) {
   comeIn(s, 60)
 }
 
-export default { spot, open, close, swap } satisfies Variant
+export default { spot, open, close, swap, pressed: pulse } satisfies Variant

@@ -108,6 +108,8 @@ function turnAway(s: Scene, picked: Row | null) {
 /** 点到了:那一行从合页那边亮过去 */
 function tap(s: Scene, r: Row) {
   const e = s.deco('a-tap')
+  // 等服务器回话时已经亮过了
+  if (s.has(e)?.busy) return
   const b = rectOf(r.el)
   e.style.cssText = `left:${b.x - s.rect.x}px;top:${b.y - s.rect.y}px;width:${b.w}px;height:${b.h}px`
   const p = s.piece(e, (q) => ({
@@ -141,4 +143,6 @@ function swap(s: Scene, { from, old, picked }: Change) {
   seen.forEach((r, i) => rowOf(s, r, i).to(1, { ms: 300, ease: IN, delay: 70 + step * i }))
 }
 
-export default { open, close, swap } satisfies Variant
+function pressed(s: Scene, row: Row) { tap(s, row) }
+
+export default { open, close, swap, pressed } satisfies Variant

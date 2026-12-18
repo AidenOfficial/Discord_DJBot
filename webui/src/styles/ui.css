@@ -151,6 +151,35 @@
   .mi.danger { color: var(--danger); }
   .menu-form { display: flex; gap: 6px; }
   .menu-form .inp { flex: 1; min-width: 0; }
+  /* 有说明文字的一页、带标签的表单:宽度固定,换内容时按钮不挪地方;名字再长也只在里面折行或省略 */
+  .menu-page, .menu-fields { width: min(316px, calc(100vw - 28px)); }
+  /* 出错的那一行加在离按钮远的一头:菜单往上开时长高是往上长,错误放在按钮上面,
+     刚点的那一行才留在指针底下(读屏顺序不变,还是在最后) */
+  .menu-page { display: flex; flex-direction: column; }
+  .menu[data-up] .menu-page > [data-kind="oops"] { order: 1; }
+  .menu[data-up] .menu-page > [role="menu"] { order: 2; }
+  .menu-about { margin-bottom: 4px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+  .mi-line .mi-in { display: block; min-height: 0; padding: 5px 12px; }
+  /* 说明文字点不了:指针停在上面也不亮,免得像个按钮 */
+  .mi-line:hover > .mi-in { background: none; }
+  .mi-line .mi-in > span { display: grid; gap: 1px; width: auto; white-space: normal; text-align: start; }
+  .mi-line b { font-weight: 500; overflow-wrap: anywhere; }
+  .mi-line small { color: var(--soft); font-size: .75rem; }
+  .mi-line[data-kind="head"] .mi-in { padding-block: 8px 6px; }
+  .mi-line[data-kind="head"] b { overflow: hidden; font-size: 1.0625rem; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+  .mi-line[data-kind="head"] .mi-sub { min-height: 1.4em; overflow: hidden; font-size: .8125rem; text-overflow: ellipsis; white-space: nowrap; }
+  .mi-line[data-kind="info"] b { display: -webkit-box; overflow: hidden; font-size: .875rem; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+  .mi-line[data-kind="note"] b { color: var(--soft); font-size: .8125rem; font-weight: 400; text-wrap: pretty; }
+  .mi-line[data-kind="done"] .mi-in { min-height: 44px; align-content: center; }
+  .mi-line[data-kind="done"] b { overflow: hidden; color: var(--soft); text-overflow: ellipsis; white-space: nowrap; }
+  .mi-line[data-kind="oops"] b { color: var(--danger); font-size: .875rem; }
+  .menu-fields { flex-direction: column; gap: 10px; padding: 6px; }
+  .mf { display: grid; gap: 5px; }
+  .mf label { color: var(--soft); font-size: .8125rem; font-weight: 600; }
+  .mf .inp { width: 100%; }
+  .mf .inp[aria-invalid] { box-shadow: inset 0 0 0 2px var(--danger); }
+  .mf-oops { color: var(--danger); font-size: .8125rem; }
+  .mf-acts { display: flex; justify-content: flex-end; gap: 6px; margin-top: 2px; }
   /* 暂时由飞出去的那一份代替 */
   [data-menu-out] { opacity: 0 !important; }
 

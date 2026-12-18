@@ -453,7 +453,70 @@ export interface LibraryItem {
   requester_avatar: string | null
   /** 那次是什么时候点的,unix 秒;和 requester 一起有、一起没有 */
   asked_at: number | null
+  /** 这个服务器看到的歌名,和 title(视频原标题)一样时是 '';规则同 CurrentItem.track */
+  track: string
+  /** 有几个别的视频认成了这首、合并进来 */
+  merged: number
 }
+
+// ---- 歌名不对:认出来的、原标题、这个服务器里改过的 ----
+
+export interface SongName {
+  id: string
+  /** 这个服务器里显示的 */
+  shown: { title: string; artist: string }
+  raw_title: string
+  /** 认歌认出来的;level guess 不会拿来显示 */
+  recognised: { title: string; artist: string; by: string; level: 'sure' | 'likely' | 'guess' } | null
+  /** raw:说了"不是这首",显示原标题;manual:自己写的。by 是改的人 */
+  fix: { kind: 'raw' | 'manual'; title: string; artist: string; by: string; at: number } | null
+  /** 这个视频被认成了曲库里的另一首(正在放、排着的时候才有) */
+  same_as: { id: string; name: string } | null
+  /** 认成这首、合并进来的视频 */
+  merged: { id: string; raw_title: string; since: number }[]
+  can_edit: boolean
+  limits: { title: number; artist: number }
+}
+
+export type SongNameAction =
+  | { action: 'raw' | 'undo' }
+  | { action: 'manual'; title: string; artist: string }
+  | { action: 'split'; other?: string }
+
+/** 服务器说不行的时候:error 是它给的代码,其余字段看是哪一种 */
+export interface SongNameProblem {
+  error?: string
+  field?: 'title' | 'artist'
+  reason?: 'empty' | 'too_long' | 'not_text'
+  /** 秒 */
+  retry_after?: number
+}
+export class SongNameError extends Error {
+  readonly status: number
+  readonly problem: SongNameProblem
+  constructor(status: number, problem: SongNameProblem) {
+    super(`song name -> ${status} ${problem.error ?? ''}`)
+    this.status = status
+    this.problem = problem
+  }
+}
+
+async function nameCall<T>(id: string, body?: SongNameAction, headers: Record<string, string> = {}): Promise<T> {
+  const rv = await apiFetch(`${BASE}/api/library/${encodeURIComponent(id)}/name`, {
+    method: body ? 'POST' : 'GET',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...headers },
+    body: body && JSON.stringify(body),
+  })
+  if (rv.ok) return rv.json()
+  const problem: SongNameProblem = await rv.json().catch(() => ({}))
+  problem.retry_after ??= Number(rv.headers.get('Retry-After')) || undefined
+  throw new SongNameError(rv.status, problem)
+}
+
+export const fetchSongName = (id: string) => nameCall<SongName>(id)
+/** 改完 status 是整个播放状态(和 POST /api/controls 一样,按 X-DJ-Queue 带不带队列) */
+export const postSongName = (id: string, body: SongNameAction, queueTag: string) =>
+  nameCall<{ name: SongName; status: BotStatus }>(id, body, queueHeader(queueTag))
 
 export interface LibraryInfo {
   dirs: string[]

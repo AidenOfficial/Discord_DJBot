@@ -394,6 +394,8 @@ export interface Variant {
   close(s: Scene, how: Outcome): void | Promise<void>
   /** 换成另一组内容。后面可能马上就是 close(),也可能马上就是 open() */
   swap(s: Scene, c: Change): void
+  /** 点下去了,下一页要等服务器回话:先给个回应 */
+  pressed?(s: Scene, row: Row): void
 }
 
 const PAD = 8
@@ -427,7 +429,8 @@ export class Scene {
   /** 内容是输入框时 */
   form: HTMLElement | null = null
   state: 'open' | 'leaving' | 'gone' = 'open'
-  items: () => MenuItem[] = () => []
+  /** 和 .mi 一一对应;只给人看的那几行是 null */
+  items: () => (MenuItem | null)[] = () => []
   private pieces = new Map<HTMLElement, Piece>()
   private undo = new Set<() => void>()
   private over_ = false
@@ -558,8 +561,13 @@ export class Scene {
       el.toggleAttribute('data-scroll', h > tall + .5)
     } else {
       const a = this.anchor.rect
-      const below = innerHeight - a.y - a.h - GAP - PAD
-      const above = a.y - GAP - PAD
+      // 手机上弹出键盘时只有看得见的那一块算数,不然输入框会被键盘盖住
+      const vv = visualViewport
+      const bottom = vv ? Math.min(innerHeight, vv.offsetTop + vv.height) : innerHeight
+      const below = bottom - a.y - a.h - GAP - PAD
+      // 按钮本身被键盘盖住了:菜单贴着键盘上沿
+      const top = Math.min(a.y, bottom)
+      const above = top - GAP - PAD
       if (keepSide) {
         // 换内容时尽量留在原来那一边,放不下就在里面滚
         const need = Math.min(h, 260)
@@ -569,7 +577,7 @@ export class Scene {
       const tall = Math.min(h, room)
       this.start = a.x + a.w - w < PAD
       const x = clamp(this.start ? a.x : a.x + a.w - w, PAD, Math.max(PAD, innerWidth - w - PAD))
-      const y = this.up ? a.y - GAP - tall : a.y + a.h + GAP
+      const y = this.up ? top - GAP - tall : a.y + a.h + GAP
       el.style.cssText = `left:${Math.round(x)}px;top:${Math.round(y)}px;width:${Math.ceil(w)}px;height:${tall}px`
       el.toggleAttribute('data-scroll', h > room + .5)
     }
@@ -608,6 +616,9 @@ export class Scene {
   }
   open() {
     if (!still()) this.run(() => this.variant.open(this))
+  }
+  pressed(row: Row) {
+    if (!still()) this.run(() => this.variant.pressed?.(this, row))
   }
   leave(how: Outcome) {
     if (this.state !== 'open') return
@@ -703,7 +714,7 @@ export class Scene {
   }
 }
 
-function rowsIn(list: HTMLElement, items: MenuItem[]): Row[] {
+function rowsIn(list: HTMLElement, items: (MenuItem | null)[]): Row[] {
   return [...list.querySelectorAll<HTMLElement>('.mi')].map((el, index) => {
     const inner = el.firstElementChild as HTMLElement
     return {

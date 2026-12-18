@@ -6,6 +6,7 @@ import { stopAutopilot } from './useAutopilot'
 import { openMenu, type MenuItem } from './useMenu'
 import { songTitle } from './useNow'
 import { useSongMenu } from './useSongMenu'
+import { useSongName } from './useSongName'
 import { editQueue, moveInQueue, queue, status } from './useStatus'
 import { toast } from './useToast'
 
@@ -61,6 +62,7 @@ async function removeGroup(group: QueueGroup) {
 
 export function useQueueMenus() {
   const { songItems, addItem } = useSongMenu()
+  const { nameItem } = useSongName()
 
   function entryItems(uid: string): MenuItem[] {
     const list = ordered.value
@@ -81,6 +83,8 @@ export function useQueueMenus() {
     const id = entry.item.id
     items.push(
       ...songItems(id, { source: 'library', item_id: id }, i ? { source: 'queue', index: entry.index } : { source: 'current' }),
+      // 改完的名字跟着返回的状态回到队列,不用另外刷新
+      nameItem(id),
       { label: t('common.remove'), icon: 'xmark', danger: true, run: () => { void act(uid, 'remove') } },
     )
     return items
