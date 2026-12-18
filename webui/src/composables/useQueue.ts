@@ -2,6 +2,7 @@
 import { computed, nextTick } from 'vue'
 import type { QueueGroup, QueueItem } from '../api'
 import { t } from '../i18n'
+import { stopAutopilot } from './useAutopilot'
 import { openMenu, type MenuItem } from './useMenu'
 import { songTitle } from './useNow'
 import { useSongMenu } from './useSongMenu'
@@ -92,6 +93,11 @@ export function useQueueMenus() {
     openGroupMenu: (e: MouseEvent, group: QueueGroup, first: string) => openMenu(e, [
       { label: t('queue.groupPlay'), icon: 'play', run: () => { void act(first, 'play') } },
       { label: t('queue.groupRemove'), icon: 'xmark', danger: true, run: () => { void removeGroup(group) } },
+    ]),
+    /** Auto Autopilot 挑的那一组:拿掉它们又会补上,所以这里是关掉 Autopilot(还没放的一起拿掉) */
+    openVibeMenu: (e: MouseEvent, first: string) => openMenu(e, [
+      { label: t('queue.groupPlay'), icon: 'play', run: () => { void act(first, 'play') } },
+      { label: t('ap.offLabel'), icon: 'xmark', danger: true, run: () => { void stopAutopilot() } },
     ]),
     /** 整个队列:存成歌单、清空 */
     openQueueMenu: (e: MouseEvent) => openMenu(e, [

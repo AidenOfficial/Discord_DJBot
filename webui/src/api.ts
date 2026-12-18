@@ -108,6 +108,43 @@ export interface BotStatus {
   /** 队列变了它就变;请求时带上手里这份的(X-DJ-Queue),不一样时响应里才有 queue */
   queue_tag: string
   queue?: { items: QueueItem[]; history: QueueItem[] }
+  /** 旧版后端没有这一项 */
+  autopilot?: Autopilot
+}
+
+/** Auto Autopilot 的那一句话。picking = 还在挑、新歌还没排进来;stuck = 挑不出来,原因在 error */
+export interface Vibe {
+  prompt: string
+  by: string
+  by_avatar: string | null
+  /** unix 秒 */
+  since: number
+  state: 'picking' | 'playing' | 'stuck'
+  error: 'limit' | 'nothing' | 'unavailable' | null
+  /** error 是 limit 时:还要等几秒 */
+  retry_after?: number | null
+}
+
+/** on = 播放模式是 autoplay。ai = off:没配 Claude,只能用不带话的 Autopilot */
+export interface Autopilot {
+  on: boolean
+  ai: 'ready' | 'off'
+  vibe: Vibe | null
+  /** 这个服务器最近说过的话,新的在前,最多 5 条 */
+  recent: string[]
+}
+
+/** 带错误代码的失败(后端回的 {"error": ..., "retry_after": ...}) */
+export class ApiError extends Error {
+  readonly status: number
+  readonly code: string
+  readonly retryAfter: number | null
+  constructor(status: number, code: string, retryAfter: number | null) {
+    super(`${status} ${code}`)
+    this.status = status
+    this.code = code
+    this.retryAfter = retryAfter
+  }
 }
 
 // The app is mounted at /app/ (dev server included, via Vite `base`), so
@@ -177,6 +214,20 @@ export type QueueAction =
 
 export const postQueue = (body: QueueAction, queueTag: string) =>
   postJson<BotStatus>('/api/queue', body, queueHeader(queueTag))
+
+/** vibe:一句话 = Auto Autopilot;null = 去掉那句话,留着 Autopilot;不写 = 只开 Autopilot */
+export type AutopilotBody = { on: false } | { on: true; vibe?: string | null }
+
+export async function postAutopilot(body: AutopilotBody, queueTag: string): Promise<BotStatus> {
+  const rv = await apiFetch(`${BASE}/api/autopilot`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...queueHeader(queueTag) },
+    body: JSON.stringify(body),
+  })
+  const data = await rv.json().catch(() => ({}))
+  if (!rv.ok) throw new ApiError(rv.status, data.error ?? String(rv.status), data.retry_after ?? null)
+  return data
+}
 
 export const fetchLyrics = (id: string) => getJson<Lyrics>(`/api/lyrics/${encodeURIComponent(id)}`)
 export const postLyricsOffset = (id: string, offset: number) =>

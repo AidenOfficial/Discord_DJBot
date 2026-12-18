@@ -121,6 +121,9 @@ export function tParts(key: Key, params: Params): { text: string; param: boolean
     })
 }
 
+/** [前面的话, 颜文字, 后面的话]:颜文字读屏会逐个念符号,模板里给它 aria-hidden,只给眼睛看 */
+export const faceParts = (text: string): string[] => text.split(/(\([^)]+\)\S*)/)
+
 /** "5 分钟前" 这类相对时间,交给 Intl 按当前语言格式化 */
 export function timeAgo(ts: number): string {
   if (!ts) return t('time.never')
