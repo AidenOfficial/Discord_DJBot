@@ -215,6 +215,8 @@ function onMenu(e: MouseEvent, it: LibraryItem) {
 async function renamed(it: LibraryItem, n: SongName) {
   it.track = n.shown.title === it.title ? '' : n.shown.title
   it.merged = n.merged.length
+  // 歌名改了,这首可能换了歌手:左边的歌手架也要跟着变
+  void refreshArtists()
   if (n.fix?.kind === 'manual') {
     it.artist = n.shown.artist
     return
@@ -227,6 +229,35 @@ async function renamed(it: LibraryItem, n: SongName) {
     const fresh = rv.items.find((x) => x.id === it.id)
     if (fresh && mine === songsSeq) Object.assign(it, { track: fresh.track, artist: fresh.artist, merged: fresh.merged, thumb: fresh.thumb })
   } catch { /* 下次打开曲库就是新的 */ }
+}
+
+/** 只重取歌手列表(行按 key 复用,滚动不动),右边的歌不重取。
+ *  正在看的那一组还在就留着;没歌了(最后一首改去了别的歌手)就和清空搜索一样:第一位歌手或全部歌曲 */
+async function refreshArtists() {
+  const mine = namesSeq
+  let rv: Awaited<ReturnType<typeof queryLibraryArtists>>
+  try {
+    rv = await queryLibraryArtists({ ...filter(), keywords: words.value })
+  } catch {
+    return // 下次打开曲库就是新的
+  }
+  if (mine !== namesSeq) return // 这期间换了搜索词或筛选,那边的结果更新
+  artists.value = rv.artists
+  uncategorised.value = rv.uncategorised
+  const g = group.value
+  if (!g || (!g.key && !g.uncategorised)) return
+  const still = g.key ? rv.artists.find((a) => a.key === g.key) : rv.uncategorised ? g : undefined
+  if (still) {
+    if (still.name !== g.name) group.value = { ...g, name: still.name }
+    return
+  }
+  const first = rv.artists[0]
+  group.value = first ? { key: first.key, name: first.name } : ALL()
+  items.value = []
+  total.value = 0
+  pages.value = 0
+  songs.value?.scrollTo({ top: 0 })
+  loadSongs(1).catch(() => toast(t('lib.loadFailed'), { error: true }))
 }
 
 // ---- 筛选:类型、标签 ----
