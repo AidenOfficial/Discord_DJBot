@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import time
@@ -721,6 +722,23 @@ class MigrationTest(unittest.TestCase):
         self.assertEqual(0, same_song.backfill(var.music_db))  # 再跑一次什么都不改
         # 旧的重复不会因此被并
         self.assertEqual([], sqlite3.connect(self.path).execute("SELECT * FROM music_same").fetchall())
+
+    def test_lister_is_read_only(self):
+        self.migrate()
+        same_song.backfill(var.music_db)
+        with open(self.path, 'rb') as fh:
+            before = fh.read()
+        os.chmod(self.path, 0o444)
+        try:
+            out = subprocess.run([sys.executable, os.path.join(ROOT, 'scripts', 'list_duplicate_songs.py'),
+                                  '--db', self.path], capture_output=True, text=True, timeout=120, cwd=ROOT)
+        finally:
+            os.chmod(self.path, 0o644)
+        self.assertEqual(0, out.returncode, out.stderr)
+        self.assertIn('same song (name):', out.stdout)
+        self.assertIn('4 songs, 1 pairs of the same song', out.stdout)
+        with open(self.path, 'rb') as fh:
+            self.assertEqual(before, fh.read())
 
 
 if __name__ == '__main__':
