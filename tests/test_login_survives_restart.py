@@ -213,6 +213,52 @@ def test_owner_outside_every_guild_keeps_the_login(env):
     assert saved(env, OWNER) is not None
 
 
+def age(env, seconds, user=USER):
+    entry = env.auth._cache[user]
+    entry['used_at'] = time.time() - seconds
+    env.auth._save(user, entry)
+
+
+def test_idle_limit_follows_the_session_cookie():
+    # 行只有 Cookie 找得到;Cookie 不用就过期,行留得比它久没有意义
+    from bot import startup
+    import web_auth_discord as auth
+    assert auth.SAVED_IDLE_MAX == startup.SESSION_LIFETIME.total_seconds() + auth.USED_TOUCH_EVERY
+
+
+def test_unused_row_expires_when_read_after_restart(env):
+    login(env.client)
+    age(env, env.auth.SAVED_IDLE_MAX + 1)
+    restart(env)
+    assert env.client.get('/api/me').status_code == 401
+    assert saved(env) is None
+
+
+def test_unused_entry_in_memory_expires(env):
+    login(env.client)
+    age(env, env.auth.SAVED_IDLE_MAX + 1)
+    assert env.client.get('/api/me').status_code == 401
+    assert saved(env) is None and USER not in env.auth._cache
+
+
+def test_use_keeps_the_login_alive(env):
+    login(env.client)
+    age(env, env.auth.SAVED_IDLE_MAX - 60)
+    restart(env)
+    assert env.client.get('/api/me').status_code == 200
+    assert time.time() - json.loads(saved(env))['used_at'] < 60     # 用了一次就重新计时
+
+
+def test_startup_purges_unused_and_unreadable_rows(env):
+    for uid in ('71', '72'):
+        env.discord.user = dict(env.discord.user, id=uid)
+        login(env.client.application.test_client())
+    age(env, env.auth.SAVED_IDLE_MAX + 1, '71')
+    env.db.set(env.auth.SAVED_SECTION, '73', '{not json')
+    assert env.auth.purge_saved() == 2
+    assert [k for k, _ in env.db.items(env.auth.SAVED_SECTION)] == ['72']
+
+
 def test_banned_user_rejected_after_restart(env):
     login(env.client)
     restart(env)

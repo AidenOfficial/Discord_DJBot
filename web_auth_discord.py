@@ -8,7 +8,8 @@
   ([discord_oauth] 段)里一份,重启后从库里接上,已登录的人不会因为重启掉线。超过 GUILDS_TTL
   才在下次用到时重新拉取(遇到 429 按 retry_after 退避)。Discord 说 token 无效(400/401/403,
   比如用户取消了授权)就清空服务器列表并删掉库里那一行;拉取一直失败、列表旧过 2*GUILDS_TTL
-  也不再认。
+  也不再认。退出登录、/globalban、新列表里没有 bot 服务的服务器、超过 SAVED_IDLE_MAX 没用过,
+  那一行也删掉。
 - 换 token 的请求有熔断:Discord 回 429 后到 retry_after 为止不再请求;另外整个进程
   有个总预算(TOKEN_BUDGET),超了直接报 503,不去打 Discord。
 - 身份:discord_link 里已经有 discord:<id>(用过 /bind)就用绑定的那个 Web 身份,
@@ -267,6 +268,12 @@ _cache = {}  # Discord user id -> {'guilds', 'fetched_at', 'retry_at', 'token', 
 # 登录状态只放内存的话,每次重启所有网页会话都变成 401(tests/test_login_survives_restart.py 守着)
 SAVED_SECTION = 'discord_oauth'
 SAVED_MAX_USERS = 5000
+# 用到一次就记下 used_at,但最多这么久才写一次库(面板每几秒轮询一次)
+USED_TOUCH_EVERY = GUILDS_TTL
+# 多久没用就删。这一行只有会话 Cookie 找得到它,Cookie 从最后一次请求起活 7 天
+# (bot/startup.SESSION_LIFETIME,每个请求续期);used_at 最多落后真实使用 USED_TOUCH_EVERY。
+# 过了这个时间,不会再有 Cookie 指向它,留着的 refresh token 对谁都没用了
+SAVED_IDLE_MAX = 7 * 24 * 3600 + USED_TOUCH_EVERY
 
 
 class _Entry(dict):
@@ -278,9 +285,9 @@ class _Entry(dict):
     __str__ = __repr__
 
 
-def _new_entry(token=None, guilds=None, fetched_at=0.0):
+def _new_entry(token=None, guilds=None, fetched_at=0.0, used_at=None):
     return _Entry(guilds=guilds or [], fetched_at=fetched_at, retry_at=0.0, token=token,
-                  lock=threading.Lock())
+                  used_at=time.time() if used_at is None else used_at, lock=threading.Lock())
 
 
 def _put(user_id, entry):
@@ -303,13 +310,14 @@ def _save(user_id, entry):
             db.remove_option(SAVED_SECTION, user_id)
         else:
             db.set(SAVED_SECTION, user_id, json.dumps(
-                {'token': entry['token'], 'guilds': entry['guilds'], 'fetched_at': entry['fetched_at']}))
+                {'token': entry['token'], 'guilds': entry['guilds'], 'fetched_at': entry['fetched_at'],
+                 'used_at': entry['used_at']}))
     except Exception:
         log.warning("web: could not save the Discord login of %s", for_log(user_id), exc_info=True)
 
 
 def _trim_saved():
-    """库里最多 SAVED_MAX_USERS 行,超了删最久没更新的(那些人要重新登录)。"""
+    """库里最多 SAVED_MAX_USERS 行,超了删最久没用的(那些人要重新登录)。"""
     db = getattr(var, 'db', None)
     if db is None:
         return
@@ -317,16 +325,37 @@ def _trim_saved():
         rows = db.items(SAVED_SECTION)
         if len(rows) <= SAVED_MAX_USERS:
             return
-
-        def fetched_at(row):
-            try:
-                return float(json.loads(row[1]).get('fetched_at') or 0)
-            except (ValueError, TypeError, AttributeError):
-                return 0.0
-        for user_id, _ in sorted(rows, key=fetched_at)[:len(rows) - SAVED_MAX_USERS]:
+        for user_id, _ in sorted(rows, key=lambda row: _used_at(row[1]))[:len(rows) - SAVED_MAX_USERS]:
             db.remove_option(SAVED_SECTION, user_id)
     except Exception:
         log.warning("web: could not trim the saved Discord logins", exc_info=True)
+
+
+def _used_at(raw):
+    """库里一行的 used_at;读不懂算 0(最先被删)。"""
+    try:
+        return float(json.loads(raw)['used_at'])
+    except (ValueError, TypeError, KeyError):
+        return 0.0
+
+
+def purge_saved():
+    """启动时调用:删掉 SAVED_IDLE_MAX 没用过的行和读不懂的行。不会再回来的人的 token 不能一直留在库里。"""
+    db = getattr(var, 'db', None)
+    if db is None:
+        return 0
+    try:
+        cutoff = time.time() - SAVED_IDLE_MAX
+        stale = [user_id for user_id, raw in db.items(SAVED_SECTION) if _used_at(raw) < cutoff]
+        for user_id in stale:
+            db.remove_option(SAVED_SECTION, user_id)
+    except Exception:
+        log.warning("web: could not purge the saved Discord logins", exc_info=True)
+        return 0
+    if stale:
+        log.info("web: dropped %d saved Discord logins unused for over %d days", len(stale),
+                 SAVED_IDLE_MAX // 86400)
+    return len(stale)
 
 
 def _load(user_id):
@@ -345,7 +374,8 @@ def _load(user_id):
         token = data['token']
         if not token.get('access_token'):
             raise ValueError('no access_token')
-        return _new_entry(_Secret(token), [dict(g) for g in data['guilds']], float(data['fetched_at']))
+        return _new_entry(_Secret(token), [dict(g) for g in data['guilds']], float(data['fetched_at']),
+                          float(data['used_at']))
     except (ValueError, TypeError, KeyError, AttributeError):
         # 读不懂的行当成没登录:重新登录一次会把它覆盖掉
         log.warning("web: ignoring an unreadable saved Discord login of %s", for_log(user_id))
@@ -357,6 +387,7 @@ def _store(user_id, token=None, guilds=None):
         entry = _cache.get(user_id)
         if entry is None:
             entry = _put(user_id, _new_entry())
+        entry['used_at'] = time.time()
         if token is not None:
             entry['token'] = token
         if guilds is not None:
@@ -370,13 +401,21 @@ def _store(user_id, token=None, guilds=None):
 
 def _entry(user_id):
     entry = _cache.get(user_id)
-    if entry is not None:
-        return entry
-    loaded = _load(user_id)
-    if loaded is None:
+    if entry is None:
+        loaded = _load(user_id)
+        if loaded is None:
+            return None
+        with _cache_lock:
+            entry = _cache.get(user_id) or _put(user_id, loaded)
+    now = time.time()
+    if now - entry['used_at'] > SAVED_IDLE_MAX:
+        # 和启动时的 purge_saved() 同一条线:过期的读到了也不认
+        forget(user_id)
         return None
-    with _cache_lock:
-        return _cache.get(user_id) or _put(user_id, loaded)
+    if now - entry['used_at'] > USED_TOUCH_EVERY:
+        entry['used_at'] = now
+        _save(user_id, entry)
+    return entry
 
 
 def _refresh(user_id, entry):
