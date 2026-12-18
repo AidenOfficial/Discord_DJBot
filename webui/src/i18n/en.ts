@@ -124,6 +124,8 @@ export const en = {
   'queue.goSearch': 'Search for a song',
   'queue.by': ', added by {name}',
   'queue.auto': 'Autopilot',
+  'queue.autoPick': 'Autopilot picked this one',
+  'queue.autoFor': 'Autopilot picked this from what {name} said',
   'queue.downloading': 'downloading {pct}%',
   'queue.removed': 'Took it out: {title}',
   'queue.actions': 'Queue actions',

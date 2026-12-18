@@ -74,6 +74,11 @@
   .slot-t { display: -webkit-box; overflow: hidden; font-size: 1rem; font-weight: 600; line-height: 1.35; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
   .slot-s { overflow: hidden; color: var(--soft); font-size: .875rem; text-overflow: ellipsis; white-space: nowrap; }
   .slot > .who, .slot .len { min-height: 46px; color: var(--soft); font-size: .875rem; }
+  /* 窄一点的窗口里这一栏放不下"∞ Autopilot"(要 6em 左右):只留 ∞,字留给读屏,鼠标停上去有提示 */
+  .slot > .who { container-type: inline-size; }
+  @container (width < 6em) {
+    .who-ap .who-n { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  }
   .slot .len { font-variant-numeric: tabular-nums; line-height: 46px; text-align: end; }
   .dots { display: grid; place-items: center; width: 44px; height: 46px; color: var(--soft); }
   .dots:hover { color: var(--ink); }

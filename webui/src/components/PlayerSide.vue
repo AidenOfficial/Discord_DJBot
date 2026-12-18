@@ -4,11 +4,12 @@
 // motion/glide.ts 拿它们做"旧的走、新的来"。
 import { computed, ref, watch } from 'vue'
 import type { CurrentItem } from '../api'
+import { whoAsked } from '../composables/useAutopilot'
 import { useNow } from '../composables/useNow'
 import { useQueueMenus } from '../composables/useQueue'
 import { useSeek } from '../composables/useSeek'
 import { useSongMenu } from '../composables/useSongMenu'
-import { useStatus } from '../composables/useStatus'
+import { queue, useStatus } from '../composables/useStatus'
 import { toast } from '../composables/useToast'
 import { selectedGuild } from '../guild'
 import { modeLabel, t } from '../i18n'
@@ -23,6 +24,8 @@ const props = defineProps<{ current: CurrentItem; lyricsOpen: boolean }>()
 const emit = defineEmits<{ lyrics: [] }>()
 
 const { status, syncedAt, control, editQueue } = useStatus()
+// 正在放的这一首属于哪一组(Auto Autopilot 那句话)只在队列里写着
+const asked = computed(() => whoAsked(queue.value.find((q) => q.uid === props.current.uid) ?? props.current))
 const { title, artist } = useNow()
 const { showPrep } = useSeek()
 const { me, favoriteIds, toggleFav } = useSongMenu()
@@ -96,7 +99,7 @@ const hasLyrics = computed(() => !!props.current.lyrics && props.current.lyrics 
       <h2 :key="`t${current.uid}`">{{ title }}</h2>
       <div :key="`m${current.uid}`" class="meta">
         <span>{{ artist }}</span>
-        <WhoAsked :name="current.requester" :avatar="current.requester_avatar" :first-at="current.first_asked_at" />
+        <WhoAsked v-bind="asked" />
       </div>
     </div>
     <div class="prog">

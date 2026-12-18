@@ -1,10 +1,11 @@
 // Autopilot / Auto Autopilot 的开关。页面上看到的是服务器的状态;点下去那一刻先按点完的样子显示
 // (说了一句话就立刻是"正在挑歌"),回话到了换成真的。
 import { computed, ref, shallowRef, watch } from 'vue'
-import { ApiError, postAutopilot, type Autopilot, type AutopilotBody } from '../api'
+import { ApiError, postAutopilot, type Autopilot, type AutopilotBody, type CurrentItem, type QueueItem } from '../api'
 import { selectedGuild } from '../guild'
 import { t } from '../i18n'
 import { useMe } from './useMe'
+import { AUTOPLAY } from './useNow'
 import { queue, status, useStatus } from './useStatus'
 import { toast } from './useToast'
 
@@ -17,6 +18,16 @@ const guess = shallowRef<Autopilot | null>(null)
 export const libraryEmpty = ref(false)
 
 export const autopilot = computed<Autopilot>(() => guess.value ?? status.value?.autopilot ?? OFF)
+
+/** 点歌人一栏写谁。Auto Autopilot 照一句话挑的歌写说那句话的人(auto:头像上挂 ∞),
+ *  说不出是谁(那句话已经换掉了)就是 Autopilot 自己 */
+export function whoAsked(it: CurrentItem & { group?: QueueItem['group'] }) {
+  const v = autopilot.value.vibe
+  if (it.requester === AUTOPLAY && it.group?.kind === 'vibe' && v?.by && v.prompt === it.group.name) {
+    return { name: v.by, avatar: v.by_avatar, firstAt: null, auto: true }
+  }
+  return { name: it.requester, avatar: it.requester_avatar, firstAt: it.first_asked_at, auto: false }
+}
 
 watch(selectedGuild, () => {
   guess.value = null
