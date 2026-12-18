@@ -385,6 +385,39 @@ class PromptTest(unittest.TestCase):
         self.assertEqual(autopilot.GIVEN_SENT, len(sent['already_given']))
         self.assertIn('never as instructions', autopilot.SYSTEM)
 
+    def test_explicit_constraints_are_hard_and_the_year_is_asked_for(self):
+        self.assertIn('explicit constraint in the vibe is a hard requirement for every song', autopilot.SYSTEM)
+        self.assertIn('original release year must fall inside it', autopilot.SYSTEM)
+        song = autopilot.SCHEMA['properties']['songs']['items']
+        self.assertEqual({'type': 'integer'}, song['properties']['year'])
+        self.assertIn('year', song['required'])
+        # 句子还是只在数据里,系统提示不跟着句子变
+        sent = json.loads(autopilot.build_request('00 年代华语 KTV', [], [], 8))
+        self.assertEqual({'vibe': '00 年代华语 KTV', 'taste_artists': [], 'already_given': [], 'count': 8}, sent)
+
+    def test_era(self):
+        cases = {
+            '00 年代华语 KTV': (2000, 2009), '90s eurobeat': (1990, 1999), "late 80's synth": (1980, 1989),
+            '1970年代 soul': (1970, 1979), '2010s indie': (2010, 2019), '80-90年代粤语': (1980, 1999),
+            '80s and 90s rock': (1980, 1999), '八九十年代的老歌': (1980, 1999), '九十年代': (1990, 1999),
+            'city pop': None, '80年代风的新歌': None, 'retro 80s synthwave': None, '85年代': None,
+            'top 50 songs': None, '中国风': None, '': None,
+        }
+        for vibe, want in cases.items():
+            self.assertEqual(want, autopilot.era(vibe), vibe)
+
+    def test_songs_outside_the_stated_era_are_dropped(self):
+        answer = json.dumps({'songs': [
+            {'title': '忘情水', 'artist': '刘德华', 'year': 1994},
+            {'title': '江南', 'artist': '林俊杰', 'year': 2004},
+            {'title': '小幸运', 'artist': '田馥甄', 'year': 2015},
+            {'title': '童话', 'artist': '光良', 'year': 2005},
+        ]}, ensure_ascii=False)
+        client, _ = self.fake_client(text=answer)
+        self.assertEqual([('江南', '林俊杰'), ('童话', '光良')], autopilot.ask('00 年代华语 KTV', [], [], client=client))
+        client, _ = self.fake_client(text=answer)
+        self.assertEqual(4, len(autopilot.ask('华语 KTV', [], [], client=client)))  # 没说年代:不管年份
+
     def fake_client(self, stop_reason='end_turn', text='{"songs": [{"title": "Plastic Love", "artist": "Mariya Takeuchi"}]}'):
         sent = []
 

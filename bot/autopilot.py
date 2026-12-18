@@ -70,8 +70,10 @@ SYSTEM = """You are the DJ for friends listening together in a voice chat. You r
 - "count": how many songs to return.
 
 Return exactly "count" songs that fit the vibe and flow well in order.
+- Every explicit constraint in the vibe is a hard requirement for every song: era or decade, language or region, genre, vocal or instrumental, energy (like "not noisy"). A song that breaks one is wrong however well it fits the mood. Only the mood and feel are open to interpretation.
+- When the vibe names an era, each song's original release year must fall inside it. A famous song from just outside the era is still wrong.
 - Only real, released songs that can be found on YouTube. Never invent a song.
-- Give the title and the main artist the way the official release writes them, in the original script.
+- Give the title and the main artist the way the official release writes them, in the original script, and the year the song was first released.
 - Do not repeat anything in "already_given", and do not return the same song twice.
 - Mix well-known songs with less obvious ones that fit.
 
@@ -87,8 +89,9 @@ SCHEMA = {
                 'properties': {
                     'title': {'type': 'string'},
                     'artist': {'type': 'string'},
+                    'year': {'type': 'integer'},
                 },
-                'required': ['title', 'artist'],
+                'required': ['title', 'artist', 'year'],
                 'additionalProperties': False,
             },
         },
@@ -157,18 +160,54 @@ def ask(vibe, hints, given, count=BATCH, client=None):
         return []
     text = next((b.text for b in response.content if getattr(b, 'type', '') == 'text'), '')
     try:
-        return parse(text, count)
+        return parse(text, count, era(vibe))
     except (ValueError, KeyError, TypeError, AttributeError):
         return []
 
 
-def parse(text, count):
-    songs = []
+def parse(text, count, years=None):
+    """years:这句话说的年代 (第一年, 最后一年);发行年份不在里面的歌不要。"""
+    songs, outside = [], 0
     for song in json.loads(text)['songs']:
         title, artist = clean_text(song.get('title'), 200), clean_text(song.get('artist'), 200)
-        if title:
-            songs.append((title, artist))
+        if not title:
+            continue
+        year = song.get('year')
+        if years and not (isinstance(year, int) and years[0] <= year <= years[1]):
+            outside += 1
+            continue
+        songs.append((title, artist))
+    if outside:
+        log.info("autopilot: dropped %d songs released outside %d-%d", outside, *years)
     return songs[:count]
+
+
+# "00 年代" "90s" "1980年代" "80-90年代" "八九十年代";说的是"风格"时不算(80 年代风的新歌也行)
+_DECADES_RE = re.compile(r"(?<![\d.])((?:\d{2,4}\s*[-~/、,，和与到至]\s*)*\d{2,4})(?:\s*年代|'?s\b)", re.I)
+_CN_DECADES_RE = re.compile(r'([五六七八九]+)十年代')
+_CN_DIGITS = {'五': 50, '六': 60, '七': 70, '八': 80, '九': 90}
+_STYLE_RE = re.compile(r'风|風|style|inspired|retro|复古|復古|-ish', re.I)
+
+
+def era(vibe):
+    """-> 这句话明确说的年代 (第一年, 最后一年);没说、说得不清楚、或只是说风格时 None(交给 Claude)。"""
+    text = str(vibe or '')
+    if _STYLE_RE.search(text):
+        return None
+    decades = []
+    for m in _DECADES_RE.finditer(text):
+        for n in re.findall(r'\d+', m.group(1)):
+            value = int(n)
+            if value % 10 or len(n) == 3:
+                return None  # "85年代" "100s" 之类:看不懂就不替 Claude 把关
+            if len(n) == 2:
+                value += 2000 if value < 30 else 1900
+            decades.append(value)
+    for m in _CN_DECADES_RE.finditer(text):
+        decades += [1900 + _CN_DIGITS[c] for c in m.group(1)]
+    if not decades:
+        return None
+    return min(decades), max(decades) + 9
 
 
 def song_key(title, artist):
