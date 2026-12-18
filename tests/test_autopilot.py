@@ -370,7 +370,7 @@ class PromptTest(unittest.TestCase):
         client, sent = self.fake_client()
         self.assertEqual([('Plastic Love', 'Mariya Takeuchi')], autopilot.ask('city pop', ['X'], [], client=client))
         request = sent[0]
-        self.assertEqual('claude-opus-5-5', request['model'])
+        self.assertEqual('claude-sonnet-5-5', request['model'])
         self.assertEqual('json_schema', request['output_config']['format']['type'])
         self.assertEqual('low', request['output_config']['effort'])
         self.assertEqual({'fallbacks': 'default'}, request['extra_body'])

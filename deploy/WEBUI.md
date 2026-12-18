@@ -391,7 +391,7 @@ public_url = https://<PUBLIC_HOST>
 
 - Autopilot 就是自动播放模式。从网页、`/autopilot` 或队列放完后 Discord 面板上的 Autopilot 按钮打开时,
   会一起取消暂停、在 bot 不在语音里时进点的人所在的频道,马上开始放。曲库里一首能挑的都没有时不打开,并说明原因。
-- Auto Autopilot:说一句想听的感觉,Claude(`claude-opus-5-5`)想出真实存在的歌,每首用歌单导入的匹配找到
+- Auto Autopilot:说一句想听的感觉,Claude(`claude-sonnet-5-5`)想出真实存在的歌,每首用歌单导入的匹配找到
   YouTube 上的那一首,对不上的丢掉;一次 8 首,还没放的剩 3 首以下、而且真的在放时再要一批。同一个 vibe 里不重复。
   发出去的只有这句话、这个服务器最常放的歌手名(最多 15 个,只算这个服务器看得到的曲库)和这个 vibe 已经给过的歌名。
 - 有人点歌时,点的歌排在所有还没放的 Autopilot 挑的歌前面(当前曲和更早点的歌之后)。

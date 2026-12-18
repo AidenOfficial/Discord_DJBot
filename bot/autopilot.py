@@ -32,7 +32,7 @@ from media.claude_api import Unavailable
 
 log = logging.getLogger("bot")
 
-MODEL = 'claude-opus-5-5'
+MODEL = 'claude-sonnet-5-5'
 #: 一次回答的上限(思考也算在内);8 首歌的 JSON 一两百个 token,剩下的给思考
 MAX_TOKENS = 4000
 TIMEOUT = 60
