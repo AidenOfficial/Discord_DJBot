@@ -278,9 +278,10 @@ class ControllerTest(_VarCase):
         self.assertEqual(link.statuses[-1], '♪ Two')
 
         var.playlist = FakePlaylist()
-        n.tick(now=202)                                     # 放完了:定格、去掉按钮、清掉频道状态
+        n.tick(now=202)                                     # 放完了:定格、播放按钮换成 Autopilot、清掉频道状态
         self.assertEqual(len(link.ends), 1)
         self.assertFalse(link.ends[0]['buttons'])
+        self.assertTrue(link.ends[0]['ended'])
         self.assertEqual(link.ends[0]['title'], 'Two')
         self.assertEqual(link.statuses[-1], '')
         n.tick(now=203)
@@ -354,6 +355,7 @@ class ControllerTest(_VarCase):
         self.assertEqual(self.np.resolve_button('skip'), ('skip', {}))
         self.assertEqual(self.np.resolve_button('stop'), ('stop', {}))
         self.assertEqual(self.np.resolve_button('mode'), ('mode', {'mode': 'repeat'}))
+        self.assertEqual(self.np.resolve_button('autopilot'), ('autopilot', {}))  # 放完后面板上的按钮
         self.assertIsNone(self.np.resolve_button('nope'))
 
     def test_panel_survives_restart(self):

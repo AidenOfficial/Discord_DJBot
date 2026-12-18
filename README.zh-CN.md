@@ -50,6 +50,7 @@ Discord-DJBot 进入 Discord 服务器的语音频道，播放来自 YouTube、B
 - **跳过非音乐片段：** 自动跳过 [SponsorBlock] 与 [BilibiliSponsorBlock] 社区标注的片段，如片头口播、赞助推广等。
 - 支持队列预下载、响度标准化（`loudnorm`）、平滑的音量调节以及立体声 Opus 输出。
 - 五种播放模式：顺序、循环、单曲循环、随机、自动（从曲库中随机选曲）。
+- **Autopilot**（`/autopilot`，或队列放完后面板上的按钮）一步打开自动播放并开始放歌。**Auto Autopilot** 说一句想听的感觉（“下雨天的 city pop”），由 Claude 挑真实存在的歌，边放边续；有人点的歌永远排在前面。需要 `ANTHROPIC_API_KEY`。
 - 语音连接使用 Discord 强制要求的端到端加密（DAVE）。
 
 ### 斜杠命令
@@ -249,6 +250,7 @@ Web 界面也可以用 Discord 账号登录（OAuth2，scope 为 `identify guild
 | `/pause` / `/skip` / `/stop` / `/last` | 播放控制 |
 | `/queue` / `/np` / `/remove` / `/shuffle` / `/repeat` / `/clear` | 队列 |
 | `/mode` / `/volume` | 播放模式与音量 |
+| `/autopilot [vibe] [off]` | 打开 Autopilot；带一句 vibe 就是 Auto Autopilot；`off:True` 关掉 |
 | `/join` / `/leave` | 进入你所在的语音频道 / 停止并离开 |
 | `/bind` / `/mylist` / `/fav` | 个人歌单（绑定码在 Web 界面中生成） |
 | `/lyrics` / `/web` / `/help` / `/version` | 其他 |

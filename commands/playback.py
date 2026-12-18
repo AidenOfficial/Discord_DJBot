@@ -259,6 +259,34 @@ def cmd_repeat(bot, user, text, command, parameter):
         bot.send_msg(tr("queue_empty"), text)
 
 
+def cmd_autopilot(bot, user, text, command, parameter):
+    """/autopilot 开 Autopilot;vibe:一句话 = Auto Autopilot;off:True 关掉。面板上的 Autopilot 按钮也走这里。"""
+    from bot import autopilot
+    options = getattr(text, 'options', None) or {}
+    if options.get('off'):
+        autopilot.stop(bot)
+        bot.send_msg(tr('autopilot_off'), text)
+        return
+    vibe = options.get('vibe')
+    person = f"discord:{getattr(text, 'actor', '')}" if getattr(text, 'actor', None) else str(user)
+    error, wait = autopilot.start(bot, user, vibe if vibe is not None else autopilot.KEEP, person=person)
+    if error == 'rate_limited':
+        bot.send_msg(tr('autopilot_rate_limited', minutes=max(1, (wait + 59) // 60)), text)
+    elif error == 'vibe_invalid':
+        bot.send_msg(tr('autopilot_vibe_invalid', max=autopilot.VIBE_MAX), text)
+    elif error == 'ai_off':
+        bot.send_msg(tr('autopilot_ai_off'), text)
+    elif error and getattr(text, 'silent', False):
+        # 面板按钮不回复(结果看面板),可没歌可挑时面板不会变:在频道里说一声
+        bot.send_channel_msg(tr('autopilot_empty_library'))
+    elif error:
+        bot.send_msg(tr('autopilot_empty_library'), text)
+    elif vibe is not None:
+        bot.send_msg(tr('autopilot_vibe_on', user=html.escape(user), vibe=html.escape(autopilot.clean_vibe(vibe))), text)
+    else:
+        bot.send_msg(tr('autopilot_on'), text)
+
+
 def cmd_mode(bot, user, text, command, parameter):
     if not parameter:
         bot.send_msg(tr("current_mode", mode=mode_label(bot.playlist.mode)), text)
