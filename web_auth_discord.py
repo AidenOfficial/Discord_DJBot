@@ -502,6 +502,13 @@ def forget(user_id):
             log.warning("web: could not forget the saved Discord login of %s", for_log(user_id), exc_info=True)
 
 
+def forget_banned(user_id):
+    """全局封禁(/globalban)了:他在哪个服务器都用不了 bot,服务端存的 token 不再留着。
+    全局封禁管不到 bot 主人(DJBot.banned),主人的登录也就不删。"""
+    if not is_bot_owner(str(user_id)):
+        forget(user_id)
+
+
 # =====================================================================
 #  会话 / 身份
 # =====================================================================

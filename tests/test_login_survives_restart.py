@@ -10,6 +10,7 @@ import subprocess
 import sys
 import textwrap
 import time
+import types
 
 import pytest
 
@@ -20,7 +21,7 @@ import variables as var  # noqa: E402
 from tests import test_hardening_auth  # noqa: E402
 from tests.test_hardening_auth import USER  # noqa: E402
 from tests.test_web_auth_discord import login  # noqa: E402
-from tests.test_web_guilds import HOME, SECOND, THIRD  # noqa: E402
+from tests.test_web_guilds import HOME, OWNER, SECOND, THIRD  # noqa: E402
 
 env = test_hardening_auth.env   # 同一个 fixture:假的 Discord、Hub,真的 settings 库
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -134,6 +135,31 @@ def test_refresh_finishing_after_forget_does_not_bring_the_row_back(env):
     assert saved(env) is None
     restart(env)
     assert env.client.get('/api/me').status_code == 401
+
+
+def global_ban(target):
+    from commands import admin
+    bot = types.SimpleNamespace(store=var.store, send_msg=lambda *a, **kw: None)
+    admin.cmd_global_ban(bot, 'owner', types.SimpleNamespace(actor=OWNER, options={'user': target}),
+                         'globalban', target)
+
+
+def test_global_ban_deletes_the_saved_login(env):
+    login(env.client)
+    global_ban(USER)
+    assert var.store.has_rule('user_ban', USER)
+    assert saved(env) is None and USER not in env.auth._cache
+    restart(env)
+    assert env.client.get('/api/me').status_code == 401
+
+
+def test_global_ban_keeps_the_owners_login(env):
+    # 全局封禁管不到 bot 主人,他的登录也不删
+    env.discord.user = dict(env.discord.user, id=OWNER)
+    login(env.client)
+    global_ban(OWNER)
+    assert saved(env, OWNER) is not None
+    assert env.client.get('/api/queue').status_code == 200
 
 
 def test_banned_user_rejected_after_restart(env):

@@ -194,6 +194,7 @@ allowed_guilds = <你自己的服务器 ID>   ; bot 不打算给陌生人用时�
 - **退出登录**只认 `POST /auth/logout`,`GET` 不会退出。退出时服务端存的 Discord token 一起删掉,
   这个人在别的浏览器里的会话也要重新登录。
 - **封禁**:`/userban` 封掉的人在网页和 Activity 里也一样被拒(以前只拦 Discord 命令)。
+  `/globalban` 封人时,服务端存的这个人的 Discord 登录一起删掉(bot 主人除外)。
 - **安全响应头**:CSP 只允许本站脚本;`frame-ancestors` 只允许本站和 Discord
   (`[webinterface] frame_ancestors`,Activity 要嵌在 discord.com 里),别的网站嵌不进来(点击劫持);
   `X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`。
