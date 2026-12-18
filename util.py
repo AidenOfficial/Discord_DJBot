@@ -35,6 +35,16 @@ def solve_filepath(path):
         return mydir + '/' + path
 
 
+def path_inside(base, name):
+    """base 目录下名为 name 的路径;规整后跑出 base(../、绝对路径等)就返回 None。
+    name 来自请求或数据库时,拼路径一律走这里,不要直接 os.path.join。"""
+    base = os.path.normpath(os.path.abspath(base))
+    full = os.path.normpath(os.path.join(base, name))
+    if not full.startswith(base.rstrip(os.sep) + os.sep):
+        return None
+    return full
+
+
 def get_recursive_file_list_sorted(path):
     filelist = []
     for root, dirs, files in os.walk(path, topdown=True, onerror=None, followlinks=True):

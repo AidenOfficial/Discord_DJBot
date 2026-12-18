@@ -26,6 +26,7 @@ import re
 import threading
 import time
 
+import util
 import variables as var
 from media import artwork
 
@@ -62,9 +63,9 @@ def folder():
 
 
 def path_for(item_id):
-    if not item_id or not _ID_RE.match(item_id):
+    if not isinstance(item_id, str) or not _ID_RE.fullmatch(item_id):
         return None
-    return os.path.join(folder(), item_id + '.json')
+    return util.path_inside(folder(), item_id + '.json')
 
 
 _memory = {}

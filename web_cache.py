@@ -13,7 +13,7 @@ log = logging.getLogger("bot")
 
 def _item_id():
     item_id = str(_payload().get('id') or '')
-    if not cache_store.HEX_ID_RE.match(item_id):
+    if not cache_store.HEX_ID_RE.fullmatch(item_id):
         abort(400)
     return item_id
 

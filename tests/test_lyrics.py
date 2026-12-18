@@ -208,6 +208,11 @@ class StoreTestCase(unittest.TestCase):
 
 
 class SourcesConfigTest(StoreTestCase):
+    def test_path_for_stays_in_lyrics_folder(self):
+        self.assertEqual(os.path.join(os.path.abspath(self.tmp.name), 'abc123.json'), lyrics.path_for('abc123'))
+        for bad in ('../x', '/etc/passwd', 'a/b', '..%2Fx', 'abc\n', '', None):
+            self.assertIsNone(lyrics.path_for(bad), bad)
+
     def test_default_order(self):
         self.assertEqual([lyrics.SOURCES['lrclib'], lyrics.SOURCES['netease']], lyrics.configured_sources())
 

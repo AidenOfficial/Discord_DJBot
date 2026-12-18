@@ -394,6 +394,12 @@ class ResolveTest(unittest.TestCase):
         var.config, var.tmp_folder = self._saved
         self.tmp.cleanup()
 
+    def test_path_for_stays_in_artwork_folder(self):
+        self.assertEqual(os.path.join(os.path.abspath(self.tmp.name), 'abc-12_3.jpg'),
+                         artwork.path_for('abc-12_3'))
+        for bad in ('../x', '..', '/etc/passwd', 'a/b', 'a\\b', '..%2Fx', 'abc\n', '', None, 123, 'x' * 65):
+            self.assertIsNone(artwork.path_for(bad), bad)
+
     def test_album_art_found(self):
         item = FakeURLItem()
         provider = lambda q: [song('Lemon', ['米津玄師'], 256, album='Lemon', image='http://img/album.jpg')]  # noqa

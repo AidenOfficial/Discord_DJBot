@@ -23,6 +23,7 @@ import re
 import shutil
 import time
 
+import util
 import variables as var
 from database import Condition
 
@@ -62,7 +63,7 @@ def pinned_ids():
 
 
 def set_pinned(item_id, pinned):
-    if not HEX_ID_RE.match(item_id or ''):
+    if not HEX_ID_RE.fullmatch(item_id or ''):
         raise ValueError(item_id)
     if pinned:
         var.db.set(PIN_SECTION, item_id, str(time.time()))
@@ -124,7 +125,7 @@ def scan_files(folder=None):
         return groups
     for name in names:
         base = name.split('.', 1)[0]
-        if not HEX_ID_RE.match(base):
+        if not HEX_ID_RE.fullmatch(base):
             continue
         path = os.path.join(folder, name)
         try:
@@ -235,7 +236,7 @@ def invalidate(item_ids):
 def delete_entry(item_id, force=False):
     """手动删除一个缓存条目。正在下载的拒绝(返回 None);
     在队列里的默认也拒绝,force=True 才删(之后轮到它会重新下载)。"""
-    if not HEX_ID_RE.match(item_id or ''):
+    if not HEX_ID_RE.fullmatch(item_id or ''):
         return None
     if item_id in downloading_ids():
         return None
@@ -327,11 +328,10 @@ def save_to_library(item_id, subfolder='saved', guild_id=None, user=None):
     import media.file  # noqa: F401  注册 file 类型
     from media.item import item_builders
 
-    if not HEX_ID_RE.match(item_id or ''):
+    if not HEX_ID_RE.fullmatch(item_id or ''):
         return None
-    folder = cache_folder()
-    src = os.path.join(folder, item_id)
-    if not os.path.isfile(src) or os.path.exists(src + '.incomplete'):
+    src = util.path_inside(cache_folder(), item_id)
+    if src is None or not os.path.isfile(src) or os.path.exists(src + '.incomplete'):
         return None
     record = var.music_db.query_music_by_id(item_id) or {}
     title = record.get('title') or item_id

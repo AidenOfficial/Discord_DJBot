@@ -283,6 +283,23 @@ class WebApiTestCase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             var.config.set('bot', 'artwork_folder', tmp)
             self.assertEqual(404, self.client.get('/api/thumbnail/..%2F..%2Fetc%2Fpasswd').status_code)
+            # 目录外放一张图:各种写法都拿不到它
+            with open(os.path.join(os.path.dirname(tmp), 'outside.jpg'), 'wb') as f:
+                f.write(b'\xff\xd8secret')
+            try:
+                for path in ('..%2Foutside', '..%252Foutside', '%2E%2E%2Foutside', '..%5Coutside',
+                             '%2Fetc%2Fpasswd', 'abc123%0A', '..'):
+                    rv = self.client.get('/api/thumbnail/' + path)
+                    self.assertEqual(404, rv.status_code, path)
+                    self.assertNotIn(b'secret', rv.data)
+            finally:
+                os.remove(os.path.join(os.path.dirname(tmp), 'outside.jpg'))
+            # 正常编号照常给图
+            with open(os.path.join(tmp, 'abc123.jpg'), 'wb') as f:
+                f.write(b'\xff\xd8hd')
+            rv = self.client.get('/api/thumbnail/abc123?v=album')
+            self.assertEqual(200, rv.status_code)
+            rv.close()
 
     def test_thumbnail_missing(self):
         self.assertEqual(404, self.client.get('/api/thumbnail/abc123').status_code)
