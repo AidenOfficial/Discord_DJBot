@@ -191,10 +191,12 @@ function onMenu(e: MouseEvent, it: LibraryItem) {
     {
       label: t('common.playNext'),
       icon: 'arrow-turn-up',
-      run: () => add(it, 'next').then(
-        () => toast(t('lib.queuedItem', { verb: t('pl.verbNext'), title: titleOf(it) })),
-        () => toast(t('lib.queueFailed'), { error: true }),
-      ),
+      run: () => {
+        void add(it, 'next').then(
+          () => toast(t('lib.queuedItem', { verb: t('pl.verbNext'), title: titleOf(it) })),
+          () => toast(t('lib.queueFailed'), { error: true }),
+        )
+      },
     },
     ...songItems(it.id, { source: 'library', item_id: it.id }),
   ])

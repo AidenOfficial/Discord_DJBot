@@ -106,7 +106,8 @@ export function useQueueMenus() {
         label: t('queue.clear'),
         icon: 'trash-can',
         danger: true,
-        run: async () => { if (!(await editQueue({ action: 'clear' }))) failed() },
+        // 和别的项一样点了就关:等回话的话,清空慢的时候菜单会一直盖在已经空了的页面上
+        run: () => { void editQueue({ action: 'clear' }).then((ok) => ok || failed()) },
       },
     ]),
   }
