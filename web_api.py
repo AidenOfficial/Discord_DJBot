@@ -22,9 +22,10 @@ import variables as var
 import web_activity
 import web_context
 import web_search
+import web_security
 from web_security import json_body, rate_limited
 from media import artwork, lyrics
-from bot import notices
+from bot import autopilot, notices
 from bot.limits import limits_for
 from media.cache import ItemNotCachedError, get_cached_wrapper_from_scrap
 from web_users import avatar_by_names, current_user_name, requester_avatar, requester_display_name
@@ -168,6 +169,8 @@ def _status_payload():
         'prep': None,
         # 刚刚放不了的歌(bot/notices.py),前端弹提示
         'notices': notices.recent(bot),
+        # Autopilot / Auto Autopilot(bot/autopilot.py):每次都带,变了下一次轮询就看得到
+        'autopilot': _autopilot_status(bot),
     }
     if current is not None:
         try:
@@ -226,6 +229,33 @@ def _set_mode(mode):
     if not isinstance(mode, str) or mode not in media.playlist.MODES:
         abort(400)
     web_context.session().switch_mode(mode)
+
+
+def _autopilot_status(bot):
+    # 头像每次发出去都登记(requester_avatar 里),Activity 才显示得出来
+    return autopilot.status(bot, avatar_of=requester_avatar)
+
+
+def _join_requester_channel(bot):
+    """bot 不在语音里:进点的人(绑定的 Discord 账号)现在所在的语音频道,权限和网页上进频道一样。
+    进不去 / 找不到人返回 False。"""
+    import web_channels
+    if bot.my_channel_id() is not None:
+        return True
+    discord_id = web_channels._requester_id()
+    member = bot.link.users.get(discord_id) if discord_id is not None else None
+    cid = getattr(member, 'channel_id', None)
+    if cid is None or not bot._joinable(cid):
+        return False
+    if not web_channels.unrestricted() and not web_channels.voice_perms(bot).get(cid, (False, False))[1]:
+        return False
+    return bool(bot.move_to_channel(cid, f"autopilot by {web_activity._for_log(current_user_name())} on the web"))
+
+
+def _autopilot_person():
+    """限额按谁数:绑定了 Discord 的按 Discord 账号(和斜杠命令共用),否则按登录身份。"""
+    discord_id = getattr(current_user_name(), 'discord_id', None)
+    return f"discord:{discord_id}" if discord_id else web_security.client_key()
 
 
 def _stop():
@@ -373,6 +403,29 @@ def create_blueprint(requires_auth):
         else:
             abort(400)
         return jsonify(_status_payload())
+
+    @api.route('/autopilot', methods=['POST'])
+    @requires_auth
+    def api_autopilot():
+        """Autopilot 开 / 关 / 换 vibe。Body:{"on": true} | {"on": true, "vibe": "<一句话>"} |
+        {"on": true, "vibe": null}(不要 vibe,留在 Autopilot)| {"on": false}。权限和换播放模式一样。"""
+        payload = json_body()
+        if not isinstance(payload, dict) or not isinstance(payload.get('on'), bool):
+            abort(400)
+        bot = web_context.session()
+        if not payload['on']:
+            autopilot.stop(bot)
+            return jsonify({'ok': True, 'autopilot': _autopilot_status(bot)})
+        vibe = payload['vibe'] if 'vibe' in payload else autopilot.KEEP
+        if vibe is not None and vibe is not autopilot.KEEP and not isinstance(vibe, str):
+            return jsonify({'error': 'vibe_invalid'}), 400
+        error, wait = autopilot.start(bot, current_user_name(), vibe, person=_autopilot_person(),
+                                      join=lambda: _join_requester_channel(bot))
+        if error == 'rate_limited':
+            return web_security.too_many(wait)
+        if error:
+            return jsonify({'error': error}), 400 if error == 'vibe_invalid' else 409
+        return jsonify({'ok': True, 'autopilot': _autopilot_status(bot)})
 
     @api.route('/queue', methods=['GET'])
     @requires_auth

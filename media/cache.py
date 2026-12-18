@@ -196,6 +196,9 @@ class CachedItemWrapper:
         # 自动播放挑的歌:(这个服务器第一次点它的人, 那次的时间),不知道就是 None。只给人看,
         # 统计、来历、失败提醒都认 user(library_scope.find_first_askers)
         self.first_asked = None
+        # 曲库来历记在谁名下(library_scope.note):Auto Autopilot 带进曲库的歌算开这个 vibe 的人,
+        # 队列里照样显示是 Autopilot 挑的。None = 就是 user
+        self.credit = None
         self.type = type
         self.log = logging.getLogger("bot")
         self.version = 0
@@ -244,7 +247,7 @@ class CachedItemWrapper:
 
     def note_origin(self, guild_id):
         """曲库里记下这首在这个服务器加过、是谁点的。"""
-        library_scope.note(self.id, guild_id, self.user, self.asked_at)
+        library_scope.note(self.id, guild_id, self.credit or self.user, self.asked_at)
 
     def prepare(self):
         item = self.item()

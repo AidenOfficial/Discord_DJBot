@@ -711,25 +711,36 @@ class RandomPlaylist(BasePlaylist):
         self.version += 1
 
 
+def autoplay_condition(guild_id):
+    """Autopilot 能从曲库里挑的歌:这个服务器看得到的,不带 "don't autoplay" 标签的。"""
+    condition = Condition().and_not_sub_condition(Condition().and_like('tags', "%don't autoplay,%"))
+    return library_scope.restrict(condition, guild_id)
+
+
 class AutoPlaylist(OneshotPlaylist):
     mode = "autoplay"
 
     def refresh(self):
-        condition = Condition().and_not_sub_condition(Condition().and_like('tags', "%don't autoplay,%"))
-        library_scope.restrict(condition, getattr(self.session, 'guild_id', ''))
-        dicts = var.music_db.query_random_music(var.config.getint("bot", "autoplay_length"), condition)
+        from bot import autopilot
+        if autopilot.holds_queue(self.session):
+            return  # 有 vibe:等 Claude 挑的歌,别拿曲库里随便几首顶上
+        guild_id = getattr(self.session, 'guild_id', '')
+        dicts = var.music_db.query_random_music(var.config.getint("bot", "autoplay_length"),
+                                                autoplay_condition(guild_id))
 
         if dicts:
             _list = [get_cached_wrapper_from_dict(_dict, "AutoPlay") for _dict in dicts]
-            library_scope.find_first_askers(_list, getattr(self.session, 'guild_id', ''))
+            library_scope.find_first_askers(_list, guild_id)
             self.from_list(_list, -1)
 
     def _next(self):
+        from bot import autopilot
         current = super()._next()
         if not current:
             # 放完了就换一批,不等下一次 next():跳过最后一首时马上有得放
             self.refresh()
             current = super()._next()
+        autopilot.after_advance(self.session)
         return current
 
 
