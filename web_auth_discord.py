@@ -293,12 +293,13 @@ def _put(user_id, entry):
 
 
 def _save(user_id, entry):
-    """写进库;token 没了(Discord 判死)就删掉那一行,重启后也不能再用。"""
+    """写进库;token 没了(Discord 判死)就删掉那一行,重启后也不能再用。
+    forget() 过的项也是删:别的线程可能正拿着它向 Discord 续期,续完不能把刚删掉的那行又写回去。"""
     db = getattr(var, 'db', None)
     if db is None:
         return
     try:
-        if entry['token'] is None:
+        if entry['token'] is None or entry.get('gone'):
             db.remove_option(SAVED_SECTION, user_id)
         else:
             db.set(SAVED_SECTION, user_id, json.dumps(
@@ -488,8 +489,11 @@ def shares_guild_with_bot(identity=None):
 
 
 def forget(user_id):
+    """删掉这个人在服务端的 Discord 登录(内存和库里):他所有浏览器的会话都要重新登录。"""
     with _cache_lock:
-        _cache.pop(str(user_id), None)
+        entry = _cache.pop(str(user_id), None)
+    if entry is not None:
+        entry['gone'] = True
     db = getattr(var, 'db', None)
     if db is not None:
         try:
@@ -699,6 +703,10 @@ def create_blueprint():
         from constants import tr_web
 
         if request.method == 'POST':
+            user = session.get(SESSION_USER)
+            if user and user.get('id'):
+                # 退出就是收回:服务端存的 token 一起删,不等它过期
+                forget(user['id'])
             session.clear()
             if not _prefers_html():
                 return jsonify({'ok': True})

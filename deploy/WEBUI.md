@@ -122,7 +122,7 @@ access_aud = <Access 应用 Overview 页的 Application Audience (AUD) Tag>
 - 会话 Cookie 由 `flask_secret` 签名(不配置时随机生成一次存进 settings 库),
   `HttpOnly`、`SameSite=Lax`,`public_url` 是 `https://` 时还带 `Secure`。Cookie 里**不放 Discord 的 access / refresh
   token**,它们和服务器列表存在服务端的 settings 库(`[discord_oauth]` 段,和 `flask_secret` 同一个文件),
-  所以 bot 重启后已登录的人照常用,不用重新登录。Discord 判定 token 失效(用户取消授权)时那一行会删掉,
+  所以 bot 重启后已登录的人照常用,不用重新登录。Discord 判定 token 失效(用户取消授权)或者这个人退出登录时那一行会删掉,
   封禁、`allowed_guilds` 和成员检查每个请求都重新算,不受重启影响。
 
 ## 不用 Access 直接上公网(用 Discord 登录)
@@ -191,7 +191,8 @@ allowed_guilds = <你自己的服务器 ID>   ; bot 不打算给陌生人用时�
 - **会话 Cookie**:`HttpOnly`、`SameSite=Lax`,`public_url` 是 `https://` 时还带 `Secure`(所以 `public_url`
   一定要写 https 地址);里面不存 Discord 的 token(token 在服务端的 settings 库里,重启不掉线)。
   所以 settings 库(`data/db.ini`)和它的备份要和 `.env` 一样只给自己看。
-- **退出登录**只认 `POST /auth/logout`,`GET` 不会退出。
+- **退出登录**只认 `POST /auth/logout`,`GET` 不会退出。退出时服务端存的 Discord token 一起删掉,
+  这个人在别的浏览器里的会话也要重新登录。
 - **封禁**:`/userban` 封掉的人在网页和 Activity 里也一样被拒(以前只拦 Discord 命令)。
 - **安全响应头**:CSP 只允许本站脚本;`frame-ancestors` 只允许本站和 Discord
   (`[webinterface] frame_ancestors`,Activity 要嵌在 discord.com 里),别的网站嵌不进来(点击劫持);

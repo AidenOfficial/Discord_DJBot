@@ -130,7 +130,9 @@ def revoke(jti, expires_at):
 
 
 def revoke_user(discord_id):
-    """作废这个 Discord 账号到现在为止签发的所有 Activity 令牌。"""
+    """作废这个 Discord 账号到现在为止签发的所有 Activity 令牌,连同服务端存的 Discord 登录
+    (不然他的网页会话还拿着同一份 token 接着用)。"""
+    web_auth_discord.forget(discord_id)
     now = time.time()
     with _revoked_lock:
         table = _revocations()

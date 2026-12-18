@@ -100,6 +100,42 @@ def test_logged_out_server_side_needs_login(env):
     assert env.client.get('/api/me').status_code == 401
 
 
+def saved(env, user=USER):
+    return env.db.get(env.auth.SAVED_SECTION, user, fallback=None)
+
+
+def test_logout_deletes_the_saved_login(env):
+    login(env.client)
+    other = env.client.application.test_client()       # 同一个人的另一个浏览器
+    login(other)
+    assert saved(env) is not None
+    assert env.client.post('/auth/logout', headers={'Accept': 'application/json'}).get_json() == {'ok': True}
+    assert saved(env) is None and USER not in env.auth._cache
+    assert other.get('/api/me').status_code == 401
+    restart(env)
+    assert other.get('/api/me').status_code == 401
+
+
+def test_revoking_a_user_deletes_the_saved_login(env):
+    login(env.client)
+    env.activity.revoke_user(USER)
+    assert saved(env) is None
+    assert env.client.get('/api/me').status_code == 401
+
+
+def test_refresh_finishing_after_forget_does_not_bring_the_row_back(env):
+    # 续期的线程拿着缓存项去问 Discord,这时这个人退出了:续完不能把那一行写回去
+    login(env.client)
+    entry = env.auth._cache[USER]
+    entry['fetched_at'] = 0
+    entry['token']['expires_at'] = 0
+    env.auth.forget(USER)
+    env.auth._refresh(USER, entry)
+    assert saved(env) is None
+    restart(env)
+    assert env.client.get('/api/me').status_code == 401
+
+
 def test_banned_user_rejected_after_restart(env):
     login(env.client)
     restart(env)
