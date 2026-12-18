@@ -420,6 +420,21 @@ class PromptTest(unittest.TestCase):
         sent = json.loads(autopilot.build_request('00 年代华语 KTV', [], [], 8))
         self.assertEqual({'vibe': '00 年代华语 KTV', 'taste_artists': [], 'already_given': [], 'count': 8}, sent)
 
+    def test_placeholder_entries_never_reach_the_matcher(self):
+        junk = [  # 2026-12-18 实测的回答里出现过的
+            ('completely wrong', 'x'), ('occupied', 'x'), ('completed', 'x'), ('existing', 'x'),
+            ('completely?', 'completely?'), ('completely accurate placeholder', 'x'), ('completely', '陳奕迅'),
+        ]
+        real = [('Intro', 'The xx'), ('X', 'Xdinary Heroes'), ('海', '草东没有派对'), ('Rain', '杏里'),
+                ('September', '竹内まりや'), ('十年', '陈奕迅'), ('Strobe', 'deadmau5')]
+        for title, artist in junk:
+            self.assertFalse(autopilot.real_song(title, artist), (title, artist))
+        for title, artist in real:
+            self.assertTrue(autopilot.real_song(title, artist), (title, artist))
+        answer = json.dumps({'songs': [{'title': t, 'artist': a, 'year': 2004} for t, a in junk + real]})
+        client, _ = self.fake_client(text=answer)
+        self.assertEqual(real, autopilot.ask('00 年代华语 KTV', [], [], count=20, client=client))
+
     def test_era(self):
         cases = {
             '00 年代华语 KTV': (2000, 2009), '90s eurobeat': (1990, 1999), "late 80's synth": (1980, 1989),

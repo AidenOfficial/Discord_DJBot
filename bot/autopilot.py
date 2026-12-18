@@ -167,10 +167,13 @@ def ask(vibe, hints, given, count=BATCH, client=None):
 
 def parse(text, count, years=None):
     """years:这句话说的年代 (第一年, 最后一年);发行年份不在里面的歌不要。"""
-    songs, outside = [], 0
+    songs, outside, junk = [], 0, 0
     for song in json.loads(text)['songs']:
         title, artist = clean_text(song.get('title'), 200), clean_text(song.get('artist'), 200)
         if not title:
+            continue
+        if not real_song(title, artist):
+            junk += 1
             continue
         year = song.get('year')
         if years and not (isinstance(year, int) and years[0] <= year <= years[1]):
@@ -179,7 +182,21 @@ def parse(text, count, years=None):
         songs.append((title, artist))
     if outside:
         log.info("autopilot: dropped %d songs released outside %d-%d", outside, *years)
+    if junk:
+        log.info("autopilot: dropped %d placeholder entries", junk)
     return songs[:count]
+
+
+#: 实测 Claude 偶尔在歌单里塞的占位:"completely wrong — x" "completely? — completely?"
+#: "completely accurate placeholder — x" "completely — 陳奕迅"
+_PLACEHOLDER_RE = re.compile(r'placeholder|^completely\b', re.I)
+
+
+def real_song(title, artist):
+    """占位条目进不了匹配:歌手名没有,搜 YouTube 时只靠歌名,几个英文词就能配上不相干的视频。"""
+    if len(artist.strip()) < 2 or title.strip().casefold() == artist.strip().casefold():
+        return False
+    return not (_PLACEHOLDER_RE.search(title) or _PLACEHOLDER_RE.search(artist))
 
 
 # "00 年代" "90s" "1980年代" "80-90年代" "八九十年代";说的是"风格"时不算(80 年代风的新歌也行)
