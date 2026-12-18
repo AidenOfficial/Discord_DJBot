@@ -70,8 +70,8 @@ class TestSolveFilepath:
 
 class TestForLog:
     def test_line_breaks_and_control_characters_become_spaces(self):
-        assert util.for_log('a\r\nb\nc\rd\x00e\x1bf\x7fg\x85h i j\tk') == \
-            'a  b c d e f g h i j k'
+        raw = 'a\r\nb\nc\rd\x00e\x1bf\x7fg\x85h' + chr(0x2028) + 'i' + chr(0x2029) + 'j\tk'
+        assert util.for_log(raw) == 'a  b c d e f g h i j k'
 
     def test_plain_text_and_non_strings_unchanged(self):
         assert util.for_log('夜に駆ける / YOASOBI') == '夜に駆ける / YOASOBI'
