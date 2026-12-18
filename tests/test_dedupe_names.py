@@ -15,6 +15,7 @@ import test_same_song as ts  # noqa: E402
 import variables as var  # noqa: E402
 import web_context  # noqa: E402
 import web_security  # noqa: E402
+from database import Condition  # noqa: E402
 from media import artists, same_song, song_name  # noqa: E402
 from media.cache import CachedItemWrapper, MusicCache  # noqa: E402
 from media.playlist import OneshotPlaylist  # noqa: E402
@@ -241,6 +242,16 @@ class HttpTest(Base):
         words = var.music_db.query_music_by_keywords(['海芋恋'], guild_id=scoped, hide_merged_in=guild)
         tags = var.music_db.query_music_by_tags(['rain'], guild_id=scoped, hide_merged_in=guild)
         return {r['id'] for r in words}, {r['id'] for r in tags}
+
+
+class TasteTest(Base):
+    def test_plays_of_a_merged_duplicate_count_for_the_original_artist(self):
+        # only D was ever played in G; the taste list still has the singer, through O
+        o, d = self.merged_while_playing()
+        artists.Classifier(var.music_db).rebuild()
+        self.assertEqual([(o, d, 0, G)], self.history())
+        from bot import library_scope
+        self.assertEqual(['萧敬腾'], var.music_db.top_artists(G, 15, library_scope.restrict(Condition(), G)))
 
 
 if __name__ == '__main__':

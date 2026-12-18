@@ -119,6 +119,29 @@ class ArtistApiTest(unittest.TestCase):
         self.assertEqual(['Bruno Mars', 'Jam Hsiao', 'ROSÉ'], top())
         self.assertEqual([], var.music_db.top_artists('', 15, Condition()))
 
+    def test_most_played_artists_follow_this_servers_corrections(self):
+        # 歌手分类跟着更正走:g1 自己填的歌手进 g1 的口味提示,别的服务器还是原来的歌手
+        from database import PlayHistoryDatabase
+        from media import song_name
+        item_id = 'c' * 32
+        var.music_db.insert_music({'id': item_id, 'type': 'url', 'title': 'Talking to the Moon', 'path': '',
+                                   'url': 'http://y', 'tags': [], 'keywords': 'Talking to the Moon',
+                                   'artist': 'Bruno Mars', 'duration': 1, 'ready': 'yes', 'thumbnail': None})
+        artists.Classifier(var.music_db).rebuild()
+        history = PlayHistoryDatabase(var.music_db.db_path)
+        for guild in ('g1', 'g2'):
+            for _ in range(20):
+                history.record(item_id, '', 'url', 'u', guild_id=guild)
+        song_name.set_manual('g1', {'id': item_id, 'type': 'url', 'title': 'Talking to the Moon'},
+                             'Talking to the Moon', 'Typed Singer', 'u1', 'Ann')
+
+        def top(guild):
+            return var.music_db.top_artists(guild, 15, library_scope.restrict(Condition(), guild))
+        self.assertEqual('Typed Singer', top('g1')[0])
+        self.assertNotIn('Bruno Mars', top('g1'))
+        self.assertEqual('Bruno Mars', top('g2')[0])
+        self.assertNotIn('Typed Singer', top('g2'))
+
     def test_members_of_a_multi_server_bot_only_see_files(self):
         with mock.patch('web_context.hub', return_value=object()), \
                 mock.patch('web_context.is_owner', return_value=False):

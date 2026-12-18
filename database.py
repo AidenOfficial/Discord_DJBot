@@ -829,6 +829,7 @@ class MusicDatabase:
     def top_artists(self, guild_id, limit, visible):
         """这个服务器放得最多的歌手名(只数主要歌手,同一位的不同写法算一个,取最常用的写法)。
         visible:这个服务器看得到的曲库(library_scope.restrict 过的条件);看不到的歌不算。
+        歌手按这个服务器改过的算(server_artists);并进别的歌的视频,播放记录的 item_id 已经是原来那首。
         play_history 和歌手表都在这个库里;还没建出来就是 []。"""
         if not guild_id or limit <= 0:
             return []
@@ -836,10 +837,10 @@ class MusicDatabase:
         try:
             rows = conn.execute(
                 "SELECT COALESCE(g.grp, a.key), a.name, COUNT(*) FROM play_history h "
-                "JOIN music_artist a ON a.item_id = h.item_id AND a.position = 0 "
+                f"JOIN {SERVER_ARTISTS} a ON a.item_id = h.item_id AND a.position = 0 "
                 "LEFT JOIN artist_alias g ON g.key = a.key "
                 f"WHERE h.guild_id = ? AND h.item_id IN (SELECT id FROM music WHERE id != 'info' AND {visible.sql(conn)}) "
-                "GROUP BY 1, 2", [str(guild_id)] + visible.filler).fetchall()
+                "GROUP BY 1, 2", [*server_artists(guild_id), str(guild_id)] + visible.filler).fetchall()
         except sqlite3.OperationalError:
             return []
         finally:
