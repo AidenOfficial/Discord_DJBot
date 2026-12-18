@@ -133,7 +133,7 @@ export const en = {
   'queue.endRepeat': 'Then back to the top',
   'queue.endSingle': 'Same song, over and over',
   'queue.endRandom': 'Then shuffle and go again',
-  'queue.endAutoplay': '( ˘ω˘ ) Enjoy your Autopilot',
+  'queue.endAutoplay': '( ˘ω˘ ) Enjoy your autopilot',
   'queue.clear': 'Clear all',
   'queue.preparing': 'preparing',
   'queue.full': 'The queue is full. Let a few songs play first.',
