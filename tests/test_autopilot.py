@@ -335,7 +335,12 @@ class QueuedTitleTest(Base):
                 mock.patch('web_api.requester_display_name', str), \
                 mock.patch('web_api.requester_avatar', lambda user: None):
             autopilot.start(self.session, Requester('Aiden', '77'), 'city pop', person='p')
-            summary = _item_summary(self.session.playlist[0], 0)
+            # _item_summary reads the request's server (shown names are per server): it only runs in a request
+            from flask import Flask
+            with Flask(__name__).test_request_context('/'), \
+                    mock.patch('web_context.guild_id', return_value=self.session.guild_id), \
+                    mock.patch('web_context.session', return_value=self.session):
+                summary = _item_summary(self.session.playlist[0], 0)
         self.assertEqual(video['title'], summary['title'])
         self.assertFalse(summary['title'].startswith('http'))
         self.assertEqual(290, summary['duration'])
