@@ -41,6 +41,61 @@ def escape(text):
     return ''.join(out)
 
 
+# ---- 外来文字(歌名、歌手、点歌人、歌单名……)放进 Discord 消息 ----------------------------------
+# 视频标题、电台的 ICY 标题、网页里自己填的歌名都是别人写的:不能让它变成提及、链接、标题、换行或
+# 加粗。每种去处一个函数;guard 测试(tests/test_guards.py)盯着歌名不经过它们就拼进消息。
+
+_ZWSP = chr(0x200B)  # zero-width space
+# @everyone / @here / <@id> / <@&id> / <#id> / </cmd:id> / <:emoji:id> / <t:时间戳> 的样子:
+# 客户端关了提及(AllowedMentions.none())也会把它们画成高亮,在 @ 和 < 后面插一个零宽空格
+_MENTION_LIKE = re.compile(r'@|<(?=[@#:]|a:|t:|/[\w -]{1,32}:)')
+# 只在行首有意义的 Markdown:标题、列表、编号
+_LINE_START = re.compile(r'^(#|-|\+|\d+(?=\.))')
+
+
+def one_line(text):
+    """所有空白(换行、制表、U+2028……)合成一个空格。"""
+    return ' '.join(str(text or '').split())
+
+
+def _defuse(text):
+    return _MENTION_LIKE.sub(lambda m: m.group(0) + _ZWSP, one_line(text))
+
+
+def chat_text(text):
+    """放进 bot 的 HTML 聊天消息(send_msg / send_channel_msg → html_to_markdown)。
+    HTML 转义在这里做,Markdown 转义由 html_to_markdown 对文本节点做。"""
+    return html.escape(_defuse(text), quote=True)
+
+
+def _markdown(text):
+    escaped = escape(text)
+    return _LINE_START.sub(r'\\\1', escaped)
+
+
+def embed_text(text, limit):
+    """放进 embed 的标题、说明、字段值,或者语音频道状态(都按 Markdown 显示):最多 limit 个字。
+    超长时先截原文再转义,不会在转义符中间截断。"""
+    text = _defuse(text)
+    out = _markdown(text)
+    if len(out) <= limit:
+        return out
+    low, high = 0, len(text)  # the longest prefix whose escaped form still leaves room for '…'
+    while low < high:
+        mid = (low + high + 1) // 2
+        if len(_markdown(text[:mid])) <= limit - 1:
+            low = mid
+        else:
+            high = mid - 1
+    return _markdown(text[:low]) + '…'
+
+
+def plain_text(text, limit):
+    """不按 Markdown 显示的地方(bot 的"正在听"、embed 的作者行和页脚):一行,最多 limit 个字。"""
+    text = _defuse(text)
+    return text if len(text) <= limit else text[:limit - 1] + '…'
+
+
 class _Converter(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)

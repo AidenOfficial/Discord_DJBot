@@ -140,6 +140,8 @@ RULES = {
     'companion': (('client', 60, 60),),
     # 小程序拿一次性码换令牌:登录前只能按 IP,只数换错的
     'companion_code': (('ip', 20, 60),),
+    # 改歌名(web_song_name):人打的字会出现在全服务器的屏幕上,按人、按服务器都限
+    'song_name': (('client', 10, 600), ('guild', 60, 3600)),
 }
 
 PRUNE_EVERY = 500

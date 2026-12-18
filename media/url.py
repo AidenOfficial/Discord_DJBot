@@ -12,9 +12,11 @@ import glob
 from io import BytesIO
 from urllib.parse import urlparse
 import base64
+import html
 
+from bot.discord_format import chat_text
 from constants import tr_cli as tr
-from media import artwork, bilibili, failure, same_song
+from media import artwork, bilibili, failure, same_song, song_name
 import variables as var
 from media.item import BaseItem, item_builders, item_loaders, item_id_generators, ValidationFailedError, \
     PreparationFailedError, BlockedHereError, validation_guild
@@ -687,16 +689,17 @@ class URLItem(BaseItem):
             url=self.url
         )
 
-    def format_song_string(self, user):
+    def format_song_string(self, user, guild_id=None):
         if self.ready in ['validated', 'yes']:
+            shown = song_name.chat(self, guild_id) if self.title else "??"
             return tr("url_item",
-                      title=self.title if self.title else "??",
-                      url=self.url,
-                      user=user)
-        return self.url
+                      title=shown,
+                      url=html.escape(self.url, quote=True),
+                      user=chat_text(user))
+        return chat_text(self.url)
 
-    def format_current_playing(self, user):
-        display = tr("now_playing", item=self.format_song_string(user))
+    def format_current_playing(self, user, guild_id=None):
+        display = tr("now_playing", item=self.format_song_string(user, guild_id))
 
         if self.thumbnail:
             thumbnail_html = '<img width="80" src="data:image/jpge;base64,' + \

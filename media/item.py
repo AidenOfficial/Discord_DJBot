@@ -135,10 +135,11 @@ class BaseItem:
             self.tags = []
             self.version += 1
 
-    def format_song_string(self, user):
+    def format_song_string(self, user, guild_id=None):
+        """One chat line about this song for server guild_id (its shown name, media/song_name.py)."""
         return self.id
 
-    def format_current_playing(self, user):
+    def format_current_playing(self, user, guild_id=None):
         return self.id
 
     def format_title(self):

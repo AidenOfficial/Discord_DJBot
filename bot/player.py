@@ -8,15 +8,18 @@ import time
 
 import variables as var
 from constants import tr_cli as tr
-from media import lyrics, same_song, sponsorblock
+from media import lyrics, same_song, song_name, sponsorblock
 from media.cache import ItemNotCachedError, discard_everywhere
 from media.item import BlockedHereError, SongError, ValidationFailedError, validating_for
 
 from . import downloads, notices
+from .discord_format import plain_text
 from .session_queue import SessionQueue
 
 #: 服务器设置:'1' = 有人手动暂停着,重启后也不自己放
 PAUSED_KEY = 'paused'
+#: bot 的"正在听"两行各自的长度上限(Discord)
+PRESENCE_MAX = 128
 
 
 class PlayerMixin(SessionQueue):
@@ -264,13 +267,14 @@ class PlayerMixin(SessionQueue):
         # 开着"正在播放"面板时不再另发一条文字公告(面板本身就是)
         panel = getattr(getattr(self, 'now_playing', None), 'panel_enabled', False)
         if var.config.getboolean('bot', 'announce_current_music') and not quiet and not panel:
-            self.send_channel_msg(music_wrapper.format_current_playing())
+            self.send_channel_msg(music_wrapper.format_current_playing(self.guild_id))
         try:
-            item = music_wrapper.item()
-            self.update_activity(getattr(item, 'track', '') or music_wrapper.format_title(),
-                                 getattr(item, 'artist', '') or '')
+            # 账号状态所有服务器都看得到:只用自动认出的名字,不用哪个服务器改的(song_name.automatic)
+            name = song_name.automatic(music_wrapper.item())
+            self.update_activity(plain_text(name.title or music_wrapper.format_title(), PRESENCE_MAX),
+                                 plain_text(name.artist, PRESENCE_MAX))
         except Exception:
-            self.update_activity(music_wrapper.format_title())
+            self.update_activity(plain_text(music_wrapper.format_title(), PRESENCE_MAX))
 
         if var.config.getboolean('debug', 'ffmpeg'):
             ffmpeg_debug = "debug"
@@ -440,7 +444,7 @@ class PlayerMixin(SessionQueue):
         time.sleep(1)
         try:
             if self.is_waiting_for(wrapper.id):
-                self.send_channel_msg(tr('download_in_progress', item=wrapper.format_title()))
+                self.send_channel_msg(tr('download_in_progress', item=song_name.chat(wrapper, self.guild_id)))
         except ItemNotCachedError:
             pass  # 已经切走、移出缓存了
 
@@ -687,13 +691,13 @@ class PlayerMixin(SessionQueue):
             # 只在 bot 真的在等这首时才播报:后台预下载、边下边播已经在放的,都不刷屏
             waiting = self.is_waiting_for(wrapper.id)
             if waiting and not announced_wait and now - start >= wait_notice_after:
-                title = getattr(item, 'title', '') or getattr(item, 'url', '') or '...'
+                title = song_name.chat(item, self.guild_id) or '...'
                 self.send_channel_msg(tr('download_waiting', item=title, detail=self._prep_detail(wrapper)))
                 announced_wait = True
                 last_msg_time = now
             if waiting and now - start >= grace and getattr(item, 'downloading', False):
                 progress = getattr(item, 'progress', 0.0) or 0.0
-                title = getattr(item, 'title', '') or getattr(item, 'url', '') or '...'
+                title = song_name.chat(item, self.guild_id) or '...'
                 if progress <= 0.0:
                     # 已经说过"在等什么、还要多久"就不再重复"开始下载"
                     if not announced_unknown and not announced_wait and now - last_msg_time >= min_gap:
@@ -716,7 +720,7 @@ class PlayerMixin(SessionQueue):
             except Exception:
                 finished = False
             if finished:
-                title = getattr(item, 'title', '') or getattr(item, 'url', '') or '...'
+                title = song_name.chat(item, self.guild_id) or '...'
                 self.send_channel_msg(tr('download_finished', item=title))
 
     # =======================

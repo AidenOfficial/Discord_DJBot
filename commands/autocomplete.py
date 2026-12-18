@@ -9,6 +9,7 @@ import variables as var
 from bot import library_scope
 from constants import tr_cli as tr
 from database import RECENT_TAG, Condition
+from media import song_name
 
 log = logging.getLogger("bot")
 
@@ -30,7 +31,7 @@ def _queue(bot, ctx, current):
     current_index = playlist.current_index
     for i, wrapper in enumerate(list(playlist)):
         try:
-            title = wrapper.format_title()
+            title = song_name.shown(wrapper, bot.guild_id).label or wrapper.format_title()
         except Exception:
             continue
         if not _matches(current, title, str(i + 1)):

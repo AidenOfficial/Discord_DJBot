@@ -23,6 +23,7 @@ from bot.discord_users import Requester
 from database import Condition
 from media.artist_rules import artist_key
 from media.cache import get_cached_wrapper_by_id, get_cached_wrappers, tag_group
+from media import song_name
 from media.item import dicts_to_items
 from util import for_log as _for_log
 from web_security import json_body as _payload, rate_limited
@@ -62,7 +63,8 @@ def visible_types(scoped=None):
 
 def build_query_condition(payload, allowed=ITEM_TYPES):
     """type(逗号分隔)/ dir(仅 type=file)/ tags(逗号分隔,全部命中)/ keywords(空格分隔,全部命中)。
-    allowed 之外的类型静默去掉;去完什么都不剩返回 None。"""
+    allowed 之外的类型静默去掉;去完什么都不剩返回 None。
+    关键词也找当前服务器改过的歌名和这个服务器看到的歌手(media/song_name.py)。"""
     types = [t for t in str(payload.get('type') or ','.join(ITEM_TYPES)).split(',') if t]
     if not types or any(t not in ITEM_TYPES for t in types):
         abort(400)
@@ -87,11 +89,13 @@ def build_query_condition(payload, allowed=ITEM_TYPES):
         if tag:
             condition.and_like("tags", f"%{tag},%", case_sensitive=False)
 
-    for keyword in str(payload.get('keywords') or '').split(" "):
+    keywords = str(payload.get('keywords') or '').split(" ")
+    guild_id = web_context.guild_id() if any(keywords) else None
+    for keyword in keywords:
         if keyword:
             key = artist_key(keyword)
             # 一个字母几乎每位歌手都有,不拿来找歌手
-            condition.and_keyword(keyword, '' if len(key) < 2 and key.isascii() else key)
+            condition.and_keyword(keyword, '' if len(key) < 2 and key.isascii() else key, guild_id)
 
     condition.order_by('create_at', desc=True)
     return condition
@@ -111,30 +115,39 @@ def _listed_condition(payload, scoped):
     if condition is None:
         return None
     if payload.get('uncategorised'):
-        condition.and_no_artist()
+        condition.and_no_artist(web_context.guild_id())
     elif payload.get('artist'):
-        condition.and_artist(payload['artist'])
+        condition.and_artist(payload['artist'], web_context.guild_id())
     if scoped:
         condition.and_from_guild(scoped)
     return library_scope.hide_merged(condition, web_context.guild_id())
 
 
-def _item_payload(item, artists=(), first=None):
-    """artists:分类得到的歌手(media/artists.py)。first:当前服务器里第一次是谁点的
-    (MusicDatabase.first_requesters 的一条);没有记录就是 None,哪怕别的服务器有人点过。"""
+def _item_payload(item, artists=(), first=None, guild_id=None, merged=0):
+    """artists:这个服务器看到的歌手(song_name.artists_of)。first:当前服务器里第一次是谁点的
+    (MusicDatabase.first_requesters 的一条);没有记录就是 None,哪怕别的服务器有人点过。
+    track:这个服务器显示的歌名(song_name.shown),和 title(原标题)一样时是 ''。merged:并进来的重复视频数。"""
     name, discord_id, asked_at = first or (None, None, None)
     who = Requester(name, discord_id)
+    shown = song_name.shown(item, guild_id)
     result = {'id': item.id, 'title': item.title, 'type': item.type,
+              'track': shown.title if shown.title != item.title else '',
               'duration': getattr(item, 'duration', 0) or 0, 'tags': list(item.tags), 'thumb': '',
               'requester': requester_display_name(who) or None,
-              'requester_avatar': requester_avatar(who), 'asked_at': asked_at}
-    if item.type != 'radio' and item.thumbnail:
+              'requester_avatar': requester_avatar(who), 'asked_at': asked_at, 'merged': merged}
+    if song_name.wants_video_cover(item, guild_id):
+        small = song_name.video_cover_small(item.id)
+        result['thumb'] = f"data:image/JPEG;base64,{small}" if small else ''
+        if not small:
+            song_name.ensure_video_cover(item)
+    elif item.type != 'radio' and item.thumbnail:
         result['thumb'] = f"data:image/PNG;base64,{item.thumbnail}"
-    if item.type == 'file':
-        result['path'] = item.path
+    result['path'] = item.path if item.type == 'file' else item.url
+    if shown.source == 'manual':
+        result['artist'] = shown.artist
+    elif item.type == 'file' and shown.source != 'raw':
         result['artist'] = item.artist or ', '.join(artists)
     else:
-        result['path'] = item.url
         result['artist'] = ', '.join(artists)
     return result
 
@@ -169,7 +182,8 @@ def create_blueprint(requires_auth):
         if scoped:
             condition.and_from_guild(scoped)
         library_scope.hide_merged(condition, web_context.guild_id())
-        artists, uncategorised = var.music_db.artists.summary(_visible_condition(scoped), condition, words)
+        artists, uncategorised = var.music_db.artists.summary(_visible_condition(scoped), condition, words,
+                                                              web_context.guild_id())
         return jsonify({'artists': artists, 'uncategorised': uncategorised})
 
     @api.route('/query', methods=['POST'])
@@ -196,11 +210,15 @@ def create_blueprint(requires_auth):
         condition.offset((current_page - 1) * ITEM_PER_PAGE)
         condition.limit(ITEM_PER_PAGE)
 
+        guild_id = web_context.guild_id()
         items = dicts_to_items(var.music_db.query_music(condition))
-        artists = var.music_db.artists.names_of(item.id for item in items)
-        firsts = var.music_db.first_requesters((item.id for item in items), web_context.guild_id())
+        ids = [item.id for item in items]
+        artists = song_name.artists_of(guild_id, ids)
+        firsts = var.music_db.first_requesters(ids, guild_id)
+        merged = song_name.merged_count(guild_id, ids)
         return jsonify({
-            'items': [_item_payload(item, artists.get(item.id, ()), firsts.get(item.id)) for item in items],
+            'items': [_item_payload(item, artists.get(item.id, ()), firsts.get(item.id), guild_id,
+                                    merged.get(item.id, 0)) for item in items],
             'total': total_count,
             'total_pages': page_count,
             'active_page': current_page,

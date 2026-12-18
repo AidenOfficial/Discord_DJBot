@@ -1,5 +1,4 @@
 # coding=utf-8
-import html
 import logging
 import threading
 from urllib.parse import urlparse
@@ -7,9 +6,10 @@ from urllib.parse import urlparse
 from constants import tr_cli as tr
 import util
 import variables as var
+from bot.discord_format import chat_text
 from bot.now_playing import mode_label
 from database import shown_tags
-from media import lyrics
+from media import lyrics, song_name
 
 from ._shared import send_multi_lines
 from .streaming import _cancel_spotify_feeders
@@ -81,7 +81,7 @@ def cmd_play(bot, user, text, command, parameter):
         elif bot.is_pause:
             bot.resume()
         elif bot.playlist.current_item():
-            bot.send_msg(bot.playlist.current_item().format_current_playing(), text)
+            bot.send_msg(bot.playlist.current_item().format_current_playing(bot.guild_id), text)
     else:
         bot.is_pause = False
         bot.send_msg(tr('queue_empty'), text)
@@ -124,7 +124,7 @@ def cmd_stop_and_getout(bot, user, text, command, parameter):
 def cmd_current_music(bot, user, text, command, parameter):
     current = bot.playlist.current_item()  # 还没开始播(指针 -1)时没有当前曲
     if current:
-        bot.send_msg(current.format_current_playing(), text)
+        bot.send_msg(current.format_current_playing(bot.guild_id), text)
     else:
         bot.send_msg(tr('not_playing'), text)
 
@@ -143,7 +143,7 @@ def cmd_lyrics(bot, user, text, command, parameter):
         return
     item = current.item()
     ident = lyrics.identity(item)
-    if ident is None:
+    if ident is None or not song_name.lyrics_allowed(item, bot.guild_id):
         bot.send_msg(tr('lyrics_unknown_song'), text)
         return
     if ident == 'waiting':
@@ -161,7 +161,7 @@ def _send_lyrics(bot, text, item, data):
     if data is None:
         bot.send_msg(tr('lyrics_pending'), text)
         return
-    song = html.escape(f"{data.get('artist') or ''} - {data.get('title') or item.format_title()}".strip(' -'))
+    song = chat_text(f"{data.get('artist') or ''} - {data.get('title') or item.format_title()}".strip(' -'))
     if data['status'] == 'instrumental':
         bot.send_msg(tr('lyrics_instrumental', song=song), text)
     elif data['status'] != 'found':
@@ -195,7 +195,7 @@ def cmd_remove(bot, user, text, command, parameter):
         if index == bot.playlist.current_index:
             removed = bot.playlist[index]
             bot.send_msg(tr('removing_item',
-                                      item=removed.format_title()), text)
+                                      item=song_name.chat(removed, bot.guild_id)), text)
             log.info("cmd: delete from playlist: " + removed.format_debug_string())
 
         bot.remove_from_queue(index)
@@ -214,13 +214,13 @@ def cmd_queue(bot, user, text, command, parameter):
         for i, music in enumerate(bot.playlist):
             tags = ''
             if shown := shown_tags(music.item().tags):
-                tags = "<sup>{}</sup>".format(", ".join(shown))
+                tags = "<sup>{}</sup>".format(chat_text(", ".join(shown)))
             if i == bot.playlist.current_index:
                 newline = "<b style='color:orange'>{} ({}) {} </b> {}".format(i + 1, music.display_type(),
-                                                                              music.format_title(), tags)
+                                                                              song_name.chat(music, bot.guild_id), tags)
             else:
                 newline = '<b>{}</b> ({}) {} {}'.format(i + 1, music.display_type(),
-                                                        music.format_title(), tags)
+                                                        song_name.chat(music, bot.guild_id), tags)
 
             msgs.append(newline)
 
@@ -254,7 +254,7 @@ def cmd_repeat(bot, user, text, command, parameter):
             )
             log.info("bot: add to playlist: " + music.format_debug_string())
 
-        bot.send_channel_msg(tr("repeat", song=music.format_song_string(), n=str(repeat)))
+        bot.send_channel_msg(tr("repeat", song=music.format_song_string(bot.guild_id), n=str(repeat)))
     else:
         bot.send_msg(tr("queue_empty"), text)
 

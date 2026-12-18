@@ -4,14 +4,16 @@
 
 会话不需要准备任何东西,能 send_channel_msg 就行;记录挂在会话对象的 _notices 上。"""
 
-import html
 import itertools
 import logging
 import threading
 import time
 from collections import deque
 
+import util
+from bot.discord_format import chat_text
 from constants import tr_cli as tr
+from media import song_name
 
 log = logging.getLogger("bot")
 
@@ -30,8 +32,8 @@ def report(session, wrapper, error):
         if session is None or wrapper.__dict__.get('_failure_told'):
             return
         wrapper._failure_told = True
-    title = _title(wrapper)
-    log.warning("bot: cannot play %s: %s %s", title, error.reason, error.msg or '')
+    title = _title(wrapper, getattr(session, 'guild_id', None))
+    log.warning("bot: cannot play %s: %s %s", util.for_log(title), error.reason, util.for_log(error.msg or ''))
     notice = {'id': next(_ids), 'title': title, 'reason': error.reason, 'params': error.params}
     board = session.__dict__.setdefault('_notices', deque(maxlen=KEEP_COUNT))
     board.append((time.time(), notice))
@@ -47,14 +49,13 @@ def recent(session):
 def _message(title, user, error):
     reason = tr('fail_' + error.reason, **error.params)
     if user and user != 'AutoPlay':
-        return tr('cannot_play_requested', item=html.escape(title), user=html.escape(user), reason=reason)
-    return tr('cannot_play', item=html.escape(title), reason=reason)
+        return tr('cannot_play_requested', item=chat_text(title), user=chat_text(user), reason=reason)
+    return tr('cannot_play', item=chat_text(title), reason=reason)
 
 
-def _title(wrapper):
+def _title(wrapper, guild_id=None):
+    """这个服务器显示的歌名(原文,网页自己转义);条目已经不在缓存里了就用最后见到的那个。"""
     try:
-        return wrapper.format_title()
+        return song_name.shown(wrapper, guild_id).label or wrapper.format_title()
     except Exception:
-        # 条目已经不在缓存里了:用最后见到的那个
-        last = getattr(wrapper, 'last_item', None)
-        return last.format_title() if last is not None else wrapper.id
+        return wrapper.id

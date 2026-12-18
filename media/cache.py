@@ -316,11 +316,12 @@ class CachedItemWrapper:
         fn = getattr(self.item(), 'playable_from', None)
         return fn(playhead, buffer_secs) if fn else False
 
-    def format_current_playing(self):
-        return self.item().format_current_playing(self.shown_user)
+    # guild_id:哪个服务器的聊天,歌名按那里显示的来(media/song_name.py)
+    def format_current_playing(self, guild_id=None):
+        return self.item().format_current_playing(self.shown_user, guild_id)
 
-    def format_song_string(self):
-        return self.item().format_song_string(self.shown_user)
+    def format_song_string(self, guild_id=None):
+        return self.item().format_song_string(self.shown_user, guild_id)
 
     def format_title(self):
         return self.item().format_title()

@@ -17,6 +17,7 @@ import threading
 import time
 from io import BytesIO
 
+from bot.discord_format import embed_text, plain_text
 from constants import tr_cli as tr
 
 log = logging.getLogger("bot")
@@ -33,6 +34,10 @@ BAR_WIDTH = 18
 LIVE_TYPES = ('radio', 'livestream')
 #: Discord 语音频道状态的长度上限
 VOICE_STATUS_MAX = 500
+#: Discord embed 的标题、字段值长度上限;点歌人名字在页脚里最多占多少
+EMBED_TITLE_MAX = 256
+EMBED_FIELD_MAX = 1024
+NAME_MAX = 100
 #: 面板按钮"循环"在这几个模式之间切换;随机 / 自动播放时点一下回到 one-shot
 MODE_CYCLE = ('one-shot', 'repeat', 'single')
 #: 没有封面时 embed 左边的颜色(Discord 蓝)
@@ -85,9 +90,20 @@ def _requester(wrapper):
         return user
 
 
-def _cover_source(item):
-    """(key, path, b64):高清封面文件优先,没有就用条目自带的小缩略图。key 变了说明封面换了。"""
-    from media import artwork
+def _cover_source(item, guild_id=None):
+    """(key, path, b64):高清封面文件优先,没有就用条目自带的小缩略图。key 变了说明封面换了。
+    这个服务器说"不是这首歌"时用视频自己的封面(media/song_name.py),还没下好就先不放封面。"""
+    from media import artwork, song_name
+    if song_name.wants_video_cover(item, guild_id):
+        path = song_name.video_cover(item.id)
+        if path is None:
+            song_name.ensure_video_cover(item)
+            return None, None, None
+        try:
+            mtime = os.path.getmtime(path)
+        except OSError:
+            mtime = 0
+        return ('raw', item.id, mtime), path, None
     path = None
     try:
         if artwork.has_hd(item.id):
@@ -125,16 +141,20 @@ def snapshot(bot):
         status = 'playing'
     # 真的在出声(或在为这首做准备)。启动时恢复的队列 is_pause 是 False,但 ffmpeg 没在跑,不算在放
     active = status == 'loading' or (status == 'playing' and getattr(bot, 'thread', None) is not None)
-    cover_key, cover_path, cover_b64 = _cover_source(item)
+    from media import song_name
+    guild_id = getattr(bot, 'guild_id', None)
+    shown = song_name.shown(item, guild_id)
+    cover_key, cover_path, cover_b64 = _cover_source(item, guild_id)
     url = getattr(item, 'url', '') or ''
     volume = getattr(getattr(bot, 'volume_helper', None), 'plain_volume_set', None)
     return {
         'id': item.id,
         'status': status,
         'active': active,
-        'title': getattr(item, 'track', '') or item.format_title(),
-        'artist': getattr(item, 'artist', '') or '',
-        'album': getattr(item, 'album', '') or '',
+        # 这个服务器显示的名字(media/song_name.py),Discord 上怎么转义由 build_panel / voice_status 管
+        'title': shown.title or item.format_title(),
+        'artist': shown.artist,
+        'album': song_name.album(item, guild_id),
         'url': url if url.startswith(('http://', 'https://')) else '',
         'live': item_type in LIVE_TYPES,
         'duration': getattr(item, 'duration', 0) or 0,
@@ -156,7 +176,8 @@ def voice_status(snap):
         return ''
     name = snap['title'] + (f" — {snap['artist']}" if snap['artist'] else '')
     lead = f"{tr('np_status_paused')} ·" if snap['status'] == 'paused' else '♪'
-    return f"{lead} {name}"[:VOICE_STATUS_MAX]
+    # 状态按 Markdown 显示:歌名转义成一行,截到剩下的长度(先截后转义,不会截出半个转义)
+    return f"{lead} {embed_text(name, VOICE_STATUS_MAX - len(lead) - 1)}"
 
 
 def build_panel(snap):
@@ -173,19 +194,19 @@ def build_panel(snap):
 
     fields = []
     if snap['artist']:
-        fields.append((tr('np_artist'), snap['artist']))
+        fields.append((tr('np_artist'), embed_text(snap['artist'], EMBED_FIELD_MAX)))
     if snap['album']:
-        fields.append((tr('np_album'), snap['album']))
+        fields.append((tr('np_album'), embed_text(snap['album'], EMBED_FIELD_MAX)))
 
     footer = [tr('np_footer', mode=mode_label(snap['mode']), index=snap['index'], total=snap['total'])]
     if snap['volume'] is not None:
         footer.append(tr('np_volume', volume=snap['volume']))
     if snap['requester']:
-        footer.append(tr('np_requester', name=snap['requester']))
+        footer.append(tr('np_requester', name=plain_text(snap['requester'], NAME_MAX)))
 
     return {
         'author': tr(f'np_status_{status}'),
-        'title': snap['title'],
+        'title': embed_text(snap['title'], EMBED_TITLE_MAX),
         'url': snap['url'],
         'description': progress,
         'fields': fields,
@@ -199,7 +220,7 @@ def build_ended(last):
     """队列放完:面板定格在最后一首,去掉进度条和按钮。"""
     return {
         'author': tr('np_status_ended'),
-        'title': last['title'] if last else '',
+        'title': embed_text(last['title'], EMBED_TITLE_MAX) if last else '',
         'url': last['url'] if last else '',
         'description': tr('np_ended'),
         'fields': [],

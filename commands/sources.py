@@ -9,11 +9,13 @@ import variables as var
 import web_search
 from pyradios import RadioBrowser
 from database import Condition
+from media import song_name
 from media.item import dict_to_item
 from media.cache import get_cached_wrapper_from_scrap, get_cached_wrapper, get_cached_wrapper_from_dict, \
     get_cached_wrappers_from_dicts, tag_group
 from media.url_from_playlist import get_playlist_info
 from bot import library_scope
+from bot.discord_format import chat_text
 from bot.limits import limits_for
 
 from . import _shared
@@ -46,7 +48,8 @@ def cmd_play_file(bot, user, text, command, parameter, do_not_refresh_cache=Fals
 
         for music_wrapper in music_wrappers:
             log.info("cmd: add to playlist: " + music_wrapper.format_debug_string())
-            msgs.append("<b>{:s}</b> ({:s})".format(music_wrapper.item().title, music_wrapper.item().path))
+            msgs.append("<b>{:s}</b> ({:s})".format(song_name.chat(music_wrapper, bot.guild_id),
+                                                    chat_text(music_wrapper.item().path)))
 
         bot.playlist.extend(music_wrappers)
 
@@ -71,10 +74,10 @@ def cmd_play_file(bot, user, text, command, parameter, do_not_refresh_cache=Fals
         music_wrapper = get_cached_wrapper_from_dict(matches[0], user)
         bot.playlist.append(music_wrapper)
         log.info("cmd: add to playlist: " + music_wrapper.format_debug_string())
-        msgs = [tr('played_best_match', item=matches[0]['title'])]
+        msgs = [tr('played_best_match', item=song_name.chat(matches[0], bot.guild_id))]
         for index, match in enumerate(matches):
             msgs.append("<b>{:d}</b> - <b>{:s}</b> ({:s})".format(
-                index + 1, match['title'], match['path']))
+                index + 1, song_name.chat(match, bot.guild_id), chat_text(match['path'])))
         msgs.append(tr("shortlist_instruction"))
         send_multi_lines(bot, msgs, text)
         return
@@ -104,12 +107,12 @@ def cmd_play_file_match(bot, user, text, command, parameter, do_not_refresh_cach
                     music_wrapper = get_cached_wrapper(dict_to_item(file_dict), user)
                     music_wrappers.append(music_wrapper)
                     log.info("cmd: add to playlist: " + music_wrapper.format_debug_string())
-                    msgs.append("<li><b>{}</b> ({})</li>".format(music_wrapper.item().title,
-                                                                 file[:match.span()[0]]
+                    msgs.append("<li><b>{}</b> ({})</li>".format(song_name.chat(music_wrapper, bot.guild_id),
+                                                                 chat_text(file[:match.span()[0]])
                                                                  + "<b style='color:pink'>"
-                                                                 + file[match.span()[0]: match.span()[1]]
+                                                                 + chat_text(file[match.span()[0]: match.span()[1]])
                                                                  + "</b>"
-                                                                 + file[match.span()[1]:]
+                                                                 + chat_text(file[match.span()[1]:])
                                                                  ))
 
             if count != 0:
@@ -228,13 +231,14 @@ def cmd_rb_query(bot, user, text, command, parameter):
             log.debug(f"cmd: No matches found for rbquery {parameter}")
             bot.send_msg(tr('rb_no_match', query=html.escape(parameter)), text)
         else:
+            # everything from Radio Browser is written by whoever listed the station
             for s in rb_stations:
-                station_id = s['stationuuid']
-                station_name = s['name']
-                country = s['countrycode']
-                codec = s['codec']
-                bitrate = s['bitrate']
-                genre = s['tags']
+                station_id = chat_text(s['stationuuid'])
+                station_name = chat_text(s['name'])
+                country = chat_text(s['countrycode'])
+                codec = chat_text(s['codec'])
+                bitrate = chat_text(s['bitrate'])
+                genre = chat_text(s['tags'])
                 msg += f"<tr><td>{station_id}</td><td>{station_name}</td><td>{genre}</td><td>{codec}/{bitrate}</td><td>{country}</td></tr>"
             msg += '</table>'
             # Full message as html table
@@ -246,8 +250,8 @@ def cmd_rb_query(bot, user, text, command, parameter):
                 msg = tr('rb_query_result')
                 msg += '\n' + _table_head('ID', tr('table_station'))
                 for s in rb_stations:
-                    station_id = s['stationuuid']
-                    station_name = s['name']
+                    station_id = chat_text(s['stationuuid'])
+                    station_name = chat_text(s['name'])
                     msg += f'<tr><td>{station_id}</td><td>{station_name}</td>'
                 msg += '</table>'
                 if len(msg) <= 5000:
@@ -257,8 +261,8 @@ def cmd_rb_query(bot, user, text, command, parameter):
                     log.debug('Result too long stage II')
                     msg = tr('rb_query_result')
                     for s in rb_stations:
-                        station_id = s['stationuuid']
-                        station_name = s['name'][:12]
+                        station_id = chat_text(s['stationuuid'])
+                        station_name = chat_text(s['name'][:12])
                         msg += f'<br>{station_id} - {station_name}'
                     if len(msg) <= 5000:
                         bot.send_msg(msg, text)
@@ -287,7 +291,9 @@ def cmd_rb_play(bot, user, text, command, parameter):
         if url != "-1":
             msg = tr('rb_added') + _table_head('ID', tr('table_station'), tr('table_genre'), tr('table_quality'),
                                                tr('table_country'), tr('table_website')) + \
-                f"<tr><td>{parameter}</td><td>{stationname}</td><td>{genre}</td><td>{codec}/{bitrate}</td><td>{country}</td><td>{homepage}</td></tr></table>"
+                (f"<tr><td>{chat_text(parameter)}</td><td>{chat_text(stationname)}</td><td>{chat_text(genre)}</td>"
+                 f"<td>{chat_text(codec)}/{chat_text(bitrate)}</td><td>{chat_text(country)}</td>"
+                 f"<td>{chat_text(homepage)}</td></tr></table>")
             bot.send_msg(msg, text)
             log.info('cmd: Found url: ' + url)
             music_wrapper = get_cached_wrapper_from_scrap(type='radio', url=url, name=stationname, user=user)
@@ -354,7 +360,7 @@ def _yt_format_result(results):
     msg = _table_head(tr('table_number'), tr('table_title'), tr('table_uploader'))
     for index, item in enumerate(results):
         msg += '<tr><td>{index:d}</td><td>{title}</td><td>{uploader}</td></tr>'.format(
-            index=index + 1, title=html.escape(item['title']), uploader=html.escape(item['uploader']))
+            index=index + 1, title=chat_text(item['title']), uploader=chat_text(item['uploader']))
     msg += '</table>'
 
     return msg
@@ -390,7 +396,8 @@ def cmd_list_file(bot, user, text, command, parameter):
             count += 1
             if count > ITEMS_PER_PAGE:
                 break
-            msgs.append("<li><b>{:d}</b> - <b>{:s}</b> ({:s})</li>".format(index + 1, file['title'], file['path']))
+            msgs.append("<li><b>{:d}</b> - <b>{:s}</b> ({:s})</li>".format(
+                index + 1, song_name.chat(file, bot.guild_id), chat_text(file['path'])))
 
         if count != 0:
             msgs.append("</ul>")
