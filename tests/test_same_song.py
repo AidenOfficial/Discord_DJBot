@@ -431,6 +431,67 @@ class DownloadingTest(Base):
         self.assertNotIn(d, var.cache)
 
 
+class LateWriterTest(Base):
+    """2026-12-18 staging:清理删 D 的同一秒,Lyrics 线程把 D 的歌词写了进去,留下一个没有主人的文件。"""
+
+    def cleaned(self):
+        o, d = self.original_and_duplicate()
+        session = self.queue(G, [d], current=-1)
+        self.requested(session, d)
+        item = var.cache.get_item_by_id(d)
+        same_song.on_recognised(item)
+        self.assertIsNone(var.music_db.query_music_by_id(d))
+        return d, item
+
+    def test_writers_after_the_cleanup_write_nothing(self):
+        d, item = self.cleaned()
+        lyrics.save(d, {'status': 'none', 'lines': []})
+        artwork.save(d, Image.new('RGB', (10, 10)))
+        from media import song_name
+        with mock.patch.object(artwork, '_video_thumbnail_urls', return_value=['https://i.example/x.jpg']), \
+                mock.patch.object(artwork, '_fetch_image', return_value=Image.new('RGB', (10, 10))):
+            song_name._fetch_video_cover(item)
+        self.assertEqual([], self.files_of(d))
+        self.assertIsNone(song_name.video_cover(d))
+        self.assertEqual([], [n for n in os.listdir(artwork.folder()) if n.startswith(d)])
+        self.assertEqual([], [n for n in os.listdir(lyrics.folder()) if n.startswith(d)])
+
+    def test_a_writer_already_writing_finishes_before_the_cleanup(self):
+        import threading
+        o, d = self.original_and_duplicate()
+        os.remove(lyrics.path_for(d))
+        session = self.queue(G, [d], current=-1)
+        self.requested(session, d)
+        replacing, go = threading.Event(), threading.Event()
+        real_replace = os.replace
+
+        def slow_replace(src, dst):
+            if dst.endswith('.json'):
+                replacing.set()
+                go.wait(5)
+            real_replace(src, dst)
+
+        with mock.patch.object(lyrics.os, 'replace', slow_replace):
+            writer = threading.Thread(target=lyrics.save, args=(d, {'status': 'none', 'lines': []}))
+            writer.start()
+            self.assertTrue(replacing.wait(5))  # the Lyrics thread is about to put the file in place
+            merger = threading.Thread(target=same_song.on_recognised, args=(var.cache.get_item_by_id(d),))
+            merger.start()
+            merger.join(0.3)
+            go.set()
+            writer.join(5)
+            merger.join(5)
+        self.assertEqual(o, same_song.merged_into(G, d))
+        self.assertIsNone(var.music_db.query_music_by_id(d))
+        self.assertEqual([], self.files_of(d))
+
+    def test_a_new_request_of_the_link_may_write_again(self):
+        d, item = self.cleaned()
+        again = URLItem(item.url)  # another server asks for the same video later: a new life of the id
+        lyrics.save(again.id, {'status': 'none', 'lines': []})
+        self.assertTrue(os.path.exists(lyrics.path_for(d)))
+
+
 class EndedTest(Base):
     """D 是队列里最后一首:放完之后没有下一次开播,以前要等下一次开播才清掉。"""
 

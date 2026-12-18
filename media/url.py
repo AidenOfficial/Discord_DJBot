@@ -111,6 +111,7 @@ class URLItem(BaseItem):
         self._info_at = 0.0
         self._info_cookies = []
         self._failed_at = 0.0       # 上次校验失败(self.failure)的时间
+        same_song.revived(self.id)  # 并掉清理过的视频又有人点了:又能给它存封面和歌词
 
     def uri(self):
         return self.path

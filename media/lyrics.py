@@ -99,7 +99,14 @@ def save(item_id, data):
     tmp = path + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(data, f, ensure_ascii=False)
-    os.replace(tmp, path)
+    from media import same_song
+    with same_song.writing(item_id) as allowed:
+        if allowed:
+            os.replace(tmp, path)
+        else:
+            os.remove(tmp)  # 查歌词的时候这首被并掉、清理了:不留没有主人的文件
+    if not allowed:
+        return
     _remember(item_id, data)
     _prune()
 

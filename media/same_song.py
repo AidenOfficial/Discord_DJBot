@@ -52,6 +52,7 @@
 队列只在 playlist_lock 里换。
 """
 
+import contextlib
 import importlib
 import json
 import logging
@@ -732,6 +733,7 @@ def split(guild_id, item_id, by_id='', by_name=''):
     if row is None or row[1] != 'merged':
         return False
     o_id, snapshot = row[0], _load(row[2])
+    revived(item_id)  # 拆回来就是曲库里自己的一首了,封面、歌词照常存
     record = snapshot.get('music')
     db = var.music_db
     if isinstance(record, dict) and record.get('title') and db.query_music_by_id(item_id) is None:
@@ -796,17 +798,39 @@ def cleanup(item_id):
         conn.close()
     if not merged or owned:
         return False
-    for path, _, _ in cache_store.scan_files().get(item_id, []):
-        _remove(path)
-    for path in (artwork.path_for(item_id), lyrics.path_for(item_id)):
-        if path:
+    from media import song_name
+    with _files_lock:
+        # 先记下删了:封面 / 歌词线程手上可能还拿着它,之后再写的一律不写(writing)
+        _removed.add(item_id)
+        var.music_db.delete_music(Condition().and_equal('id', item_id))
+        cache = getattr(var, 'cache', None)
+        if cache is not None:
+            cache.pop(item_id, None)
+        for path, _, _ in cache_store.scan_files().get(item_id, []):
             _remove(path)
-    cache = getattr(var, 'cache', None)
-    if cache is not None:
-        cache.pop(item_id, None)
-    var.music_db.delete_music(Condition().and_equal('id', item_id))
+        for path in (artwork.path_for(item_id), lyrics.path_for(item_id), song_name.video_cover_path(item_id)):
+            if path:
+                _remove(path)
     log.info("same song: removed %s, nobody needs it any more", util.for_log(item_id[:7]))
     return True
+
+
+# 清理和写封面 / 歌词互斥:写的线程正在换文件时清理等它写完再删;清理之后再来的不写
+_files_lock = threading.Lock()
+_removed = set()  # 清理删掉的 id,这一条重新有了条目对象(revived)之前不给它写文件
+
+
+@contextlib.contextmanager
+def writing(item_id):
+    """封面 / 歌词写盘的最后一步(把新文件换上去)包在里面:得到 False 就别写,这首已经被清理删掉了。"""
+    with _files_lock:
+        yield item_id not in _removed
+
+
+def revived(item_id):
+    """这个 id 又有了条目对象(又有人点了这个链接、拆回来了):可以再给它写文件。"""
+    with _files_lock:
+        _removed.discard(item_id)
 
 
 def _remove(path):

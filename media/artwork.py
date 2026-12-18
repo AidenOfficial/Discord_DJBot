@@ -95,8 +95,14 @@ def save(item_id, im):
     big.thumbnail((MAX_EDGE, MAX_EDGE), Image.LANCZOS)
     tmp = path + '.tmp'
     big.save(tmp, format='JPEG', quality=88, optimize=True)
-    os.replace(tmp, path)
-    _note_saved()
+    from media import same_song
+    with same_song.writing(item_id) as allowed:
+        if allowed:
+            os.replace(tmp, path)
+        else:
+            os.remove(tmp)  # 找封面的时候这首被并掉、清理了:不留没有主人的文件
+    if allowed:
+        _note_saved()
     return small
 
 
