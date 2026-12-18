@@ -140,7 +140,8 @@ def cmd_find_tagged(bot, user, text, command, parameter):
     tags = parameter.split(",")
     tags = list(map(lambda t: t.strip(), tags))
 
-    music_dicts = var.music_db.query_music_by_tags(tags, guild_id=library_scope.scoped_guild(bot.guild_id))
+    music_dicts = var.music_db.query_music_by_tags(tags, guild_id=library_scope.scoped_guild(bot.guild_id),
+                                                   hide_merged_in=bot.guild_id)
     _shared.set_shortlist(bot, music_dicts)
 
     for i, music_dict in enumerate(music_dicts):
@@ -175,7 +176,8 @@ def cmd_search_library(bot, user, text, command, parameter):
         if kw:
             keywords.append(kw)
 
-    music_dicts = var.music_db.query_music_by_keywords(keywords, guild_id=library_scope.scoped_guild(bot.guild_id))
+    music_dicts = var.music_db.query_music_by_keywords(keywords, guild_id=library_scope.scoped_guild(bot.guild_id),
+                                                       hide_merged_in=bot.guild_id)
     if music_dicts:
         items = dicts_to_items(music_dicts)
         _shared.set_shortlist(bot, music_dicts)

@@ -734,7 +734,8 @@ class MusicDatabase:
         else:
             return None
 
-    def query_music_by_keywords(self, keywords, _conn=None, guild_id=None):
+    def query_music_by_keywords(self, keywords, _conn=None, guild_id=None, hide_merged_in=None):
+        """hide_merged_in:在这个服务器并进了别的歌的视频不列(看整个曲库时 guild_id 是 None,也要藏)。"""
         condition = Condition()
 
         for keyword in keywords:
@@ -742,9 +743,9 @@ class MusicDatabase:
         if guild_id:
             condition.and_from_guild(guild_id)
 
-        return self.query_music(condition, _conn)
+        return self.query_music(self._hide_merged(condition, hide_merged_in), _conn)
 
-    def query_music_by_tags(self, tags, _conn=None, guild_id=None):
+    def query_music_by_tags(self, tags, _conn=None, guild_id=None, hide_merged_in=None):
         condition = Condition()
 
         for tag in tags:
@@ -752,7 +753,14 @@ class MusicDatabase:
         if guild_id:
             condition.and_from_guild(guild_id)
 
-        return self.query_music(condition, _conn)
+        return self.query_music(self._hide_merged(condition, hide_merged_in), _conn)
+
+    @staticmethod
+    def _hide_merged(condition, guild_id):
+        if not guild_id:
+            return condition
+        from bot import library_scope
+        return library_scope.hide_merged(condition, guild_id)
 
     # ---- 条目来自哪个服务器(曲库按服务器分开时用) --------------------------------
 

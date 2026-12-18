@@ -211,21 +211,36 @@ class HttpTest(Base):
 
     def test_merged_duplicate_is_hidden_in_that_server_only(self):
         o, d = self.merged_kept()
+        for item_id in (o, d):
+            item = var.cache.get_item_by_id(item_id)
+            item.add_tags(['rain'])
+            var.music_db.insert_music(item.to_dict())
         artists.Classifier(var.music_db).rebuild()
-        # G (whole library): library list, artist shelf, panel search
+        # G (whole library): library list, artist shelf, panel search, chat search by words and by tag
         self.assertEqual({o}, set(self.library()))
         self.assertEqual({o}, set(self.library(keywords='海芋恋')))
         self.assertEqual({o}, set(self.library(artist=self.artist_key())))
         self.assertEqual({'萧敬腾': 1}, self.artist_counts())
+        self.assertEqual(({o}, {o}), self.command_search(G))
         # H owns D: it sees both
         self.as_guild(H)
         self.assertEqual({o, d}, set(self.library()))
         self.assertEqual({o, d}, set(self.library(keywords='海芋恋')))
         self.assertEqual({'萧敬腾': 2}, self.artist_counts())
+        self.assertEqual(({o, d}, {o, d}), self.command_search(H))
 
     def artist_key(self):
         rv = self.client.post('/api/library/artists', json={'type': 'url'})
         return next(a['key'] for a in rv.get_json()['artists'] if a['name'] == '萧敬腾')
+
+    @staticmethod
+    def command_search(guild):
+        """The same lookups /search and /findtagged make in commands/library.py."""
+        from bot import library_scope
+        scoped = library_scope.scoped_guild(guild)
+        words = var.music_db.query_music_by_keywords(['海芋恋'], guild_id=scoped, hide_merged_in=guild)
+        tags = var.music_db.query_music_by_tags(['rain'], guild_id=scoped, hide_merged_in=guild)
+        return {r['id'] for r in words}, {r['id'] for r in tags}
 
 
 if __name__ == '__main__':
