@@ -33,8 +33,13 @@ class CleanTest(unittest.TestCase):
         self.assertEqual('too_long', self.refused('a' * 10_000))
         self.assertEqual('too_long', self.refused('a' * 121))
         self.assertEqual('a' * 120, clean('a' * 120, 'title'))
-        self.assertEqual('too_long', self.refused('b' * 81, 'artist'))
-        self.assertEqual('b' * 80, clean('b' * 80, 'artist'))
+        self.assertEqual('too_long', self.refused('b' * 61, 'artist'))
+        self.assertEqual('b' * 60, clean('b' * 60, 'artist'))
+
+    def test_artist_limit_is_the_artist_shelf_limit(self):
+        # a longer typed artist would be accepted and then silently left off the artist shelf
+        from media import artist_rules
+        self.assertEqual(artist_rules.MAX_NAME_CHARS, user_text.LIMITS['artist'])
 
     def test_length_counts_code_points_after_cleaning(self):
         self.assertEqual('周' * 120, clean('周' * 120, 'title'))

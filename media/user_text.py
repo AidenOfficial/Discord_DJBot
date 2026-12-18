@@ -22,7 +22,11 @@ escapes for itself (bot/discord_format.py, Vue text nodes, SQL parameters).
 import re
 import unicodedata
 
-LIMITS = {'title': 120, 'artist': 80}
+from media.artist_rules import MAX_NAME_CHARS
+
+# The artist limit is the artist shelf's own: a longer name would be accepted here and then
+# silently left off the shelf (and Auto Autopilot's taste list) by artist_rules.
+LIMITS = {'title': 120, 'artist': MAX_NAME_CHARS}
 #: fields that may be left empty
 OPTIONAL = frozenset({'artist'})
 MAX_MARKS = 2

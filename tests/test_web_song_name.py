@@ -130,7 +130,7 @@ class NameApiTest(unittest.TestCase):
         self.assertIsNone(data['same_as'])
         self.assertEqual([], data['merged'])
         self.assertTrue(data['can_edit'])
-        self.assertEqual({'title': 120, 'artist': 80}, data['limits'])
+        self.assertEqual({'title': 120, 'artist': 60}, data['limits'])
 
     def test_guest_reads_but_cannot_edit(self):
         self.who = Identity()
@@ -212,7 +212,7 @@ class NameApiTest(unittest.TestCase):
                  ({'action': 'manual'}, 'title', 'not_text'),
                  ({'action': 'manual', 'title': ['x']}, 'title', 'not_text'),
                  ({'action': 'manual', 'title': 'x' * 121}, 'title', 'too_long'),
-                 ({'action': 'manual', 'title': 'ok', 'artist': 'y' * 81}, 'artist', 'too_long'),
+                 ({'action': 'manual', 'title': 'ok', 'artist': 'y' * 61}, 'artist', 'too_long'),
                  ({'action': 'manual', 'title': 'ok', 'artist': 5}, 'artist', 'not_text')]
         for body, field, reason in cases:
             with self.subTest(body=body):
