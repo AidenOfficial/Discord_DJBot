@@ -57,10 +57,10 @@ def main():
         parser.error(f'{args.db}: no such database')
     conn = sqlite3.connect('file:' + os.path.abspath(args.db) + '?mode=ro', uri=True)
     try:
-        rows, owned = read_rows(conn), owners(conn)
+        rows, owned, names = read_rows(conn), owners(conn), same_song.Aliases.read(conn)
     finally:
         conn.close()
-    pairs = same_song.duplicates(rows)
+    pairs = same_song.duplicates(rows, names)
     for first, second, basis in pairs:
         print(f"same song ({basis}):")
         print(describe(first, owned))

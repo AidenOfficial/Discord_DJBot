@@ -4,7 +4,8 @@
   by     ytdlp(视频自带的官方歌名) / card(YouTube「Music」卡片) / netease / itunes / deezer(按标题查曲库)
          / shazam(听歌识曲) / stored(这次改动之前认的,只按库里存的字段重算,见 backfill)
   ref    曲库自己的曲目编号("netease:186016"、"itunes:…"、"deezer:…"、"shazam:<track key>"),没有是 None
-  level  sure   视频自带官方歌名;或者认出的歌名和歌手都能在视频标题(歌手也可以在 UP 主)里找到,
+  level  sure   视频自带官方歌名;或者认出的歌名和歌手都能在视频标题(歌手也可以在 UP 主,
+                写法按歌手架的别名分组:iTunes 的 "Jay Chou" 对得上标题里的 "周杰伦")里找到,
                 曲库给了时长的还要和视频时长对得上(durations_match)
          guess  有反证:认出的是标题没提到的另一个版本(artwork.is_variant);
                 或者听歌识曲认出的歌名、歌手和标题 / UP 主一个字都不沾
@@ -23,7 +24,8 @@
 
 同一首(same):同一个视频(vid,不管链接怎么写);或者两边都是 sure,并且
   - 曲目编号相同,或者歌名一样(artwork.full_key:括号里的版本也要一样)、歌手对得上
-    (主唱相同,一边的歌手是另一边的子集:"伍佰 & China Blue" 和 "伍佰" 算同一首);
+    (主唱相同,一边的歌手是另一边的子集:"伍佰 & China Blue" 和 "伍佰" 算同一首;
+    同一位歌手的不同写法按别名分组算一位);
   - 两个视频标题里的版本标注一样(live / remix / cover / 翻唱 / 伴奏 / DJ版 / sped up / nightcore / 中文版…:
     artwork.is_variant 双向查,再比一次两边标注的个数);
   - 时长对得上:差不超过 max(15 秒, 较短的 15%)。MV 片头片尾实测多出 21-35 秒
@@ -100,6 +102,67 @@ def vid_of(url, info=None):
 
 # ---- 可信度 ----------------------------------------------------------------------
 
+class Aliases:
+    """同一位歌手的不同写法:曲库歌手架的分组(artist_alias,media/artists.group_names 算的),
+    写法取自歌手架(music_artist)和查过的歌手名(artist_lookup)。"周杰伦" 和 "Jay Chou" 是一组。"""
+
+    def __init__(self, groups=None, spellings=None):
+        self.groups = groups or {}        # artist_key -> 组
+        self._spellings = spellings or {}  # 组 -> [写法]
+
+    @classmethod
+    def read(cls, conn):
+        """从曲库读;还没有歌手架的表(没迁移过的库)就是没有别名。"""
+        from media import artist_rules as rules
+        try:
+            groups = dict(conn.execute("SELECT key, grp FROM artist_alias").fetchall())
+            names = conn.execute("SELECT DISTINCT key, name FROM music_artist").fetchall()
+            found = [f for f, in conn.execute("SELECT found FROM artist_lookup")]
+        except sqlite3.Error:
+            return cls()
+        spellings = {}
+        for key, name in names:
+            if key in groups:
+                spellings.setdefault(groups[key], []).append(name)
+        for text in found:
+            try:
+                people = json.loads(text or '[]')
+            except ValueError:
+                continue
+            for person in people if isinstance(people, list) else []:
+                for name in person if isinstance(person, list) else []:
+                    group = groups.get(rules.artist_key(name)) if isinstance(name, str) else None
+                    if group is not None:
+                        spellings.setdefault(group, []).append(name)
+        return cls(groups, {g: list(dict.fromkeys(names)) for g, names in spellings.items()})
+
+    def group(self, name):
+        """name 所在的组;不在任何组里就是它自己的 key。"""
+        from media import artist_rules as rules
+        base = artwork.key(name)
+        return self.groups.get(rules.artist_key(name)) or self.groups.get(base) or base
+
+    def spellings(self, name):
+        from media import artist_rules as rules
+        group = self.groups.get(rules.artist_key(name)) or self.groups.get(artwork.key(name))
+        return self._spellings.get(group, []) if group else []
+
+
+NO_ALIASES = Aliases()
+
+
+def aliases():
+    """这个 bot 曲库现在的别名分组;没有曲库(内存库)时是空的。"""
+    path = _db_path()
+    if not path:
+        return NO_ALIASES
+    conn = _connect()
+    try:
+        return Aliases.read(conn)
+    finally:
+        conn.close()
+
+
 def _flat(text):
     return re.sub(r'[\W_]+', '', artwork._base(text or ''))
 
@@ -112,8 +175,11 @@ def _track_in(track, title):
     return False
 
 
-def _artist_in(artist, text):
-    return artwork.artist_in(artwork._artist_names([artist or '']), artwork.words(text))
+def _artist_in(artist, text, names=NO_ALIASES):
+    """认出的歌手(任何一种写法)出现在 text 里:iTunes 给 "Jay Chou",标题写的是 "周杰伦"。"""
+    found = artwork._artist_names([artist or ''])
+    found += [s for name in list(found) for s in names.spellings(name)]
+    return artwork.artist_in(found, artwork.words(text))
 
 
 def _uploader(uploader):
@@ -132,9 +198,11 @@ def durations_match(a, b):
     return abs(a - b) <= max(MIN_DURATION_SLACK, DURATION_SLACK_RATIO * min(a, b))
 
 
-def confidence(by, track, artist, title, uploader='', duration=0, provider_duration=0, album='', heard=False):
+def confidence(by, track, artist, title, uploader='', duration=0, provider_duration=0, album='', heard=False,
+               names=NO_ALIASES):
     """认出的 (track, artist) 有多可信:'sure' / 'likely' / 'guess';没认出歌名是 None。
-    heard:是听歌识曲认的(只有它会认出和标题毫不相干的歌)。规则和依据见模块说明。"""
+    heard:是听歌识曲认的(只有它会认出和标题毫不相干的歌)。names:歌手的别名分组(aliases())。
+    规则和依据见模块说明。"""
     if not track:
         return None
     if by == 'ytdlp':
@@ -142,7 +210,7 @@ def confidence(by, track, artist, title, uploader='', duration=0, provider_durat
     if artwork.is_variant({'title': track, 'album': album}, title):
         return 'guess'
     track_in = _track_in(track, title)
-    artist_in = _artist_in(artist, f"{title} {_uploader(uploader)}")
+    artist_in = _artist_in(artist, f"{title} {_uploader(uploader)}", names)
     if track_in and artist_in and durations_match(duration, provider_duration):
         return 'sure'
     if heard and not track_in and not artist_in:
@@ -155,17 +223,17 @@ def recog_for(item, by, ref=None, provider_duration=0):
     level = confidence(by, getattr(item, 'track', '') or '', getattr(item, 'artist', '') or '',
                        getattr(item, 'title', '') or '', getattr(item, 'uploader', '') or '',
                        getattr(item, 'duration', 0) or 0, provider_duration or 0,
-                       getattr(item, 'album', '') or '', heard=by == 'shazam')
+                       getattr(item, 'album', '') or '', heard=by == 'shazam', names=aliases())
     if level is None:
         return None
     return {'by': by, 'level': level, 'ref': str(ref) if ref else None}
 
 
-def stored_recog(meta, title):
+def stored_recog(meta, title, names=NO_ALIASES):
     """这次改动之前认的(没有 recog):只按存着的字段重算,不联网。by = stored,没有 ref。"""
     level = confidence('stored', meta.get('track') or '', meta.get('artist') or '', title or '',
                        meta.get('uploader') or '', meta.get('duration') or 0, 0, meta.get('album') or '',
-                       heard=meta.get('shazam') == 'done')
+                       heard=meta.get('shazam') == 'done', names=names)
     return {'by': 'stored', 'level': level, 'ref': None} if level else None
 
 
@@ -213,24 +281,26 @@ def variant_gap(title_a, title_b):
     return artwork.is_variant(a, b) or artwork.is_variant(b, a) or _markers(title_a) != _markers(title_b)
 
 
-def _artist_keys(artist):
+def _artist_keys(artist, names=NO_ALIASES):
     keys = []
     for name in artwork._artist_names([artist or '']):
-        k = artwork.key(name)
+        k = names.group(name)
         if k and k not in keys:
             keys.append(k)
     return keys
 
 
-def artists_match(a, b):
-    ka, kb = _artist_keys(a), _artist_keys(b)
+def artists_match(a, b, names=NO_ALIASES):
+    """主唱相同、一边的歌手是另一边的子集;同一位歌手的不同写法(names 的分组)算同一位。"""
+    ka, kb = _artist_keys(a, names), _artist_keys(b, names)
     if not ka or not kb or ka[0] != kb[0]:
         return False
     return set(ka) <= set(kb) or set(kb) <= set(ka)
 
 
-def same(a, b):
-    """a、b 是 facts()。同一首返回依据('vid' / 'ref' / 'name'),否则 None。规则见模块说明。"""
+def same(a, b, names=NO_ALIASES):
+    """a、b 是 facts()。同一首返回依据('vid' / 'ref' / 'name'),否则 None。规则见模块说明。
+    names:歌手的别名分组(aliases())。"""
     if a['vid'] and a['vid'] == b['vid']:
         return 'vid'
     if level_of(a['recog']) != 'sure' or level_of(b['recog']) != 'sure' or not a['recog'] or not b['recog']:
@@ -241,12 +311,12 @@ def same(a, b):
     if ref_a and ref_a == ref_b:
         return 'ref'
     track_a, track_b = artwork.full_key(a['track']), artwork.full_key(b['track'])
-    if track_a and track_a == track_b and artists_match(a['artist'], b['artist']):
+    if track_a and track_a == track_b and artists_match(a['artist'], b['artist'], names):
         return 'name'
     return None
 
 
-def duplicates(rows):
+def duplicates(rows, names=NO_ALIASES):
     """曲库里按 same() 是同一首的 [(a, b, 依据)](rows 是 music 行 dict,a 是先进库的)。
     只读;没有 recog 的旧记录按 stored_recog 现算。scripts/list_duplicate_songs.py 用。"""
     songs = []
@@ -254,7 +324,7 @@ def duplicates(rows):
         if row.get('type') not in URL_TYPES:
             continue
         if not isinstance(row.get('recog'), dict) and row.get('track'):
-            row = dict(row, recog=stored_recog(row, row.get('title')))
+            row = dict(row, recog=stored_recog(row, row.get('title'), names))
         songs.append((row, facts(row)))
     buckets = {}
     for index, (row, f) in enumerate(songs):
@@ -273,7 +343,7 @@ def duplicates(rows):
                 if pair in seen:
                     continue
                 seen.add(pair)
-                basis = same(songs[pair[0]][1], songs[pair[1]][1])
+                basis = same(songs[pair[0]][1], songs[pair[1]][1], names)
                 if basis:
                     found.append((songs[pair[0]][0], songs[pair[1]][0], basis))
     return found
@@ -486,8 +556,9 @@ def find_original(guild_id, d, asked_at=None):
             return None  # 早就在这里的曲库里:已有的重复不自动并(列出来让人决定)
         d_added = min(asked, float(origin[0])) if origin and origin[0] is not None else asked
         best = None
+        names = Aliases.read(conn)
         for meta in _candidates(conn, d):
-            basis = same(d, facts(meta))
+            basis = same(d, facts(meta), names)
             if not basis:
                 continue
             o = meta['id']
@@ -839,6 +910,7 @@ def backfill(db):
     conn = sqlite3.connect(db.db_path, timeout=10)
     done = 0
     try:
+        names = Aliases.read(conn)
         rows = conn.execute("SELECT id, title, metadata FROM music WHERE id != 'info' "
                             "AND type IN ('url', 'url_from_playlist')").fetchall()
         for item_id, title, metadata in rows:
@@ -846,7 +918,7 @@ def backfill(db):
                 meta = json.loads(metadata or '{}')
             except ValueError:
                 continue
-            recog = None if meta.get('recog') else stored_recog(meta, title)
+            recog = None if meta.get('recog') else stored_recog(meta, title, names)
             vid = None if meta.get('vid') else vid_of(meta.get('url'))
             if recog is None and vid is None:
                 continue

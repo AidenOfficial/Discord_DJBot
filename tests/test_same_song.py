@@ -692,6 +692,54 @@ class RecogWrittenTest(Base):
         self.assertIsNone(item.recog)
 
 
+# ---- 同一位歌手的别的写法 --------------------------------------------------------
+
+class AliasTest(Base):
+    """2026-12-18 staging:"反方向的钟 周杰伦 (歌词版)" 被 iTunes 认成 Jay Chou 唱的,标题写的是周杰伦:
+    只到 likely,没有并;可歌手架早就把周杰伦和 Jay Chou 分在一组了。"""
+
+    def setUp(self):
+        super().setUp()
+        conn = sqlite3.connect(var.music_db.db_path)
+        with conn:
+            # 和 media/artists.group_names 存的一样:key 是 artist_rules.artist_key,组是最常见的写法
+            conn.executemany("INSERT INTO artist_alias (key, grp) VALUES (?, ?)",
+                             [('周杰伦', '周杰伦'), ('jaychou', '周杰伦'), ('林俊杰', '林俊杰'), ('jjlin', '林俊杰')])
+            conn.executemany("INSERT INTO music_artist (item_id, position, key, name) VALUES (?, 0, ?, ?)",
+                             [('x1', '周杰伦', '周杰伦'), ('x2', '林俊杰', '林俊杰')])
+            conn.executemany("INSERT INTO artist_lookup (key, name, found, label, checked_at) VALUES (?, ?, ?, 0, 1)",
+                             [('周杰伦', '周杰伦', json.dumps([['周杰倫', 'Jay Chou']])),
+                              ('林俊杰', '林俊杰', json.dumps([['林俊傑', 'JJ Lin']]))])
+        conn.close()
+
+    @staticmethod
+    def rated(title, track, artist):
+        item = URLItem('https://www.youtube.com/watch?v=' + hashlib.md5(title.encode()).hexdigest()[:11])
+        item.title, item.duration, item.track, item.artist = title, 258, track, artist
+        return same_song.recog_for(item, 'itunes', 'itunes:1', 258)['level']
+
+    def test_the_artist_in_the_title_under_another_spelling_is_sure(self):
+        self.assertEqual('sure', self.rated('反方向的钟 周杰伦 (歌词版)', '反方向的钟', 'Jay Chou'))
+        self.assertEqual('sure', self.rated('Jay Chou - 晴天', '晴天', '周杰倫'))
+
+    def test_another_artist_stays_another_artist(self):
+        self.assertEqual('likely', self.rated('江南 林俊杰', '江南', 'Jay Chou'))
+        names = same_song.aliases()
+        self.assertTrue(same_song.artists_match('Jay Chou', '周杰伦', names))
+        self.assertFalse(same_song.artists_match('Jay Chou', '林俊杰', names))
+        self.assertFalse(same_song.artists_match('JJ Lin', '周杰倫', names))
+
+    def test_spellings_merge_a_new_video(self):
+        o = self.song('https://www.youtube.com/watch?v=HxRALvwsGcQ', '周杰倫 Jay Chou【反方向的鐘】Official MV',
+                      '反方向的钟', '周杰伦', 258, owners=[(G, ALICE)])
+        d = self.song('https://www.bilibili.com/video/BV1fx411N7bU', '反方向的钟 周杰伦 (歌词版)', '反方向的钟', 'Jay Chou',
+                      258, recog={'by': 'itunes', 'level': 'sure', 'ref': 'itunes:1'})
+        session = self.queue(G, [d], current=-1)
+        self.requested(session, d, BOB)
+        same_song.on_recognised(var.cache.get_item_by_id(d))
+        self.assertEqual(o, same_song.merged_into(G, d))
+
+
 # ---- 旧记录、迁移、只读列表 -------------------------------------------------------
 
 def old_music_db(path):
