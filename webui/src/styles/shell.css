@@ -28,8 +28,8 @@
   .head-btn .ava { width: 26px; height: 26px; font-size: .8125rem; }
 
   /* ---- 左边固定的这一栏:在哪一页都能看到、控制正在放的歌 ---- */
-  .side { grid-area: side; display: flex; flex-direction: column; min-height: 0; padding: 28px; overflow-y: auto; background: var(--panel); }
-  .side > .cv { width: 100%; max-height: 45vh; }
+  .side { --side-pad: 28px; grid-area: side; display: flex; flex-direction: column; min-height: 0; padding: var(--side-pad); overflow-y: auto; background: var(--panel); }
+  .side > .cv { width: 100%; }
   .side .cv-none b { font-size: 1.5rem; }
   .side h2 { display: -webkit-box; margin-top: 20px; overflow: hidden; font-size: 1.5625rem; font-weight: 700; line-height: 1.25; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow-wrap: anywhere; }
   /* min-width:手机上它是一格网格,不写的话 32 个字的点歌人会把它撑出屏幕,名字也没有省略号 */
@@ -177,13 +177,15 @@
 
   @media (min-width: 720px) {
     .app.idle { grid-template-columns: 0 minmax(0, 1fr); }
+    /* 封面:放得下就和下面的进度条一样宽;窗口矮(Discord 小窗)时由它让出高度,按钮和音量不出窗口,
+       缩小了就在这一栏里居中。高度是弹性的,宽度跟着高度走(正方形),所以不用猜下面那些占多高 */
+    .side > .cv { flex: 0 1 calc(var(--side) - 2 * var(--side-pad)); width: auto; min-height: 72px; align-self: center; }
   }
   @media (min-width: 720px) and (max-width: 1199px) {
     .app { grid-template-rows: 52px auto minmax(0, 1fr); }
     .head { gap: 12px; }
-    .side { padding: 18px; }
+    .side { --side-pad: 18px; }
     .side h2 { margin-top: 14px; font-size: 1.1875rem; -webkit-line-clamp: 2; line-clamp: 2; }
-    .side > .cv { width: min(100%, calc(100dvh - 372px)); min-width: 130px; }
     .meta { margin-top: 5px; }
     .prog { margin-top: 8px; }
     .ctl { margin-top: 4px; }
