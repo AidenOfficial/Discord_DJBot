@@ -86,8 +86,21 @@ def _qq_short_link(url):
     return urlparse(url).path.startswith('/base/fcgi-bin/u')  # c6.y.qq.com/base/fcgi-bin/u?__=xxxx
 
 
+_NETEASE_TOKEN_RE = re.compile(r'[?&]id=(\d+)|playlist|\d')
+
+
 def _netease_playlist_id(url):
-    m = re.search(r'playlist[^0-9]*?[?&]id=(\d+)', url) or re.search(r'/playlist/(\d+)', url)
+    # 要的是 "playlist" 之后、中间没有数字的第一个 ?id= / &id=(#/playlist?id=、/m/playlist?id= 都算)。
+    # 从左到右扫一遍记住状态,不用 playlist[^0-9]*?[?&]id= 这种回溯写法:长串 playlist 会平方级变慢
+    seen = False
+    for m in _NETEASE_TOKEN_RE.finditer(url):
+        if m.group(1) is not None:
+            if seen:
+                return m.group(1)
+            seen = False
+        else:
+            seen = m.group(0) == 'playlist'
+    m = re.search(r'/playlist/(\d+)', url)
     return m.group(1) if m else None
 
 
@@ -269,7 +282,8 @@ def _norm(text):
 
 _SNIPPET_RE = re.compile(r'片段|snippet|preview|试听', re.I)
 _BRACKETS_RE = re.compile(r'[(\[【（][^)\]】）]*[)\]】）]')
-_VERSION_RE = re.compile(r'[(\[【（][^)\]】）]*[)\]】）]|\s+-\s+.*$')
+# (?<!\s):只从一段空白的开头试,长串空格不会平方级回溯
+_VERSION_RE = re.compile(r'[(\[【（][^)\]】）]*[)\]】）]|(?<!\s)\s+-\s+.*$')
 
 
 def core_title(title):

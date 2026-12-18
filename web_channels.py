@@ -16,7 +16,7 @@ from flask import Blueprint, abort, jsonify
 
 import web_context
 from bot.channels import FOLLOW_MODES
-from web_activity import _for_log
+from util import for_log as _for_log
 from web_security import json_body as _payload
 from web_users import current_identity, current_user_name, for_client
 

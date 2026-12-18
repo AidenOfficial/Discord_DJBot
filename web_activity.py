@@ -31,6 +31,7 @@ import requests
 from flask import Blueprint, Response, abort, current_app, g, has_request_context, jsonify, request
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
+import util
 import variables as var
 import web_auth_discord
 import web_security
@@ -327,8 +328,7 @@ def channel_kind(guild_id, channel_id):
 
 
 def _for_log(value):
-    """写进日志的外部值:去掉换行,防止伪造日志行。"""
-    return str(value).replace('\r', ' ').replace('\n', ' ')
+    return util.for_log(value)
 
 
 def _snowflake(value):

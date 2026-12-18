@@ -226,7 +226,7 @@ def invalidate(item_ids):
                 record['ready'] = 'validated'
                 var.music_db.insert_music(dict(record))
         except Exception:
-            log.debug("cache: could not invalidate db record %s", item_id, exc_info=True)
+            log.debug("cache: could not invalidate db record %s", util.for_log(item_id), exc_info=True)
         if cache is not None and item_id in cache:
             item = cache[item_id]
             if getattr(item, 'ready', None) == 'yes':
@@ -250,7 +250,7 @@ def delete_entry(item_id, force=False):
     except Exception:
         pass
     if freed:
-        log.info("cache: deleted %s (%.1f MB)", item_id, freed / MB)
+        log.info("cache: deleted %s (%.1f MB)", util.for_log(item_id), freed / MB)
     return freed
 
 
@@ -335,16 +335,18 @@ def save_to_library(item_id, subfolder='saved', guild_id=None, user=None):
         return None
     record = var.music_db.query_music_by_id(item_id) or {}
     title = record.get('title') or item_id
-    target_dir = os.path.join(var.music_folder, subfolder)
-    os.makedirs(target_dir, exist_ok=True)
     base = _safe_filename(title, item_id)
     ext = _guess_ext(src)
     rel = os.path.join(subfolder, base + ext)
+    dst = util.path_inside(var.music_folder, rel)
     n = 1
-    while os.path.exists(os.path.join(var.music_folder, rel)):
+    while dst is not None and os.path.exists(dst):
         n += 1
         rel = os.path.join(subfolder, f"{base} ({n}){ext}")
-    dst = os.path.join(var.music_folder, rel)
+        dst = util.path_inside(var.music_folder, rel)
+    if dst is None:
+        return None
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
     shutil.copyfile(src, dst)
     cover = src + '.jpg'
     if not os.path.isfile(cover):
@@ -368,5 +370,5 @@ def save_to_library(item_id, subfolder='saved', guild_id=None, user=None):
     if first:
         user, asked_at = Requester(first[0], first[1]), first[2]
     library_scope.note(item.id, guild_id, user, asked_at)
-    log.info("cache: saved %s to library as %s", item_id, rel)
+    log.info("cache: saved %s to library as %s", util.for_log(item_id), util.for_log(rel))
     return rel

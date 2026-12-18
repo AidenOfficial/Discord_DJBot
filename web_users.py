@@ -30,7 +30,7 @@ import web_activity
 import web_context
 from bot import discord_users
 from bot.limits import limits_for
-from web_activity import _for_log
+from util import for_log as _for_log
 from web_security import json_body as _payload, rate_limited
 
 log = logging.getLogger("bot")
@@ -1137,7 +1137,8 @@ def create_blueprint(requires_auth):
         except ValueError:
             return jsonify({'error': 'too_many_playlists'}), 409
         var.user_db.add_items(owner, new_id, source['items'])
-        log.info("web: %s copied playlist %r (%d)", current_user_name(), _for_log(source['name']), playlist_id)
+        log.info("web: %s copied playlist %r (%s)", current_user_name(), _for_log(source['name']),
+                 _for_log(playlist_id))
         return jsonify(var.user_db.get_playlist(owner, new_id))
 
     @api.route('/playlists/<int:playlist_id>', methods=['DELETE'])

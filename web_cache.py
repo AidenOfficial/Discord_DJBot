@@ -5,7 +5,7 @@ import logging
 from flask import Blueprint, abort, jsonify
 
 from bot import cache_store
-from web_activity import _for_log
+from util import for_log as _for_log
 from web_security import json_body as _payload
 from web_users import current_user_name
 
