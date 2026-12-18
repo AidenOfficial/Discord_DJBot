@@ -180,6 +180,31 @@ class VibeTest(Base):
         self.assertEqual(3, len(self.asked))
         self.assertFalse(g.busy)
 
+    def test_a_short_answer_asks_again_once_its_song_plays(self):
+        self.run_with_claude([('A', 'x')], [(f'B{i}', 'y') for i in range(8)])
+        self.start('city pop')
+        self.assertEqual(['A'], ids(self.session.playlist))
+        self.assertEqual('playing', autopilot.status(self.session)['vibe']['state'])
+        self.session.playlist.current_index = 0               # 那一首开始放:不等,马上再要一批
+        autopilot.after_advance(self.session)
+        self.assertEqual(2, len(self.asked))
+        self.assertEqual(['A'] + [f'B{i}' for i in range(8)], ids(self.session.playlist))
+
+    def test_an_answer_with_only_junk_is_asked_again_after_the_gap(self):
+        def matched(title, artist):
+            return None if artist == 'x' else {'url': f'https://yt/{title}', 'title': title, 'duration': 200}
+        self.run_with_claude([('completely accurate placeholder', 'x')], [('A', 'y')], matched=matched)
+        self.start('city pop')
+        self.assertEqual('nothing', autopilot.status(self.session)['vibe']['error'])
+        autopilot.after_advance(self.session)
+        self.assertEqual(1, len(self.asked))                  # 刚失败:先等一会儿
+        later = autopilot.time.time() + autopilot.RETRY_GAP + 1
+        with mock.patch.object(autopilot.time, 'time', lambda: later):
+            autopilot.after_advance(self.session)
+        self.assertEqual(2, len(self.asked))
+        self.assertEqual(['A'], ids(self.session.playlist))
+        self.assertIsNone(autopilot.status(self.session)['vibe']['error'])
+
     def test_requests_still_go_first_with_a_vibe(self):
         self.run_with_claude([('A', 'x'), ('B', 'y')])
         self.start('city pop')
