@@ -234,6 +234,20 @@ class HttpTest(HttpBase):
         self.assertEqual({'萧敬腾': 2}, self.artist_counts())
         self.assertEqual(({o, d}, {o, d}), self.command_search(H))
 
+    def test_not_this_song_without_another_artist_reads_like_any_song_without_one(self):
+        fixed = self.song('https://www.youtube.com/watch?v=aaaaaaaaaaa', 'my video', 'Real Song', 'Real Artist',
+                          owners=[(G, ts.ALICE)])
+        plain = self.song('https://www.youtube.com/watch?v=bbbbbbbbbbb', 'other video', recog=None,
+                          owners=[(G, ts.ALICE)])
+        artists.Classifier(var.music_db).rebuild()
+        self.assertEqual(('Real Song', 'Real Artist'), (self.library()[fixed]['track'], self.library()[fixed]['artist']))
+        rv = self.client.post(f'/api/library/{fixed}/name', json={'action': 'raw'})
+        self.assertEqual(200, rv.status_code, rv.data)
+        rows = self.library()
+        # the panel then shows its usual line for a song with no artist (the item type), no new label
+        self.assertEqual(('', ''), (rows[fixed]['track'], rows[fixed]['artist']))
+        self.assertEqual(('', ''), (rows[plain]['track'], rows[plain]['artist']))
+
     def artist_key(self):
         rv = self.client.post('/api/library/artists', json={'type': 'url'})
         return next(a['key'] for a in rv.get_json()['artists'] if a['name'] == '萧敬腾')

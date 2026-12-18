@@ -3,7 +3,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   enqueueLibraryAll, enqueueLibraryItem, fetchLibraryInfo, queryLibrary, queryLibraryArtists, thumbnailUrl,
-  type LibraryArtist, type LibraryItem,
+  type LibraryArtist, type LibraryItem, type SongName,
 } from '../api'
 import { announce } from '../composables/useAnnounce'
 import { openMenu, type MenuItem } from '../composables/useMenu'
@@ -106,12 +106,16 @@ async function reload() {
 }
 
 let songsSeq = 0
+/** 每首歌是第几页取来的:改了名只重取那一页 */
+const pageOfSong = new Map<string, number>()
 async function loadSongs(to: number) {
   const mine = ++songsSeq
   loadingSongs.value = true
   try {
     const rv = await queryLibrary({ ...songQuery(), page: to })
     if (mine !== songsSeq) return
+    if (to === 1) pageOfSong.clear()
+    for (const it of rv.items) pageOfSong.set(it.id, to)
     items.value = to === 1 ? rv.items : [...items.value, ...rv.items]
     total.value = rv.total
     page.value = to
@@ -201,13 +205,28 @@ function onMenu(e: MouseEvent, it: LibraryItem) {
       },
     },
     ...songItems(it.id, { source: 'library', item_id: it.id }),
-    // 改完这一行原地换字:不重新读列表,滚动位置不动
-    nameItem(it.id, (n) => {
-      it.track = n.shown.title === it.title ? '' : n.shown.title
-      it.artist = n.shown.artist
-      it.merged = n.merged.length
-    }),
+    nameItem(it.id, (n) => renamed(it, n)),
   ])
+}
+
+/** 改完这一行原地换字,不重新读整个列表,滚动位置不动。
+ *  曲库行的歌手是这个服务器的歌手架(media/song_name.artists_of),"不是这首""让 bot 重新认"之后
+ *  由服务器重新判断,只有自己写的才等于 shown.artist:所以再取一次这首歌所在的那一页,照抄这一行 */
+async function renamed(it: LibraryItem, n: SongName) {
+  it.track = n.shown.title === it.title ? '' : n.shown.title
+  it.merged = n.merged.length
+  if (n.fix?.kind === 'manual') {
+    it.artist = n.shown.artist
+    return
+  }
+  const at = pageOfSong.get(it.id)
+  if (!at) return
+  const mine = songsSeq
+  try {
+    const rv = await queryLibrary({ ...songQuery(), page: at })
+    const fresh = rv.items.find((x) => x.id === it.id)
+    if (fresh && mine === songsSeq) Object.assign(it, { track: fresh.track, artist: fresh.artist, merged: fresh.merged, thumb: fresh.thumb })
+  } catch { /* 下次打开曲库就是新的 */ }
 }
 
 // ---- 筛选:类型、标签 ----
