@@ -2,8 +2,9 @@
 
 Autopilot 就是 autoplay 播放模式:队列放完了从曲库里随便挑几首(media.playlist.AutoPlaylist)。
 Auto Autopilot 是带一句话(vibe)的 Autopilot:Claude 按这句话想出真实存在的歌(歌名 + 歌手),
-每首用歌单导入的匹配(playlist_import.match_on_youtube)找到 YouTube 上的那一首,对不上的直接丢掉;
-挑到的歌以 AutoPlay 的名义排进队列(分组 kind = vibe),还没放的少于等于 REFILL_AT 首、而且真的在放时再要一批。
+每首用歌单导入的匹配(playlist_import.find_on_youtube)找到 YouTube 上的那一首,对不上的直接丢掉;
+挑到的歌以 AutoPlay 的名义排进队列(分组 kind = vibe,先用视频标题占位),还没放的少于等于 REFILL_AT 首、
+而且真的在放时再要一批。
 网页(POST /api/autopilot)、斜杠命令(/autopilot)和面板按钮都走这里,限额也只在这里数。
 
 发给 Claude 的只有:那句话、这个服务器常放的歌手名、这个 vibe 已经给过的"歌名 — 歌手"。
@@ -176,10 +177,10 @@ def song_key(title, artist):
 
 
 def match(title, artist):
-    """歌名 + 歌手 -> YouTube 链接,对不上是 None。用歌单导入的匹配:它对不上就宁可不要。
+    """歌名 + 歌手 -> 对上的视频 {'url', 'title', 'duration'},对不上是 None。用歌单导入的匹配:它对不上就宁可不要。
     Claude 说的时长不可靠,不拿来比(duration 0 = 不看时长)。"""
     import playlist_import
-    return playlist_import.match_on_youtube({'title': title, 'artist': artist, 'duration': 0})
+    return playlist_import.find_on_youtube({'title': title, 'artist': artist, 'duration': 0})
 
 
 def taste_hints(guild_id):
@@ -537,8 +538,8 @@ def _run(session, g, vibe, given):
         for title, artist in fresh:
             if not _current(session, g, vibe):
                 return
-            url = match(title, artist)
-            if url and _queue(session, g, vibe, url, first=queued == 0):
+            found = match(title, artist)
+            if found and _queue(session, g, vibe, found, first=queued == 0):
                 queued += 1
         if queued == 0 and _current(session, g, vibe):
             _fail(g, 'nothing')
@@ -552,16 +553,17 @@ def _run(session, g, vibe, given):
             g.busy = False
 
 
-def _queue(session, g, vibe, url, first):
-    from media.cache import get_cached_wrapper_from_scrap
+def _queue(session, g, vibe, found, first):
     from media.playlist import QueueFullError
+    from web_users import entry_from_url, wrapper_from_entry
+    url = found['url']
     banned = getattr(session, 'banned', None)
     if banned is not None and banned('url_ban', url):
         return False
-    try:
-        wrapper = get_cached_wrapper_from_scrap(type='url', url=url, user='AutoPlay')
-    except Exception:
-        log.debug("autopilot: could not make a queue entry for a match", exc_info=True)
+    # 和个人歌单入队一样,先用搜索结果里视频的标题和时长占位:读信息要一两秒,
+    # 这期间队列里不能是一串链接。读到信息后照样被覆盖
+    wrapper = wrapper_from_entry(entry_from_url(url, found.get('title'), found.get('duration')), 'AutoPlay')
+    if wrapper is None:
         return False
     with _lock:
         if g.group is None or g.group['key'] != f"vibe:{vibe['session']}":

@@ -83,6 +83,13 @@ class MatchTest(unittest.TestCase):
                  self.cand('アイドル', 'YOASOBI - Topic', 214, 'topic')]
         self.assertTrue(pi.match_on_youtube(self.TRACK, search=lambda q: cands).endswith('v=topic'))
 
+    def test_find_gives_the_chosen_videos_own_title_and_length(self):
+        cands = [self.cand('YOASOBI - アイドル (Lyrics)', 'lyric chan', 213, 'lyr'),
+                 self.cand('アイドル', 'YOASOBI - Topic', 214.0, 'topic')]
+        self.assertEqual({'url': 'https://www.youtube.com/watch?v=topic', 'title': 'アイドル', 'duration': 214},
+                         pi.find_on_youtube(self.TRACK, search=lambda q: cands))
+        self.assertIsNone(pi.find_on_youtube(self.TRACK, search=lambda q: []))
+
     def test_wrong_length_rejected(self):
         cands = [self.cand('YOASOBI アイドル 1 hour', 'x', 3600, 'loop')]
         self.assertIsNone(pi.match_on_youtube(self.TRACK, search=lambda q: cands))

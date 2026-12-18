@@ -100,7 +100,8 @@ class Base(unittest.TestCase):
         self.asked.append({'vibe': vibe, 'hints': hints, 'given': list(given)})
         return self.answers.pop(0) if self.answers else []
 
-    def run_with_claude(self, *answers, matched=lambda title, artist: f'https://yt/{title}'):
+    def run_with_claude(self, *answers, matched=lambda title, artist: {'url': f'https://yt/{title}', 'title': title,
+                                                                       'duration': 200}):
         """Claude 依次回答 answers;匹配默认每首都对得上。"""
         self.answers = list(answers)
         made = []
@@ -254,6 +255,35 @@ class VibeTest(Base):
         for vibe in ('', '   ', '\n\t', 'x' * 121, 5):
             self.assertEqual(('vibe_invalid', 0), self.start(vibe), vibe)
         self.assertIsNotNone(autopilot.clean_vibe('x' * 120))
+
+
+class QueuedTitleTest(Base):
+    def test_a_fresh_pick_shows_the_video_title_not_its_link(self):
+        """读信息要一两秒:这期间 /api/status 里也不能是一串链接。"""
+        from media.url import URLItem
+        from web_api import _item_summary
+
+        class Cache(FakeCache):
+            def get_item(self, type, url, **_kw):
+                item = URLItem(url)
+                return self.setdefault(item.id, item)
+
+        var.cache = Cache()
+        self.enterContext(mock.patch.object(var, 'tmp_folder', '/tmp/', create=True))
+        url = 'https://www.youtube.com/watch?v=abc123def45'
+        video = {'url': url, 'title': '竹内まりや Plastic Love (Official Music Video)', 'duration': 290}
+        self.answers = [[('Plastic Love', 'Mariya Takeuchi')]]
+        with mock.patch.object(autopilot, 'ask', self.fake_ask), \
+                mock.patch.object(autopilot, 'match', lambda t, a: video), \
+                mock.patch.object(autopilot, 'library_has_songs', lambda gid: True), \
+                mock.patch('web_api.requester_display_name', str), \
+                mock.patch('web_api.requester_avatar', lambda user: None):
+            autopilot.start(self.session, Requester('Aiden', '77'), 'city pop', person='p')
+            summary = _item_summary(self.session.playlist[0], 0)
+        self.assertEqual(video['title'], summary['title'])
+        self.assertFalse(summary['title'].startswith('http'))
+        self.assertEqual(290, summary['duration'])
+        self.assertEqual(url, summary['url'])
 
 
 class NoKeyTest(Base):
