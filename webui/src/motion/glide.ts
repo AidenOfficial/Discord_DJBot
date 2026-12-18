@@ -146,8 +146,9 @@ function rowsGlide(app: HTMLElement, was: Look, uid: string | null, fast: boolea
   const end = endOf(app)
   // 歌单放到只剩一首时就不折了,同一个位置换了一种行
   const before = (id: string) => was.rows.at.get(id) ?? was.rows.heads.get(id) ?? was.rows.at.get(`g${id}`)
+  // 叠在别的变形上面(add):这一行可能正翻进来,翻的照样翻完,挪的同时进行
   const slide = (e: Element, d: number) => {
-    if (Math.abs(d) > .5) play('row', e, [{ transform: at(0, d) }, { transform: 'none' }], fast ? SNAP : { duration: DUR, easing: SPRING })
+    if (Math.abs(d) > .5) play('row', e, [{ transform: at(0, d) }, { transform: 'none' }], { ...(fast ? SNAP : { duration: DUR, easing: SPRING }), composite: 'add' })
   }
   if (end && was.end !== null) slide(end, was.end - end.getBoundingClientRect().top)
 
@@ -169,7 +170,11 @@ function rowsGlide(app: HTMLElement, was: Look, uid: string | null, fast: boolea
     else if (!n.h) continue
     else if (id === uid) slide(n.li, -n.h - 14)
     else if (id === was.uid) fly(n.li, [{ opacity: 0 }, { opacity: 0, offset: .35 }, { opacity: 1 }], { easing: 'linear', duration: QUICK })
-    else if (was.rows.at.size) play('row', n.li, [{ transform: at(0, 14), opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: DUR, easing: SPRING })
+    else if (was.rows.at.size) {
+      // 新来的一行:往上浮是挪位置的一种,下一次队列变了从它此刻的位置接着挪;淡进来单独走完,不被打断
+      slide(n.li, 14)
+      play('fade', n.li, [{ opacity: 0 }, { opacity: 1 }], { duration: DUR * .6, easing: 'linear' })
+    }
     if (changed && o?.ink && o.ink !== n.ink) fly(n.li, [{ color: o.ink }, { color: n.ink }], { delay: 70, duration: 130, easing: 'linear' })
   }
   for (const [id, o] of was.rows.at) {
@@ -276,7 +281,9 @@ export function song(app: HTMLElement, was: Look, uid: string | null, order: str
     return
   }
   const fast = rapid(was)
-  stop() // 再往前的都让位,同时最多只有一旧一新
+  // 再往前的切歌都让位,同时最多只有一旧一新。翻页不算:正在翻进来的让它翻完
+  stop('song')
+  stop('row')
   const now = rowsGlide(app, was, uid, fast)
   const side = sideOf(app)
   if (!side !== !was.side) return panel(app, was, phone)
@@ -360,7 +367,8 @@ export function mini(app: HTMLElement, was: Look, uid: string | null, order: str
   if (uid === was.uid) return
   const fast = rapid(was)
   const d = goesBack(was, uid, order) ? -1 : 1
-  stop()
+  stop('song')
+  stop('row')
   const e = app.querySelector(':scope > .mini')
   const old = was.mini
   if (!e || !old || old === e) return

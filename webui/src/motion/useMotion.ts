@@ -10,7 +10,7 @@ import { useStatus } from '../composables/useStatus'
 import { look, mini, song, stopRewind, type Look } from './glide'
 import { lookEnd, lookStart } from './menu/stage'
 import { calm, phone, pip, setHost, stop } from './play'
-import { enter, leavePage, stopArriving } from './turn'
+import { dropArriving, enter, leavePage, passRows } from './turn'
 
 /** 离开不到 10 秒就回来(比如切出去看一眼),不打扰 */
 const AWAY = 10000
@@ -29,7 +29,7 @@ export function useMotion(app: Ref<HTMLElement | null>, page: () => string) {
   let arrive: (() => void) | null = null
 
   function settle() {
-    stopArriving()
+    dropArriving()
     stopRewind()
     stop()
     was = null
@@ -70,8 +70,9 @@ export function useMotion(app: Ref<HTMLElement | null>, page: () => string) {
         back: before.page === 'lyrics' && next.page === 'now',
       })
     } else {
-      stopArriving()
-      stop('turn')
+      // 同一页里换歌、队列变了:正在翻进来的照样翻完、晚到的照样收(Autopilot 每一两秒就排进来一首,
+      // 在这里打断的话,翻到一半的会一下子摆正,还没来得及翻的直接冒出来)。翻着的行量到的是歪的,
+      // 换前换后在同一个姿势里量,差出来的还是它要挪的距离
       was = look(el, before.uid, before.order)
     }
   }, { flush: 'pre', immediate: true })
@@ -79,6 +80,7 @@ export function useMotion(app: Ref<HTMLElement | null>, page: () => string) {
   watch(key, () => {
     const el = app.value
     if (!el || !last) return
+    if (was) passRows()
     if (arrive) arrive()
     else if (was && pip.matches) mini(el, was, last.uid, last.order)
     else if (was) song(el, was, last.uid, last.order, phone.matches)

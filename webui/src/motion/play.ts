@@ -6,8 +6,9 @@ export const phone = matchMedia('(max-width: 719px)')
 /** Discord 小窗 */
 export const pip = matchMedia('(max-height: 300px)')
 
-/** row:队列里的行挪位置,队列一变就重新算;song:跟着这一次切歌走的;turn:整页或一块翻进翻出 */
-type Kind = 'row' | 'song' | 'turn'
+/** row:队列里的行挪位置,队列一变就重新算;fade:新来的一行淡进来,一直走完;song:跟着这一次切歌走的;
+ *  turn:整页或一块翻进翻出 */
+type Kind = 'row' | 'fade' | 'song' | 'turn'
 interface Flight { a: Animation; kind: Kind; clean?: () => void }
 
 const flights = new Set<Flight>()
