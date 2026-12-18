@@ -80,6 +80,8 @@ class Base(unittest.TestCase):
         for patcher in (mock.patch.object(mp.BasePlaylist, 'async_validate', lambda self: None),
                         mock.patch.object(autopilot, '_spawn', lambda target: target()),
                         mock.patch.object(autopilot, 'taste_hints', lambda gid: ['Mariya Takeuchi']),
+                        # 短回答马上再问一次只在 ReaskTest 里测;别的测试一次回答就是一次
+                        mock.patch.object(autopilot, 'REASK_BELOW', 0),
                         mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'test'})):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -280,6 +282,35 @@ class VibeTest(Base):
         for vibe in ('', '   ', '\n\t', 'x' * 121, 5):
             self.assertEqual(('vibe_invalid', 0), self.start(vibe), vibe)
         self.assertIsNotNone(autopilot.clean_vibe('x' * 120))
+
+
+class ReaskTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(mock.patch.object(autopilot, 'REASK_BELOW', 3))
+
+    def test_a_collapsed_answer_is_asked_again_right_away(self):
+        self.run_with_claude([('A', 'x')], [('B', 'y'), ('C', 'z'), ('D', 'w')], [('E', 'v')] * 3)
+        self.assertEqual((None, 0), autopilot.start(self.session, 'u', 'city pop', person='p'))
+        self.assertEqual(2, len(self.asked))
+        self.assertEqual(['A', 'B', 'C', 'D'], ids(self.session.playlist))
+        self.assertEqual(2, len(autopilot._hits['guild:g1']))          # 两次都算进限额
+        self.assertEqual('playing', autopilot.status(self.session)['vibe']['state'])
+
+    def test_two_collapses_in_a_row_are_stuck_as_before(self):
+        self.run_with_claude([], [], [('E', 'v')] * 3)
+        autopilot.start(self.session, 'u', 'city pop', person='p')
+        self.assertEqual(2, len(self.asked))                           # 只多问一次
+        self.assertEqual([], ids(self.session.playlist))
+        vibe = autopilot.status(self.session)['vibe']
+        self.assertEqual(('stuck', 'nothing'), (vibe['state'], vibe['error']))
+
+    def test_no_second_ask_past_the_call_limit(self):
+        self.run_with_claude([], [('B', 'y')] * 3)
+        for _ in range(11):                                            # 第 12 次是开 vibe 那一问
+            autopilot._call_limits('g1', record=True)
+        autopilot.start(self.session, 'u', 'city pop', person='p')
+        self.assertEqual(1, len(self.asked))
 
 
 class QueuedTitleTest(Base):

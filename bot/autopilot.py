@@ -47,6 +47,8 @@ GIVEN_MAX = 300
 GIVEN_SENT = 100
 HINTS_MAX = 15
 RECENT_MAX = 5
+#: 一次回答里能用的歌少于这么多首时马上再问一次
+REASK_BELOW = 3
 #: 要不到歌(没对上、接口出错)之后多久再试
 RETRY_GAP = 60
 
@@ -569,13 +571,22 @@ def _current(session, g, vibe):
 def _run(session, g, vibe, given):
     queued = 0
     try:
+        hints, gave = taste_hints(_gid(session)), [s['text'] for s in given if 'text' in s]
         try:
-            songs = ask(vibe['prompt'], taste_hints(_gid(session)), [s['text'] for s in given if 'text' in s])
+            songs = ask(vibe['prompt'], hints, gave)
         except Unavailable as e:
             log.warning("autopilot: could not ask Claude: %s", e)
             if _current(session, g, vibe):
                 _fail(g, 'unavailable')
             return
+        # 实测中文句子约一半的回答整张都是占位(见 real_song):马上再问一次,
+        # 不然要卡 RETRY_GAP。只多问一次,也照样算进限额
+        if len(songs) < REASK_BELOW and _current(session, g, vibe) and not _call_limits(_gid(session), record=True):
+            log.info("autopilot: only %d usable songs, asking once more", len(songs))
+            try:
+                songs = songs + ask(vibe['prompt'], hints, gave)
+            except Unavailable as e:
+                log.warning("autopilot: could not ask Claude again: %s", e)
         seen = {s.get('key') for s in given}
         fresh = []
         for title, artist in songs:
