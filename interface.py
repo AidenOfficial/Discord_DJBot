@@ -119,6 +119,7 @@ import web_guilds
 import web_library
 import web_logs
 import web_security
+import web_song_name
 import web_users
 
 root_dir = os.path.dirname(__file__)
@@ -427,6 +428,7 @@ web.register_blueprint(web_cache.create_blueprint(requires_auth))
 web.register_blueprint(web_channels.create_blueprint(requires_auth))
 web.register_blueprint(web_guilds.create_blueprint(requires_auth))
 web.register_blueprint(web_library.create_blueprint(requires_auth))
+web.register_blueprint(web_song_name.create_blueprint(requires_auth))
 web.register_blueprint(web_logs.create_blueprint(requires_auth))
 # Discord Activity:/api/activity/*(换令牌)和外部图片代理 /api/thumbnail/external
 web.register_blueprint(web_activity.create_blueprint(requires_auth))

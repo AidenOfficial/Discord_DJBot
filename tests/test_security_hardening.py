@@ -170,12 +170,15 @@ def test_rate_limited_routes_are_wired():
     import web_api
     import web_auth_discord
     import web_library
+    import web_song_name
     import web_users
-    sources = {m.__name__: inspect.getsource(m) for m in (web_api, web_users, web_library, web_auth_discord)}
+    sources = {m.__name__: inspect.getsource(m)
+               for m in (web_api, web_users, web_library, web_auth_discord, web_song_name)}
     assert "@rate_limited('search')" in sources['web_api']
     assert "@rate_limited('enqueue')" in sources['web_api']
     assert "@rate_limited('import')" in sources['web_users']
     assert "@rate_limited('enqueue')" in sources['web_library']
+    assert "@rate_limited('song_name')" in sources['web_song_name']
     assert sources['web_auth_discord'].count("@rate_limited('discord_auth')") == 2
 
 
