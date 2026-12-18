@@ -948,6 +948,31 @@ class MusicDatabase:
         conn.commit()
         conn.close()
 
+    def update_metadata(self, item_id, values, skip=None):
+        """只改已有这一行 metadata 里的这几个字段;行已经删了就不写(不会把删掉的记录写回来)。
+        skip(metadata) 为真时不改。返回写了没有。"""
+        conn = sqlite3.connect(self.db_path, timeout=10)
+        try:
+            with conn:
+                # 读和写在同一个写事务里:别的线程整行存库不会夹在中间、再被这里读到的旧内容盖掉
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute("SELECT metadata FROM music WHERE id=?", (item_id,)).fetchone()
+                if row is None:
+                    return False
+                try:
+                    meta = json.loads(row[0] or '{}')
+                except ValueError:
+                    return False
+                if skip is not None and skip(meta):
+                    return False
+                meta.update(values)
+                conn.execute("UPDATE music SET metadata=? WHERE id=?", (json.dumps(meta), item_id))
+        finally:
+            conn.close()
+        if self.on_change is not None:
+            self.on_change()
+        return True
+
 
 class DatabaseMigration:
     def __init__(self, settings_db: SettingsDatabase, music_db: MusicDatabase):

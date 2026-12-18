@@ -617,6 +617,74 @@ class RecogWrittenTest(Base):
         with mock.patch.object(artwork, '_get_json', return_value={'result': {'songs': [{'name': 'Lemon', 'id': 9}]}}):
             self.assertEqual('netease:9', artwork.search_netease('Lemon')[0]['ref'])
 
+    # 2026-12-18 staging: O finished playing (one-shot took it out of the queue and the cache) before
+    # its Shazam answer came back; "shazam matched" was logged but the row kept no recog, so a later
+    # video of the same song never merged into it
+    HEARD = {'title': '海芋恋', 'artists': ['萧敬腾'], 'album': '', 'duration': 0, 'image': None,
+             'source': 'shazam', 'ref': 'shazam:186016'}
+
+    def waiting_for_shazam(self):
+        o = self.song('https://www.youtube.com/watch?v=PhTzPJtQ6hY', '海芋恋 萧敬腾 (歌词版)', '', '', 240,
+                      recog=None, owners=[(G, ALICE)])
+        item = var.cache.get_item_by_id(o)
+        item.shazam = 'pending'
+        var.music_db.insert_music(item.to_dict())
+        return item
+
+    @staticmethod
+    def artwork_thread(item, stored=False):
+        """What artwork._run does once resolve() is through (no network: Shazam and the catalogs are stubbed)."""
+        with mock.patch.object(recognize, 'shazam', return_value=dict(RecogWrittenTest.HEARD)), \
+                mock.patch.object(artwork, 'find_album', return_value=None):
+            artwork.resolve(item)
+        if stored:
+            artwork._save_stored(item)
+        else:
+            artwork._persist(item)
+            same_song.on_recognised(item)
+
+    def test_recognition_after_the_song_left_the_cache_is_stored(self):
+        item = self.waiting_for_shazam()
+        var.cache.free(item.id)  # played to the end in one-shot mode: out of the queue and the cache
+        self.artwork_thread(item)
+        row = var.music_db.query_music_by_id(item.id)
+        self.assertEqual(('海芋恋', '萧敬腾', 'done'), (row['track'], row['artist'], row['shazam']))
+        self.assertEqual({'by': 'shazam', 'level': 'sure', 'ref': 'shazam:186016'}, row['recog'])
+        # so the next video of the same song merges into it
+        d = self.song('https://www.bilibili.com/video/av115942575112231', '萧敬腾《海芋恋》百万豪装录音棚大声听',
+                      '海芋恋', '萧敬腾', 240)
+        session = self.queue(G, [d], current=-1)
+        self.requested(session, d, BOB)
+        same_song.on_recognised(var.cache.get_item_by_id(d))
+        self.assertEqual(item.id, same_song.merged_into(G, d))
+
+    def test_recognition_reaches_the_object_that_replaced_it(self):
+        item = self.waiting_for_shazam()
+        var.cache.free(item.id)
+        newer = var.cache.get_item_by_id(item.id)  # requested again meanwhile: a fresh object from the row
+        self.assertIsNot(item, newer)
+        self.artwork_thread(item)
+        self.assertEqual(('海芋恋', 'sure'), (newer.track, newer.recog['level']))
+        var.cache.save_item(newer)  # its own next save must not write the old fields back
+        self.assertEqual('sure', var.music_db.query_music_by_id(item.id)['recog']['level'])
+
+    def test_recognition_of_a_removed_row_is_not_written_back(self):
+        item = self.waiting_for_shazam()
+        var.cache.free(item.id)
+        var.music_db.delete_music(Condition().and_equal('id', item.id))
+        self.artwork_thread(item)
+        self.assertIsNone(var.music_db.query_music_by_id(item.id))
+
+    def test_stored_pass_result_is_stored_while_the_song_is_in_use(self):
+        item = self.waiting_for_shazam()
+        var.cache.free(item.id)
+        stored = artwork.dict_to_item(var.music_db.query_music_by_id(item.id))  # what recognise_stored works on
+        in_use = var.cache.get_item_by_id(item.id)  # somebody queued it meanwhile
+        self.artwork_thread(stored, stored=True)
+        self.assertEqual({'by': 'shazam', 'level': 'sure', 'ref': 'shazam:186016'},
+                         var.music_db.query_music_by_id(item.id)['recog'])
+        self.assertEqual('sure', in_use.recog['level'])
+
     def test_forgetting_another_version_forgets_the_rating(self):
         item = self.item('陶喆 - 天天')
         item.track, item.recog = '天天 (Live)', {'by': 'netease', 'level': 'guess', 'ref': None}
