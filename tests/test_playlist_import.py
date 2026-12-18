@@ -26,6 +26,28 @@ class DetectTest(unittest.TestCase):
                     'https://music.163.com/#/song?id=1', 'https://open.spotify.com/track/1', 'https://evil.com/?list=1'):
             self.assertIsNone(pi.detect_source(bad), bad)
 
+    def test_netease_playlist_id_forms(self):
+        cases = {
+            'https://music.163.com/#/playlist?id=79177352': '79177352',
+            'https://music.163.com/playlist?id=79177352&userid=9': '79177352',
+            'https://y.music.163.com/m/playlist?id=5&x=1': '5',
+            'https://music.163.com/#/playlist?userid=9&id=8': None,  # 中间有数字,和以前一样不认
+            'https://music.163.com/playlist?id=abc&id=5': '5',
+            'https://music.163.com/playlist/123': '123',
+            'https://music.163.com/#/song?id=1': None,
+        }
+        for url, want in cases.items():
+            self.assertEqual(pi._netease_playlist_id(url), want, url)
+
+    def test_worst_case_inputs_finish_fast(self):
+        # 以前的写法在一长串 playlist / 空格上是平方级的;上限给得很宽,慢机器也不会误报
+        url = 'https://music.163.com/' + 'playlist' * 100_000
+        start = time.perf_counter()
+        self.assertIsNone(pi._netease_playlist_id(url))
+        self.assertIsNone(pi.detect_source(url))
+        self.assertEqual(pi.core_title('a' + ' ' * 50_000 + 'b'), pi.core_title('a b'))
+        self.assertLess(time.perf_counter() - start, 2.0)
+
 
 class NeteaseTest(unittest.TestCase):
     def test_lists_all_tracks_not_just_first_ten(self):
