@@ -157,6 +157,27 @@ class VibeTest(Base):
         self.assertEqual(('stuck', 'nothing'), (status['vibe']['state'], status['vibe']['error']))
         self.assertFalse(autopilot.holds_queue(self.session))          # 卡住了:曲库里随便挑的先顶上
 
+    def test_videos_without_a_song_length_are_never_queued(self):
+        # 实测(Dec 18):要 Tycho 的歌,排进来的是没有时长的 "Intro Tycho Video’s"
+        import functools
+
+        import playlist_import
+        import web_users
+
+        def search(query):
+            if 'Walk' in query:
+                return [{'id': 'walk', 'title': 'Tycho - A Walk', 'channel': 'Tycho', 'duration': 317}]
+            return [{'id': 'intro', 'title': 'Intro Tycho Video’s', 'channel': 'x', 'duration': None},
+                    {'id': 'short', 'title': 'Tycho - Intro #shorts', 'channel': 'Tycho', 'duration': 30}]
+        self.run_with_claude([('Intro', 'Tycho'), ('A Walk', 'Tycho')], matched=autopilot.match)
+        self.enterContext(mock.patch.object(playlist_import, 'find_on_youtube',
+                                            functools.partial(playlist_import.find_on_youtube, search=search)))
+        entries = self.enterContext(mock.patch.object(web_users, 'entry_from_url', wraps=web_users.entry_from_url))
+        self.start('打游戏用的不吵的电子')
+        self.assertEqual(['watch?v=walk'], ids(self.session.playlist))
+        # 排进队列的每一首都带着视频本身的时长,不会是 0
+        self.assertEqual([317], [call.args[2] for call in entries.call_args_list])
+
     def test_refill_only_at_the_threshold_and_while_playing(self):
         self.run_with_claude([(f'S{i}', 'a') for i in range(5)], [('T', 'b')], [('U', 'c')])
         self.start('city pop')
