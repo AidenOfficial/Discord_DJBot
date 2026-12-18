@@ -15,7 +15,7 @@ export function songArtist(it: Pick<CurrentItem, 'artist' | 'type'>): string {
   return it.artist && it.artist !== '??' ? it.artist : typeLabel(it.type)
 }
 
-/** 后端记在"点歌人"里的这个名字不是人:自动播放挑的,也不知道第一次是谁点的 */
+/** 后端记在"点歌人"里的这个名字不是人:Autopilot 挑的,也不知道第一次是谁点的 */
 export const AUTOPLAY = 'AutoPlay'
 
 /** 第一次由谁点播、哪一天(at 是 unix 秒) */
