@@ -107,6 +107,26 @@ class MatchTest(unittest.TestCase):
         self.assertTrue(pi.match_on_youtube(track, search=search).endswith('v=ok'))
         self.assertEqual(queries, ['Prospa Cloonee Sybil Free Your Mind', 'prospa Free Your Mind'])
 
+    def test_results_without_length_are_never_picked(self):
+        # 直播 / 待首播 / Shorts 在平铺搜索结果里没有时长:有原曲时长时也不能拿它凑数
+        for missing in (None, 0):
+            self.assertIsNone(pi.score_candidate(self.TRACK, self.cand('YOASOBI「アイドル」 Official Music Video',
+                                                                       'YOASOBI', missing)))
+        cands = [self.cand('YOASOBI - アイドル LIVE', 'YOASOBI', None, 'live'),
+                 self.cand('アイドル', 'YOASOBI - Topic', 214, 'topic')]
+        self.assertTrue(pi.match_on_youtube(self.TRACK, search=lambda q: cands).endswith('v=topic'))
+        self.assertIsNone(pi.match_on_youtube(self.TRACK, search=lambda q: cands[:1]))
+
+    def test_without_a_reference_length_only_song_length_results(self):
+        # Auto Autopilot 不看 Claude 说的时长(duration 0):实测配上过没有时长的 "Intro Tycho Video’s"
+        intro = {'title': 'Intro', 'artist': 'Tycho', 'duration': 0}
+        self.assertIsNone(pi.find_on_youtube(intro, search=lambda q: [self.cand('Intro Tycho Video’s', 'x', None)]))
+        self.assertIsNone(pi.score_candidate(intro, self.cand('Tycho - Intro #shorts', 'Tycho', 40)))
+        self.assertIsNone(pi.score_candidate(intro, self.cand('Tycho - Intro (1 hour)', 'Tycho', 3600)))
+        walk = {'title': 'A Walk', 'artist': 'Tycho', 'duration': 0}
+        self.assertEqual({'url': 'https://www.youtube.com/watch?v=walk', 'title': 'Tycho - A Walk', 'duration': 317},
+                         pi.find_on_youtube(walk, search=lambda q: [self.cand('Tycho - A Walk', 'Tycho', 317, 'walk')]))
+
     def test_vetoes_seen_in_real_imports(self):
         # 同名的别人的歌,时长差很多
         self.assertIsNone(pi.score_candidate(

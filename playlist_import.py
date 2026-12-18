@@ -280,6 +280,10 @@ def _norm(text):
     return re.sub(r'\s+', ' ', re.sub(r'[\W_]+', ' ', (text or '').lower())).strip()
 
 
+#: 比这短的算片段(原曲是试听片段时去找完整版;没有原曲时长时也不收这么短的结果)
+FULL_SONG_MIN = 60
+#: 没有原曲时长可比(Auto Autopilot、片段版)时,结果最长这么多秒
+NO_REFERENCE_MAX = 900
 _SNIPPET_RE = re.compile(r'片段|snippet|preview|试听', re.I)
 _BRACKETS_RE = re.compile(r'[(\[【（][^)\]】）]*[)\]】）]')
 # (?<!\s):只从一段空白的开头试,长串空格不会平方级回溯
@@ -324,11 +328,15 @@ def score_candidate(track, cand):
     channel = (cand.get('channel') or cand.get('uploader') or '').lower()
     score = 0.0
     want, got = track.get('duration') or 0, cand.get('duration') or 0
-    snippet = bool(want and (want < 60 or _SNIPPET_RE.search(track['title'])))
+    if not got:
+        # 平铺搜索结果里没有时长的是直播、待首播和 Shorts 之类,不是一首歌的正片。
+        # 实测 Auto Autopilot 要 Tycho 的歌,配上了没有时长的 "Intro Tycho Video’s"
+        return None
+    snippet = bool(want and (want < FULL_SONG_MIN or _SNIPPET_RE.search(track['title'])))
     if snippet:
         want = 0  # "片段版"/试听片段:要找的是完整版,时长没有参考价值(下面改为必须歌手对得上)
-    if not want and got > 900:
-        return None  # 没有时长可比时,至少别配上几十分钟的串烧/合集
+    if not want and not FULL_SONG_MIN <= got <= NO_REFERENCE_MAX:
+        return None  # 没有时长可比时,至少别配上 Shorts 片段或几十分钟的串烧/合集
     if want and got:
         diff = abs(want - got)
         if diff > 45:
