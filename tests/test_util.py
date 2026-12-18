@@ -68,6 +68,17 @@ class TestSolveFilepath:
         assert os.path.isfile(path)
 
 
+class TestForLog:
+    def test_line_breaks_and_control_characters_become_spaces(self):
+        assert util.for_log('a\r\nb\nc\rd\x00e\x1bf\x7fg\x85h i j\tk') == \
+            'a  b c d e f g h i j k'
+
+    def test_plain_text_and_non_strings_unchanged(self):
+        assert util.for_log('夜に駆ける / YOASOBI') == '夜に駆ける / YOASOBI'
+        assert util.for_log(42) == '42'
+        assert util.for_log({'a': 1}) == "{'a': 1}"
+
+
 class TestPathInside:
     def test_plain_name_stays_in_base(self, tmp_path):
         assert util.path_inside(str(tmp_path), "abc123.jpg") == str(tmp_path / "abc123.jpg")

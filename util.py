@@ -35,6 +35,15 @@ def solve_filepath(path):
         return mydir + '/' + path
 
 
+_LOG_BREAKS_RE = re.compile('[\x00-\x09\x0b-\x1f\x7f\x85  ]')
+
+
+def for_log(value):
+    """写进日志的外部值:换行和其他控制字符都换成空格,防止伪造日志行。
+    最后一步必须是字面的 .replace('\\n', ...):CodeQL 的 py/log-injection 只认这种写法。"""
+    return _LOG_BREAKS_RE.sub(' ', str(value)).replace('\n', ' ')
+
+
 def path_inside(base, name):
     """base 目录下名为 name 的路径;规整后跑出 base(../、绝对路径等)就返回 None。
     name 来自请求或数据库时,拼路径一律走这里,不要直接 os.path.join。"""

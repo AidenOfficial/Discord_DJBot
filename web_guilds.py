@@ -20,7 +20,7 @@ import util
 import variables as var
 import web_context
 from bot import library_scope
-from web_activity import _for_log
+from util import for_log as _for_log
 from web_security import json_body as _payload
 from web_users import current_identity, current_user_name
 
