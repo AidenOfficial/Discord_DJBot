@@ -4,7 +4,6 @@
 
 会话不需要准备任何东西,能 send_channel_msg 就行;记录挂在会话对象的 _notices 上。"""
 
-import html
 import itertools
 import logging
 import threading
@@ -12,6 +11,7 @@ import time
 from collections import deque
 
 import util
+from bot.discord_format import chat_text
 from constants import tr_cli as tr
 from media import song_name
 
@@ -49,13 +49,13 @@ def recent(session):
 def _message(title, user, error):
     reason = tr('fail_' + error.reason, **error.params)
     if user and user != 'AutoPlay':
-        return tr('cannot_play_requested', item=html.escape(title), user=html.escape(user), reason=reason)
-    return tr('cannot_play', item=html.escape(title), reason=reason)
+        return tr('cannot_play_requested', item=chat_text(title), user=chat_text(user), reason=reason)
+    return tr('cannot_play', item=chat_text(title), reason=reason)
 
 
 def _title(wrapper, guild_id=None):
-    """这个服务器显示的歌名;条目已经不在缓存里了就用最后见到的那个(song_name 自己会退回去)。"""
+    """这个服务器显示的歌名(原文,网页自己转义);条目已经不在缓存里了就用最后见到的那个。"""
     try:
-        return song_name.chat(wrapper, guild_id) or wrapper.format_title()
+        return song_name.shown(wrapper, guild_id).label or wrapper.format_title()
     except Exception:
         return wrapper.id

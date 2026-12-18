@@ -4,6 +4,7 @@ import sqlite3
 from constants import tr_cli as tr
 import variables as var
 from bot import library_scope
+from bot.discord_format import chat_text
 from database import DatabaseMigration, SettingsDatabase, MusicDatabase, shown_tags
 from media import song_name
 from media.item import dict_to_item, dicts_to_items
@@ -17,7 +18,7 @@ from ._shared import (log, ITEMS_PER_PAGE, send_multi_lines,
 
 def _tag_note(tags):
     shown = shown_tags(tags)
-    return " (<i>{}</i>)".format(", ".join(shown)) if shown else ""
+    return " (<i>{}</i>)".format(chat_text(", ".join(shown))) if shown else ""
 
 
 def cmd_play_tags(bot, user, text, command, parameter):
@@ -65,7 +66,7 @@ def cmd_add_tag(bot, user, text, command, parameter):
             bot.playlist[int(index) - 1].add_tags(tags)
             log.info(f"cmd: add tags {', '.join(tags)} to song {bot.playlist[int(index) - 1].format_debug_string()}")
             bot.send_msg(tr("added_tags",
-                                      tags=", ".join(tags),
+                                      tags=chat_text(", ".join(tags)),
                                       song=song_name.chat(bot.playlist[int(index) - 1], bot.guild_id)), text)
             return
 
@@ -73,7 +74,7 @@ def cmd_add_tag(bot, user, text, command, parameter):
             for item in bot.playlist:
                 item.add_tags(tags)
                 log.info(f"cmd: add tags {', '.join(tags)} to song {item.format_debug_string()}")
-            bot.send_msg(tr("added_tags_to_all", tags=", ".join(tags)), text)
+            bot.send_msg(tr("added_tags_to_all", tags=chat_text(", ".join(tags))), text)
             return
 
     bot.send_msg(tr('bad_parameter', command=command), text)
@@ -100,7 +101,7 @@ def cmd_remove_tag(bot, user, text, command, parameter):
                 bot.playlist[int(index) - 1].remove_tags(tags)
                 log.info(f"cmd: remove tags {', '.join(tags)} from song {bot.playlist[int(index) - 1].format_debug_string()}")
                 bot.send_msg(tr("removed_tags",
-                                          tags=", ".join(tags),
+                                          tags=chat_text(", ".join(tags)),
                                           song=song_name.chat(bot.playlist[int(index) - 1], bot.guild_id)), text)
                 return
             else:
@@ -115,7 +116,7 @@ def cmd_remove_tag(bot, user, text, command, parameter):
                 for item in bot.playlist:
                     item.remove_tags(tags)
                     log.info(f"cmd: remove tags {', '.join(tags)} from song {item.format_debug_string()}")
-                bot.send_msg(tr("removed_tags_from_all", tags=", ".join(tags)), text)
+                bot.send_msg(tr("removed_tags_from_all", tags=chat_text(", ".join(tags))), text)
                 return
             else:
                 for item in bot.playlist:

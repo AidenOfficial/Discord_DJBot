@@ -12,7 +12,9 @@ import glob
 from io import BytesIO
 from urllib.parse import urlparse
 import base64
+import html
 
+from bot.discord_format import chat_text
 from constants import tr_cli as tr
 from media import artwork, bilibili, failure, song_name
 import variables as var
@@ -682,11 +684,12 @@ class URLItem(BaseItem):
 
     def format_song_string(self, user, guild_id=None):
         if self.ready in ['validated', 'yes']:
+            shown = song_name.chat(self, guild_id) if self.title else "??"
             return tr("url_item",
-                      title=song_name.chat(self, guild_id) if self.title else "??",
-                      url=self.url,
-                      user=user)
-        return self.url
+                      title=shown,
+                      url=html.escape(self.url, quote=True),
+                      user=chat_text(user))
+        return chat_text(self.url)
 
     def format_current_playing(self, user, guild_id=None):
         display = tr("now_playing", item=self.format_song_string(user, guild_id))

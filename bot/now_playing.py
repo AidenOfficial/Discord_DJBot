@@ -17,6 +17,7 @@ import threading
 import time
 from io import BytesIO
 
+from bot.discord_format import embed_text, plain_text
 from constants import tr_cli as tr
 
 log = logging.getLogger("bot")
@@ -33,6 +34,10 @@ BAR_WIDTH = 18
 LIVE_TYPES = ('radio', 'livestream')
 #: Discord 语音频道状态的长度上限
 VOICE_STATUS_MAX = 500
+#: Discord embed 的标题、字段值长度上限;点歌人名字在页脚里最多占多少
+EMBED_TITLE_MAX = 256
+EMBED_FIELD_MAX = 1024
+NAME_MAX = 100
 #: 面板按钮"循环"在这几个模式之间切换;随机 / 自动播放时点一下回到 one-shot
 MODE_CYCLE = ('one-shot', 'repeat', 'single')
 #: 没有封面时 embed 左边的颜色(Discord 蓝)
@@ -171,7 +176,8 @@ def voice_status(snap):
         return ''
     name = snap['title'] + (f" — {snap['artist']}" if snap['artist'] else '')
     lead = f"{tr('np_status_paused')} ·" if snap['status'] == 'paused' else '♪'
-    return f"{lead} {name}"[:VOICE_STATUS_MAX]
+    # 状态按 Markdown 显示:歌名转义成一行,截到剩下的长度(先截后转义,不会截出半个转义)
+    return f"{lead} {embed_text(name, VOICE_STATUS_MAX - len(lead) - 1)}"
 
 
 def build_panel(snap):
@@ -188,19 +194,19 @@ def build_panel(snap):
 
     fields = []
     if snap['artist']:
-        fields.append((tr('np_artist'), snap['artist']))
+        fields.append((tr('np_artist'), embed_text(snap['artist'], EMBED_FIELD_MAX)))
     if snap['album']:
-        fields.append((tr('np_album'), snap['album']))
+        fields.append((tr('np_album'), embed_text(snap['album'], EMBED_FIELD_MAX)))
 
     footer = [tr('np_footer', mode=mode_label(snap['mode']), index=snap['index'], total=snap['total'])]
     if snap['volume'] is not None:
         footer.append(tr('np_volume', volume=snap['volume']))
     if snap['requester']:
-        footer.append(tr('np_requester', name=snap['requester']))
+        footer.append(tr('np_requester', name=plain_text(snap['requester'], NAME_MAX)))
 
     return {
         'author': tr(f'np_status_{status}'),
-        'title': snap['title'],
+        'title': embed_text(snap['title'], EMBED_TITLE_MAX),
         'url': snap['url'],
         'description': progress,
         'fields': fields,
@@ -214,7 +220,7 @@ def build_ended(last):
     """队列放完:面板定格在最后一首,去掉进度条和按钮。"""
     return {
         'author': tr('np_status_ended'),
-        'title': last['title'] if last else '',
+        'title': embed_text(last['title'], EMBED_TITLE_MAX) if last else '',
         'url': last['url'] if last else '',
         'description': tr('np_ended'),
         'fields': [],

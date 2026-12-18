@@ -1,5 +1,4 @@
 # coding=utf-8
-import html
 import logging
 import threading
 from urllib.parse import urlparse
@@ -7,6 +6,7 @@ from urllib.parse import urlparse
 from constants import tr_cli as tr
 import util
 import variables as var
+from bot.discord_format import chat_text
 from bot.now_playing import mode_label
 from database import shown_tags
 from media import lyrics, song_name
@@ -161,7 +161,7 @@ def _send_lyrics(bot, text, item, data):
     if data is None:
         bot.send_msg(tr('lyrics_pending'), text)
         return
-    song = html.escape(f"{data.get('artist') or ''} - {data.get('title') or item.format_title()}".strip(' -'))
+    song = chat_text(f"{data.get('artist') or ''} - {data.get('title') or item.format_title()}".strip(' -'))
     if data['status'] == 'instrumental':
         bot.send_msg(tr('lyrics_instrumental', song=song), text)
     elif data['status'] != 'found':
@@ -214,7 +214,7 @@ def cmd_queue(bot, user, text, command, parameter):
         for i, music in enumerate(bot.playlist):
             tags = ''
             if shown := shown_tags(music.item().tags):
-                tags = "<sup>{}</sup>".format(", ".join(shown))
+                tags = "<sup>{}</sup>".format(chat_text(", ".join(shown)))
             if i == bot.playlist.current_index:
                 newline = "<b style='color:orange'>{} ({}) {} </b> {}".format(i + 1, music.display_type(),
                                                                               song_name.chat(music, bot.guild_id), tags)

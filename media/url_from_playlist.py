@@ -1,5 +1,7 @@
+import html
 import logging
 import yt_dlp as youtube_dl
+from bot.discord_format import chat_text
 from constants import tr_cli as tr
 import variables as var
 from media import song_name
@@ -128,10 +130,10 @@ class PlaylistURLItem(URLItem):
     def format_song_string(self, user, guild_id=None):
         return tr("url_from_playlist_item",
                   title=song_name.chat(self, guild_id),
-                  url=self.url,
-                  playlist_url=self.playlist_url,
-                  playlist=self.playlist_title,
-                  user=user)
+                  url=html.escape(self.url, quote=True),
+                  playlist_url=html.escape(self.playlist_url or '', quote=True),
+                  playlist=chat_text(self.playlist_title),
+                  user=chat_text(user))
 
     def format_current_playing(self, user, guild_id=None):
         display = tr("now_playing", item=self.format_song_string(user, guild_id))

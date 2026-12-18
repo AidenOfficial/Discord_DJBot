@@ -132,8 +132,9 @@ def shown(item_or_row, guild_id):
 
 
 def chat(obj, guild_id):
-    """The shown name as one line for the bot's chat messages in that server."""
-    return shown(obj, guild_id).label
+    """The shown name, ready to put into the bot's HTML chat messages in that server (escaped, one line)."""
+    from bot.discord_format import chat_text
+    return chat_text(shown(obj, guild_id).label)
 
 
 def recognised(obj):

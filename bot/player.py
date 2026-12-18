@@ -13,10 +13,13 @@ from media.cache import ItemNotCachedError, discard_everywhere
 from media.item import BlockedHereError, SongError, ValidationFailedError, validating_for
 
 from . import downloads, notices
+from .discord_format import plain_text
 from .session_queue import SessionQueue
 
 #: 服务器设置:'1' = 有人手动暂停着,重启后也不自己放
 PAUSED_KEY = 'paused'
+#: bot 的"正在听"两行各自的长度上限(Discord)
+PRESENCE_MAX = 128
 
 
 class PlayerMixin(SessionQueue):
@@ -267,9 +270,10 @@ class PlayerMixin(SessionQueue):
         try:
             # 账号状态所有服务器都看得到:只用自动认出的名字,不用哪个服务器改的(song_name.automatic)
             name = song_name.automatic(music_wrapper.item())
-            self.update_activity(name.title or music_wrapper.format_title(), name.artist)
+            self.update_activity(plain_text(name.title or music_wrapper.format_title(), PRESENCE_MAX),
+                                 plain_text(name.artist, PRESENCE_MAX))
         except Exception:
-            self.update_activity(music_wrapper.format_title())
+            self.update_activity(plain_text(music_wrapper.format_title(), PRESENCE_MAX))
 
         if var.config.getboolean('debug', 'ffmpeg'):
             ffmpeg_debug = "debug"

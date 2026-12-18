@@ -13,6 +13,7 @@ import time
 from constants import tr_cli as tr
 import variables as var
 import web_users
+from bot.discord_format import chat_text
 from media import song_name
 from media.cache import tag_group
 
@@ -111,7 +112,7 @@ def cmd_my_playlist(bot, user, text, command, parameter):
         if not playlists:
             bot.send_msg(tr('mylist_empty'), text)
             return
-        lines = [f"{i}. <b>{pl['name']}</b> ({pl['count']})" for i, pl in enumerate(playlists, 1)]
+        lines = [f"{i}. <b>{chat_text(pl['name'])}</b> ({pl['count']})" for i, pl in enumerate(playlists, 1)]
         bot.send_msg(tr('mylist_header') + '<br>' + '<br>'.join(lines), text)
         return
 
@@ -121,7 +122,7 @@ def cmd_my_playlist(bot, user, text, command, parameter):
         parameter, shuffle = m.group(1), True
     pl = _find_playlist(playlists, parameter)
     if pl is None:
-        bot.send_msg(tr('mylist_not_found', name=parameter), text)
+        bot.send_msg(tr('mylist_not_found', name=chat_text(parameter)), text)
         return
     entries = var.user_db.get_playlist(identity, pl['id'])['items']
     if shuffle:
@@ -129,13 +130,13 @@ def cmd_my_playlist(bot, user, text, command, parameter):
         random.shuffle(entries)
     wrappers = [w for w in (web_users.wrapper_from_entry(e, user) for e in entries) if w]
     if not wrappers:
-        bot.send_msg(tr('mylist_empty_playlist', name=pl['name']), text)
+        bot.send_msg(tr('mylist_empty_playlist', name=chat_text(pl['name'])), text)
         return
     if len(wrappers) > 1:
         tag_group(wrappers, pl['name'], 'playlist', pl['id'])
     bot.playlist.extend(wrappers)
     bot.async_download_next()
-    bot.send_msg(tr('mylist_queued', name=pl['name'], count=len(wrappers)), text)
+    bot.send_msg(tr('mylist_queued', name=chat_text(pl['name']), count=len(wrappers)), text)
 
 
 def cmd_favorite(bot, user, text, command, parameter):
@@ -157,4 +158,5 @@ def cmd_favorite(bot, user, text, command, parameter):
     entry = web_users.entry_from_item(current.item())
     added = var.user_db.add_items(identity, playlist_id, [entry])
     key = 'fav_added' if added else 'fav_exists'
-    bot.send_msg(tr(key, song=song_name.chat(current, bot.guild_id), name=target['name'] if target else name), text)
+    bot.send_msg(tr(key, song=song_name.chat(current, bot.guild_id),
+                    name=chat_text(target['name'] if target else name)), text)
