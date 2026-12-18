@@ -530,7 +530,6 @@ class PlayerMixin(SessionQueue):
         return len(indexes)
 
     def _download(self, item):
-        stopped = False
         try:
             ver = item.version
             try:
@@ -572,7 +571,6 @@ class PlayerMixin(SessionQueue):
                 return False  # 同上:开始下载前被删掉了
             except DownloadStopped:
                 # 下载时被认成了曲库里另一个视频的同一首,队列已经换过去了:不是失败,不告诉谁
-                stopped = True
                 return False
             except SongError as e:
                 self._mark_failed(item, e)
@@ -583,9 +581,9 @@ class PlayerMixin(SessionQueue):
                 return False
         finally:
             downloads.end(item.id)
-            if stopped:
-                # 并的时候它还在下载,清不掉;现在下载结束了,没人要的文件、封面和曲库记录马上清
-                same_song.cleanup(item.id)
+            # 下载期间(哪怕下载已经下完、只是线程还没结束)并掉的 D,并的时候清不掉;
+            # 现在结束了,没人要的文件、封面和曲库记录马上清。不管是叫停的还是下完的
+            same_song.download_ended(item.id)
 
     @staticmethod
     def _mark_failed(wrapper, error):

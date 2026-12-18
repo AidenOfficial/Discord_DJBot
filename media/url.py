@@ -377,6 +377,7 @@ class URLItem(BaseItem):
         # 先清上一次的中止原因,再标"正在下载":标上之后别的线程(same_song 并掉它)才会来叫停
         self._download_abort = self._abort_reason = None
         self.downloading = True
+        same_song.download_starting(self)
         self.progress = 0.0
         self.speed = 0.0
         self.downloaded_bytes = self.total_bytes = 0
@@ -443,6 +444,9 @@ class URLItem(BaseItem):
                 self.log.info("bot: download attempts %d / %d" % (i + 1, attempts))
                 client = None
                 try:
+                    if self._download_abort:
+                        # 还没开始就被叫停了(download_starting 看到它已经并掉):一个字节都不下
+                        raise youtube_dl.utils.DownloadError(self._download_abort)
                     client = self._youtube_fallback_client(i, base_path, failed_clients)
                     info = self._fresh_info() if i == 0 else None
                     if client:

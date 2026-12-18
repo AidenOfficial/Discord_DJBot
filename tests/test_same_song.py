@@ -395,6 +395,103 @@ class DownloadingTest(Base):
         var.config.set('bot', 'tmp_folder_max_size', '-1')
         var.config.set('bot', 'download_attempts', '2')
 
+    class CompletingYDL:
+        """yt-dlp 替身:一口气下完整首,不调进度钩子(小文件就是这样,钩子来不及叫停)。"""
+        calls = 0
+
+        def __init__(self, opts):
+            self.opts = opts
+            self.cookiejar = mock.MagicMock()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def extract_info(self, url, download=True):
+            DownloadingTest.CompletingYDL.calls += 1
+            with open(self.opts['outtmpl'], 'wb') as fh:
+                fh.write(b'whole song')
+            return {'id': 'x'}
+
+    def downloading_duplicate(self):
+        """D 排在 G 的队列里等下载,下载线程已经登记(async_download 里的 downloads.begin)。"""
+        from bot import downloads
+        from bot.player import PlayerMixin
+        o = self.song('https://www.youtube.com/watch?v=PhTzPJtQ6hY', '海芋恋 萧敬腾 (歌词版)', '海芋恋', '萧敬腾', 240,
+                      owners=[(G, ALICE)])
+        d = self.song('https://www.youtube.com/watch?v=dUpLiCaTe01', '萧敬腾《海芋恋》百万豪装录音棚大声听',
+                      '海芋恋', '萧敬腾', 240)
+        item = var.cache.get_item_by_id(d)
+        os.remove(item.path)
+        item.ready = 'validated'
+        var.music_db.insert_music(item.to_dict())
+        session = self.queue(G, [d], current=0)
+        session.wait_for_ready = True
+        wrapper = self.requested(session, d)
+        player = types.SimpleNamespace(guild_id=G, playlist=session.playlist, log=item.log,
+                                       _sponsorblock_prefetch=lambda w: None, _mark_failed=PlayerMixin._mark_failed,
+                                       drop_from_queue=lambda item_id: None)
+        downloads.begin(d)
+        self.CompletingYDL.calls = 0
+        return o, d, item, session, wrapper, player
+
+    def assert_cleaned(self, o, d, item, session, logs):
+        from bot import downloads
+        self.assertEqual([], [r.getMessage() for r in logs.records if r.levelno >= 40])
+        self.assertNotEqual('failed', item.ready)
+        self.assertEqual([o], [w.id for w in session.playlist])
+        self.assertFalse(downloads.is_active(d))
+        self.assertIsNone(var.music_db.query_music_by_id(d))
+        self.assertEqual([], self.files_of(d))
+        self.assertNotIn(d, var.cache)
+        self.assertTrue(os.path.exists(os.path.join(var.tmp_folder, o)))
+
+    def test_merge_before_the_download_marks_itself_stops_it_before_any_byte(self):
+        # 2026-12-18 staging:下载线程起来了(校验中 / 排队),还没标 downloading 时并掉了 D。
+        # merge() 叫停不了也清不掉,下载照常下完,D 的曲库记录、缓存和封面一直留着
+        import media.url
+        from bot.player import PlayerMixin
+        o, d, item, session, wrapper, player = self.downloading_duplicate()
+        same_song.on_recognised(item)                       # 并发生在 _download 之前
+        self.assertIsNotNone(var.music_db.query_music_by_id(d))   # 下载线程登记着,这时还清不掉
+        with mock.patch.object(media.url.youtube_dl, 'YoutubeDL', self.CompletingYDL), \
+                mock.patch.object(artwork, 'ensure'), mock.patch.object(media.url.time, 'sleep'), \
+                self.assertLogs('bot', level='INFO') as logs:
+            self.assertFalse(PlayerMixin._download(player, wrapper))
+        self.assertEqual(0, self.CompletingYDL.calls)       # 一个字节都没下
+        self.assert_cleaned(o, d, item, session, logs)
+
+    def test_merge_right_after_the_download_finished_cleans_up_at_once(self):
+        # 下完了(downloading 已经是 False),线程还没走到 downloads.end():merge() 清不掉,
+        # 线程结束时清
+        import media.url
+        from bot.player import PlayerMixin
+        o, d, item, session, wrapper, player = self.downloading_duplicate()
+
+        def ensure(target, info=None):
+            if target is item and item.ready == 'yes':     # _download 的最后一步:音频已经就绪
+                same_song.on_recognised(item)
+        with mock.patch.object(media.url.youtube_dl, 'YoutubeDL', self.CompletingYDL), \
+                mock.patch.object(artwork, 'ensure', ensure), mock.patch.object(media.url.time, 'sleep'), \
+                self.assertLogs('bot', level='INFO') as logs:
+            self.assertTrue(PlayerMixin._download(player, wrapper))
+        self.assertEqual(1, self.CompletingYDL.calls)
+        self.assertEqual(o, same_song.merged_into(G, d))
+        self.assert_cleaned(o, d, item, session, logs)
+
+    def test_finished_download_of_an_unmerged_song_is_kept(self):
+        import media.url
+        from bot.player import PlayerMixin
+        o, d, item, session, wrapper, player = self.downloading_duplicate()
+        with mock.patch.object(media.url.youtube_dl, 'YoutubeDL', self.CompletingYDL), \
+                mock.patch.object(artwork, 'ensure'), mock.patch.object(media.url.time, 'sleep'):
+            self.assertTrue(PlayerMixin._download(player, wrapper))
+        self.assertEqual('yes', item.ready)
+        self.assertIsNotNone(var.music_db.query_music_by_id(d))
+        self.assertTrue(os.path.exists(os.path.join(var.tmp_folder, d)))
+
     def test_merge_during_download_stops_quietly_and_cleans_up(self):
         import media.url
         from bot import downloads, notices

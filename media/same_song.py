@@ -688,10 +688,49 @@ def needed(item_id):
 def _cancel_download(item_id):
     cache = getattr(var, 'cache', None)
     item = cache.get(item_id) if cache is not None else None
-    if item is not None and getattr(item, 'downloading', False) and not needed(item_id):
+    if item is not None:
+        _stop(item)
+
+
+def _stop(item):
+    if getattr(item, 'downloading', False) and not needed(item.id):
         # 进度钩子看到它就中止下载,URLItem._download 会删掉下了一半的文件
         item._download_abort = 'merged into another video of the same song'
         item._abort_reason = MERGED
+
+
+def _merged_anywhere(item_id):
+    if not _db_path():
+        return False
+    conn = _connect()
+    try:
+        return conn.execute("SELECT 1 FROM music_same WHERE item_id=? AND state='merged' LIMIT 1",
+                            (item_id,)).fetchone() is not None
+    finally:
+        conn.close()
+
+
+def download_starting(item):
+    """URLItem._download 标上 downloading 之后马上调。下载线程已经起来、还没标 downloading 的时候并掉的 D
+    (校验中、排队等下载),merge() 的 _cancel_download 看到 downloading=False 叫停不了,在这里补上。
+    这边先标 downloading 再查 music_same,merge() 先写 music_same 再看 downloading:
+    不管谁先谁后,至少有一边看得到另一边,不用加锁。"""
+    if _merged_anywhere(item.id):
+        _stop(item)
+
+
+def download_ended(item_id):
+    """下载线程结束(下完、失败、被叫停都算),downloads.end() 之后调。下载期间并掉的 D,merge() 那时
+    因为 downloads.is_active 清不掉;这里 is_active 已经是 False,和 merge() 一样交给 cleanup()。
+    merge() 先写 music_same 再 cleanup,这里先 end() 再 cleanup:两次 cleanup 至少有一次能清掉。
+    没并过的 cleanup 查一下库就返回。"""
+    if not _db_path():
+        return
+    try:
+        cleanup(item_id)
+    except Exception:
+        log.warning("same song: could not clean up %s after its download", util.for_log(item_id[:7]),
+                    exc_info=True)
 
 
 # ---- 并、拆 ----------------------------------------------------------------------
