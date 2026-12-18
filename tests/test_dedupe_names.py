@@ -130,7 +130,9 @@ class RawSplitsTest(Base):
         self.assertEqual([], same_song.merged_list(G, o))
 
 
-class HttpTest(Base):
+class HttpBase(Base):
+    """The real name and library routes in a Flask app; no tests here (test_song_name_payload_keys.py reuses it)."""
+
     def setUp(self):
         super().setUp()
         import configparser
@@ -183,6 +185,8 @@ class HttpTest(Base):
         self.assertEqual(200, rv.status_code, rv.data)
         return {a['name']: a['count'] for a in rv.get_json()['artists']}
 
+
+class HttpTest(HttpBase):
     def test_name_shows_both_sides_of_a_merge(self):
         o, d = self.merged_kept()
         dup, orig = self.name(d), self.name(o)

@@ -4,7 +4,6 @@ import { fetchSongName, postSongName, SongNameError, type SongName, type SongNam
 import { t } from '../i18n'
 import type { Key } from '../i18n/en'
 import { announce } from './useAnnounce'
-import { useMe } from './useMe'
 import type { MenuContent, MenuForm, MenuItem, MenuLine, MenuPage } from './useMenu'
 import { useStatus } from './useStatus'
 
@@ -20,7 +19,6 @@ export const songLabel = (title: string, artist: string) =>
 
 export function useSongName() {
   const { run } = useStatus()
-  const { me } = useMe()
 
   /** 服务器的拒绝换成一句人话;field 是表单里该标红的那一格 */
   function explain(e: unknown, limits?: SongName['limits']): { error: string; field?: number } {
@@ -37,7 +35,9 @@ export function useSongName() {
       if (!s) return { error: t('common.failed') }
       return { error: s >= 90 ? t('name.slowMin', { n: Math.ceil(s / 60) }) : t('name.slow', { n: s }) }
     }
-    if (status === 403) return { error: t(me.value?.identity ? 'name.forbidden' : 'name.needLogin') }
+    // login_required:Guest(403)或登录过期(401);别的 403 是服务器那边的拒绝(不是成员、被封……)
+    if (problem.error === 'login_required') return { error: t('name.needLogin') }
+    if (status === 403) return { error: t('name.forbidden') }
     if (status === 404) return { error: t('name.gone') }
     if (status === 409) return { error: t('name.changed') }
     return { error: t('common.failed') }
@@ -75,7 +75,7 @@ export function useSongName() {
 
     function main(error?: string): MenuPage {
       const n = now
-      const by = n.fix ? t(n.fix.kind === 'manual' ? 'name.byManual' : 'name.byRaw', { name: n.fix.by }) : ''
+      const by = n.fix?.by ? t(n.fix.kind === 'manual' ? 'name.byManual' : 'name.byRaw', { name: n.fix.by }) : ''
       const r = n.recognised
       const thinks = r ? songLabel(r.title, r.artist) : ''
       const about: MenuLine[] = [

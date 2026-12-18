@@ -3,6 +3,9 @@
 import { guildHeaders } from './guild'
 import { activityToken, embedded, renew } from './activity'
 
+/** 键和 web_api._item_summary 一一对应(tests/test_song_name_payload_keys.py 钉住):
+ *  id, uid, index, type, title, artist, url, duration, has_thumbnail, artwork, album, track, requester,
+ *  requester_avatar, first_asked_at, same_as;下载中才有 download,当前曲另加 lyrics、skip_segments */
 export interface CurrentItem {
   id: string
   /** 队列里这一条的编号:同一首歌排了两次是两个,移动、放完再放回来都不变 */
@@ -17,7 +20,7 @@ export interface CurrentItem {
   /** 高清封面来源:album(专辑封面)/ video(视频封面)/ embedded(文件内嵌)/ ''(还没准备好) */
   artwork: string
   album: string
-  /** 曲库里的正式歌名(匹配到专辑封面时才有),视频标题里的歌手/MV 标注都去掉了 */
+  /** 这个服务器看到的歌名(认出的正式歌名,或这里改过的名字),和 title 一样时是 '';显示 track || title */
   track: string
   /** 点歌人:网页点的是 Web 昵称(没有就邮箱前缀 / Guest),Discord 点的绑定了是 Web 昵称、否则是 Discord 名。
       Autopilot 挑的歌是这个服务器第一次点它的人,没有记录时是 'AutoPlay' */
@@ -32,6 +35,8 @@ export interface CurrentItem {
   download?: { progress: number; speed: number; eta: number | null; stage: string }
   /** 歌词状态,只有当前曲有;found / instrumental 时用 fetchLyrics 取内容 */
   lyrics?: LyricsStatus
+  /** 这个视频在这个服务器算作曲库里的另一首(放完记到那首上);平时是 null */
+  same_as: { id: string; name: string } | null
 }
 
 /** off = 没打开 lyrics_lookup;'' = 这种条目没有歌词(电台等);waiting = 还在认歌;pending = 正在查 */
@@ -435,6 +440,8 @@ export const setFavorite = (src: PlaylistSource, favorite: boolean) =>
 
 // ---- 曲库 --------------------------------------------------------------
 
+/** 键和 web_library._item_payload 一一对应(tests/test_song_name_payload_keys.py 钉住):
+ *  id, title, type, track, artist, duration, path, thumb, tags, requester, requester_avatar, asked_at, merged */
 export interface LibraryItem {
   id: string
   title: string
@@ -460,17 +467,23 @@ export interface LibraryItem {
 }
 
 // ---- 歌名不对:认出来的、原标题、这个服务器里改过的 ----
+// 键和 web_song_name.name_payload 一一对应,tests/test_song_name_payload_keys.py 钉住:
+//   GET  {id, shown{title, artist}, raw_title, recognised{title, artist, by, level}|null,
+//         fix{kind, title, artist, by, at}|null, same_as{id, name}|null, merged[{id, raw_title, since}],
+//         can_edit, limits{title, artist}}
+//   POST {name, status}
+//   曲库一行 LibraryItem、队列一条 CurrentItem 的键也在那个测试里
 
 export interface SongName {
   id: string
   /** 这个服务器里显示的 */
   shown: { title: string; artist: string }
   raw_title: string
-  /** 认歌认出来的;level guess 不会拿来显示 */
-  recognised: { title: string; artist: string; by: string; level: 'sure' | 'likely' | 'guess' } | null
-  /** raw:说了"不是这首",显示原标题;manual:自己写的。by 是改的人 */
-  fix: { kind: 'raw' | 'manual'; title: string; artist: string; by: string; at: number } | null
-  /** 这个视频被认成了曲库里的另一首(正在放、排着的时候才有) */
+  /** 认歌认出来的;level guess 不会拿来显示。by 是哪家认的,老数据可能没有 */
+  recognised: { title: string; artist: string; by: string | null; level: 'sure' | 'likely' | 'guess' } | null
+  /** raw:说了"不是这首",显示原标题;manual:自己写的。by 是改的人当时的名字,at 是 unix 秒 */
+  fix: { kind: 'raw' | 'manual'; title: string; artist: string; by: string | null; at: number } | null
+  /** 这个视频在这个服务器被认成了曲库里的另一首(合并进去了) */
   same_as: { id: string; name: string } | null
   /** 认成这首、合并进来的视频 */
   merged: { id: string; raw_title: string; since: number }[]
