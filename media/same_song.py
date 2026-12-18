@@ -381,6 +381,7 @@ def _guild(guild_id):
 
 def _forget_cache():
     _merged.clear()
+    _merged_vids.clear()
 
 
 def _merged_map(guild_id):
@@ -401,6 +402,27 @@ def _merged_map(guild_id):
     return found
 
 
+_merged_vids = {}  # (库, guild) -> {vid: O},和 _merged 一起清
+
+
+def _merged_vid_map(guild_id):
+    path, guild_id = _db_path(), _guild(guild_id)
+    if not path:
+        return {}
+    found = _merged_vids.get((path, guild_id))
+    if found is None:
+        conn = _connect()
+        try:
+            found = dict(conn.execute("SELECT vid, same_as FROM music_same WHERE guild_id=? AND state='merged' "
+                                      "AND vid IS NOT NULL AND vid != ''", (guild_id,)).fetchall())
+        except sqlite3.Error:
+            return {}
+        finally:
+            conn.close()
+        _merged_vids[(path, guild_id)] = found
+    return found
+
+
 def has_merged(guild_id):
     """这个服务器有没有并过的视频(查曲库时要不要加条件)。"""
     return bool(_merged_map(guild_id))
@@ -409,6 +431,18 @@ def has_merged(guild_id):
 def merged_into(guild_id, item_id):
     """在这个服务器,item_id 并进了哪首;没有是 None。"""
     return _merged_map(guild_id).get(str(item_id or ''))
+
+
+def original_for(guild_id, item_id, vid=None):
+    """点的这个链接在这个服务器该换成哪首:它自己并过,或者同一个视频(vid,别的写法)并过。不联网。"""
+    return merged_into(guild_id, item_id) or (_merged_vid_map(guild_id).get(vid) if vid else None)
+
+
+def stored_vid(url, snapshot):
+    """music_same 里已有的一行是哪个视频:当时的 music 行记着的,没有就按链接算。"""
+    music = _load(snapshot).get('music')
+    vid = music.get('vid') if isinstance(music, dict) else None
+    return vid if isinstance(vid, str) and vid else vid_of(url)
 
 
 def _row(guild_id, item_id):
@@ -683,13 +717,15 @@ def merge(guild_id, d_id, o_id, basis, item=None, requester=None, asked_at=None)
                 requester = str(requester) if requester and (requester_id or requester not in NOBODY) else None
             snapshot = {'music': record, 'origin': list(origin) if origin else None,
                         'o_origin_added': not o_had_origin}
+            url = (record or {}).get('url') or ''
+            vid = getattr(item, 'vid', None) or (record or {}).get('vid') or vid_of(url) or ''
             created = conn.execute(
                 "INSERT INTO music_same (guild_id, item_id, same_as, state, basis, url, snapshot, requester, "
-                "requester_id, asked_at, decided_at, decided_by) VALUES (?, ?, ?, 'merged', ?, ?, ?, ?, ?, ?, ?, '') "
+                "requester_id, asked_at, decided_at, decided_by, vid) "
+                "VALUES (?, ?, ?, 'merged', ?, ?, ?, ?, ?, ?, ?, '', ?) "
                 "ON CONFLICT (guild_id, item_id) DO NOTHING",
-                (guild_id, d_id, o_id, basis, (record or {}).get('url') or '',
-                 json.dumps(snapshot, ensure_ascii=False), requester, requester_id, asked_at,
-                 time.time())).rowcount
+                (guild_id, d_id, o_id, basis, url, json.dumps(snapshot, ensure_ascii=False), requester,
+                 requester_id, asked_at, time.time(), vid)).rowcount
             if not created:
                 return False
             conn.execute("DELETE FROM music_origin WHERE item_id=? AND guild_id=?", (d_id, guild_id))
@@ -865,6 +901,34 @@ def ended():
 
 
 # ---- 挂钩 ------------------------------------------------------------------------
+
+def redirect(playlist, wrapper):
+    """点的歌进队列之前(BasePlaylist 的 append / insert / extend):这个链接、或者同一个视频的别的写法,
+    在这个服务器已经并进了 O,就把这一条就地改成 O。之后不校验、不下载它,也不建 music 行;
+    点歌人、uid、分组、点歌时间不变,调用方手上的还是这个对象(聊天里说"加了"的也就是 O)。不联网。"""
+    try:
+        if getattr(wrapper, 'type', '') not in URL_TYPES or not _db_path():
+            return wrapper
+        guild_id = _guild(getattr(_session_of(playlist), 'guild_id', ''))
+        cache = var.cache
+        asked = cache.get(wrapper.id)  # 点歌时按链接建的(或者库里读来的),不联网
+        o_id = original_for(guild_id, wrapper.id, getattr(asked, 'vid', None) or vid_of(getattr(asked, 'url', '')))
+        if not o_id or o_id == wrapper.id:
+            return wrapper
+        original = cache.get_item_by_id(o_id)
+        if original is None:
+            return wrapper
+        d_id = wrapper.id
+        wrapper.id, wrapper.type, wrapper.last_item = o_id, original.type, original
+        wrapper.version, wrapper.unsaved = 0, False
+        cache.free(d_id)  # 为这次点歌建的 D 没人要了(别的队列还排着的不动)
+        log.info("same song: %s requested in %s is %s, queued that instead", util.for_log(d_id[:7]),
+                 util.for_log(guild_id or '-'), util.for_log(o_id[:7]))
+    except Exception:
+        log.warning("same song: could not check the request %s", util.for_log(getattr(wrapper, 'id', '?')),
+                    exc_info=True)
+    return wrapper
+
 
 def on_request(playlist, wrapper):
     """校验线程拿到刚点的一条(还没校验、没下载)时:在这个服务器该换成 O 的,原地换掉。

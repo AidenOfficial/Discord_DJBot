@@ -1412,6 +1412,17 @@ class SameSongTables:
                      "decided_by TEXT NOT NULL DEFAULT '', "
                      "PRIMARY KEY (guild_id, item_id))")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_music_same_original ON music_same (guild_id, same_as)")
+        # vid:并掉的是哪个视频(不管链接怎么写),再点它的别的写法时不用联网就能认出来。
+        # 20e38e5 建的表没有这一列:补上,再按存着的链接 / 当时的 music 行算出来;'' = 算不出来
+        if 'vid' not in {row[1] for row in conn.execute("PRAGMA table_info(music_same)")}:
+            conn.execute("ALTER TABLE music_same ADD COLUMN vid TEXT")
+        missing = conn.execute("SELECT guild_id, item_id, url, snapshot FROM music_same WHERE vid IS NULL").fetchall()
+        if missing:
+            from media import same_song
+            conn.executemany("UPDATE music_same SET vid=? WHERE guild_id=? AND item_id=?",
+                             [(same_song.stored_vid(url, snapshot) or '', guild_id, item_id)
+                              for guild_id, item_id, url, snapshot in missing])
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_music_same_vid ON music_same (guild_id, vid)")
         has_history = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='play_history'"
                                    ).fetchone() is not None
         if has_history:

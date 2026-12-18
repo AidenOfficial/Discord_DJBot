@@ -718,6 +718,56 @@ class RequestTest(Base):
         self.assertEqual(0, same_song.merged_count(G, ['x'])['x'])
 
 
+class RequestTimeTest(Base):
+    """2026-12-18 staging:并掉的 D 又被点了。原链接整首重新下载、之后才并;youtu.be / &t= 的写法是新的 id,
+    认完歌约 4 秒后才并。合约 2.5:点的时候就换成 O,不校验、不下载、不建 music 行。"""
+
+    D_URL = 'https://www.youtube.com/watch?v=dUpLiCaTe01'
+
+    def merged_and_cleaned(self):
+        o = self.song('https://www.youtube.com/watch?v=PhTzPJtQ6hY', '海芋恋 萧敬腾 (歌词版)', '海芋恋', '萧敬腾', 240,
+                      owners=[(G, ALICE)])
+        d = self.song(self.D_URL, '萧敬腾《海芋恋》百万豪装录音棚大声听', '海芋恋', '萧敬腾', 240)
+        session = self.queue(G, [d], current=-1)
+        self.requested(session, d)
+        same_song.on_recognised(var.cache.get_item_by_id(d))
+        self.assertIsNone(var.music_db.query_music_by_id(d))
+        self.queues.clear()
+        return o, d
+
+    def test_requests_of_a_merged_video_get_the_original_at_once(self):
+        from media.cache import get_cached_wrapper_from_scrap
+        o, d = self.merged_and_cleaned()
+        session = self.queue(G, [], current=-1)
+        links = [self.D_URL, 'https://youtu.be/dUpLiCaTe01', 'https://youtu.be/dUpLiCaTe01?t=30',
+                 'https://www.youtube.com/watch?v=dUpLiCaTe01&t=42s']
+        with mock.patch.object(type(session.playlist), 'async_validate') as validate, \
+                mock.patch.object(URLItem, 'validate', side_effect=AssertionError('no validation of D')), \
+                mock.patch.object(URLItem, 'prepare', side_effect=AssertionError('no download of D')):
+            for url in links:
+                wrapper = get_cached_wrapper_from_scrap(type='url', url=url, user=BOB)
+                uid_before = wrapper.uid
+                got = session.playlist.append(wrapper)
+                self.assertEqual((o, uid_before, 'Bob'), (got.id, got.uid, str(got.user)), url)
+                self.assertEqual('海芋恋 萧敬腾 (歌词版)', got.format_title())
+                self.assertIsNone(var.music_db.query_music_by_id(uid(url)), url)
+                self.assertNotIn(uid(url), var.cache, url)
+            # the other ways in: next in line, and a whole list at once
+            session.playlist.insert(0, get_cached_wrapper_from_scrap(type='url', url=links[1], user=BOB))
+            session.playlist.extend([get_cached_wrapper_from_scrap(type='url', url=links[2], user=BOB)])
+        self.assertEqual([o] * 6, [w.id for w in session.playlist])
+        self.assertEqual([o] * 6, [w.id for w in session.playlist.pending_items])
+        self.assertTrue(validate.called)
+
+    def test_other_servers_still_get_the_video_they_asked_for(self):
+        from media.cache import get_cached_wrapper_from_scrap
+        o, d = self.merged_and_cleaned()
+        session = self.queue(H, [], current=-1)
+        with mock.patch.object(type(session.playlist), 'async_validate'):
+            got = session.playlist.append(get_cached_wrapper_from_scrap(type='url', url=self.D_URL, user=BOB))
+        self.assertEqual(d, got.id)
+
+
 class SplitTest(Base):
     def merged_while_playing(self):
         o, d = self.original_and_duplicate()
@@ -998,6 +1048,40 @@ class MigrationTest(unittest.TestCase):
             self.assertEqual([(uid('x'), None)], conn.execute("SELECT item_id, via_id FROM play_history").fetchall())
         finally:
             conn.close()
+
+    def test_database_of_the_first_release_gets_vid_on_merged_rows(self):
+        """20e38e5 (the first de-dupe release) had music_same without vid: rows it merged are found by video too."""
+        conn = sqlite3.connect(self.path)
+        with conn:
+            conn.execute("CREATE TABLE music_same (guild_id TEXT NOT NULL, item_id TEXT NOT NULL, same_as TEXT NOT NULL, "
+                         "state TEXT NOT NULL, basis TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', "
+                         "snapshot TEXT, requester TEXT, requester_id TEXT, asked_at REAL, decided_at REAL NOT NULL, "
+                         "decided_by TEXT NOT NULL DEFAULT '', PRIMARY KEY (guild_id, item_id))")
+            conn.execute("CREATE INDEX idx_music_same_original ON music_same (guild_id, same_as)")
+            conn.execute("ALTER TABLE play_history ADD COLUMN via_id TEXT")
+            rows = [(G, uid('https://youtu.be/dUpLiCaTe01?t=3'), 'o' * 32, 'merged', 'vid', 'https://youtu.be/dUpLiCaTe01?t=3',
+                     '{"music": null}'),
+                    (G, uid('https://example.com/x'), 'o' * 32, 'merged', 'name', 'https://example.com/x',
+                     json.dumps({'music': {'vid': 'soundcloud:123'}})),
+                    (H, uid('https://example.com/y'), 'o' * 32, 'split', 'name', 'https://example.com/y', None)]
+            conn.executemany("INSERT INTO music_same (guild_id, item_id, same_as, state, basis, url, snapshot, decided_at) "
+                             "VALUES (?, ?, ?, ?, ?, ?, ?, 1)", rows)
+        conn.close()
+        self.migrate()
+        first = self.dump()
+        self.migrate()
+        self.assertEqual(first, self.dump())
+        conn = sqlite3.connect(self.path)
+        try:
+            self.assertEqual([('youtube:dUpLiCaTe01',), ('soundcloud:123',), ('',)],
+                             conn.execute("SELECT vid FROM music_same ORDER BY rowid").fetchall())
+            self.assertIn('idx_music_same_vid', [r[0] for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='index'")])
+            self.assertEqual(3, conn.execute("SELECT COUNT(*) FROM music_same").fetchone()[0])
+        finally:
+            conn.close()
+        self.assertEqual('o' * 32, same_song.original_for(G, uid('https://www.youtube.com/watch?v=dUpLiCaTe01'),
+                                                          'youtube:dUpLiCaTe01'))
 
     def test_play_history_created_later_gets_via_id(self):
         os.remove(self.path)
