@@ -121,7 +121,9 @@ access_aud = <Access 应用 Overview 页的 Application Audience (AUD) Tag>
   用 Discord 登录后,身份优先于 Access 邮箱头(JWT 校验仍然照常要求)。
 - 会话 Cookie 由 `flask_secret` 签名(不配置时随机生成一次存进 settings 库),
   `HttpOnly`、`SameSite=Lax`,`public_url` 是 `https://` 时还带 `Secure`。Cookie 里**不放 Discord 的 access / refresh
-  token**,它们只留在 bot 进程内存里,所以 **bot 重启后大家要重新用 Discord 登录一次**。
+  token**,它们和服务器列表存在服务端的 settings 库(`[discord_oauth]` 段,和 `flask_secret` 同一个文件),
+  所以 bot 重启后已登录的人照常用,不用重新登录。Discord 判定 token 失效(用户取消授权)时那一行会删掉,
+  封禁、`allowed_guilds` 和成员检查每个请求都重新算,不受重启影响。
 
 ## 不用 Access 直接上公网(用 Discord 登录)
 
@@ -187,7 +189,8 @@ allowed_guilds = <你自己的服务器 ID>   ; bot 不打算给陌生人用时�
   网页版本来就是这样发的;自己写脚本调接口时照着带上 `Origin: https://music.example.com` 和 JSON 请求体。
   Activity 用 `Authorization: Bearer` 令牌,不靠 Cookie,不受这条影响。
 - **会话 Cookie**:`HttpOnly`、`SameSite=Lax`,`public_url` 是 `https://` 时还带 `Secure`(所以 `public_url`
-  一定要写 https 地址);里面不存 Discord 的 token,bot 重启后要重新登录。
+  一定要写 https 地址);里面不存 Discord 的 token(token 在服务端的 settings 库里,重启不掉线)。
+  所以 settings 库(`data/db.ini`)和它的备份要和 `.env` 一样只给自己看。
 - **退出登录**只认 `POST /auth/logout`,`GET` 不会退出。
 - **封禁**:`/userban` 封掉的人在网页和 Activity 里也一样被拒(以前只拦 Discord 命令)。
 - **安全响应头**:CSP 只允许本站脚本;`frame-ancestors` 只允许本站和 Discord
