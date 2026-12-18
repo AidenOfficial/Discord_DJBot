@@ -9,6 +9,7 @@ import variables as var
 from media.cache import (CachedItemWrapper, ItemNotCachedError, discard_everywhere,
                          get_cached_wrapper_from_dict, get_cached_wrapper_by_id)
 from database import Condition
+from media import same_song
 from media.item import BlockedHereError, SongError, ValidationFailedError, validating_for
 from bot import library_scope, notices
 from bot.discord_users import Requester
@@ -402,6 +403,8 @@ class BasePlaylist(list):
                 # causes, freed items remain in pending_items.
                 # Simply ignore these items here.
                 continue
+            # 这个服务器认定是曲库里某首歌的另一个视频:点的时候就换成那首,不下载这个
+            item = same_song.on_request(self, item)
 
             self.log.debug("playlist: validating %s" % item.format_debug_string())
             ver = item.version

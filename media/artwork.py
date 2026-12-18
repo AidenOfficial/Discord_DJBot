@@ -467,6 +467,7 @@ def search_netease(query):
             # 没带封面地址时选中后再查详情(_with_image)
             'image': f"{pic}?param={ALBUM_SIZE}y{ALBUM_SIZE}" if pic else None,
             'netease_id': s.get('id'),
+            'ref': f"netease:{s['id']}" if s.get('id') else None,
             'source': 'netease',
         })
     return results
@@ -506,6 +507,7 @@ def search_itunes(query):
         'album': r.get('collectionName') or '',
         'duration': (r.get('trackTimeMillis') or 0) / 1000,
         'image': (r.get('artworkUrl100') or '').replace('100x100bb', f'{ALBUM_SIZE}x{ALBUM_SIZE}bb') or None,
+        'ref': f"itunes:{r['trackId']}" if r.get('trackId') else None,
         'source': 'itunes',
     } for r in (data or {}).get('results') or []]
 
@@ -519,6 +521,7 @@ def search_deezer(query):
         'album': (r.get('album') or {}).get('title') or '',
         'duration': r.get('duration') or 0,
         'image': (r.get('album') or {}).get('cover_xl'),
+        'ref': f"deezer:{r['id']}" if r.get('id') else None,
         'source': 'deezer',
     } for r in (data or {}).get('data') or [] if isinstance(r, dict)]
 
@@ -755,6 +758,7 @@ def _forget_version(item):
     if item.type not in URL_TYPES or not stored_other_version(item.title, item.track, item.album):
         return False
     item.track, item.album, item.artwork, item.artwork_done, item.shazam = None, '', '', False, ''
+    item.recog = None
     item.version += 1
     return True
 
@@ -819,6 +823,9 @@ def _run():
             if stored is None:
                 _persist(item)
                 _notify_lyrics(item)
+                # 补认歌的(stored)是曲库里早就有的:已有的重复不自动并
+                from media import same_song
+                same_song.on_recognised(item)
         except Exception:
             log.warning("artwork: failed for %s", getattr(item, 'id', '?'), exc_info=True)
         finally:
@@ -873,7 +880,10 @@ def _apply(item, im, state, match=None):
             item.artist = ', '.join(a for a in match.get('artists') or [] if a)
             item.album = match.get('album') or ''
             if item.type in URL_TYPES:
+                from media import same_song
                 item.track = match.get('title') or ''
+                item.recog = same_song.recog_for(item, match.get('source'), match.get('ref'),
+                                                 match.get('duration') or 0)
         item.version += 1  # 通知 wrapper 存库
     log.info("artwork: %s cover for %s%s", state, item.format_title(),
              f" ({match['source']}: {', '.join(match['artists'])} - {match['title']})" if match else '')
@@ -953,17 +963,23 @@ def resolve(item, info=None, providers=None):
                 found = _apply(item, _fetch_image(match['image']), 'album', match)
             except Exception:
                 log.debug("artwork: album image download failed", exc_info=True)
+            if found and meta['track']:
+                # 视频自带官方歌名,曲库只是确认了它
+                item.recog = {'by': 'ytdlp', 'level': 'sure', 'ref': match.get('ref')}
     if not found:
         # 曲库里没有,但平台 / Content ID 已经说了是哪首:至少把歌名记下来
         known = Candidate(meta['track'], meta['artist']) if meta['track'] else meta.get('music')
         if known and not getattr(item, 'track', ''):
+            from media import same_song
             item.track, item.artist, item.album = known.track, known.artist, known_album
+            item.recog = same_song.recog_for(item, 'ytdlp' if meta['track'] else 'card')
         if not (item.artwork == 'video' and has_hd(item.id)):
             _video_step(item, info)  # 查不到专辑封面:用视频封面
     if not has_hd(item.id):
         item.artwork = 'none'
     if getattr(item, 'track', '') is None:
         item.track = ''  # 查过了,没有正式歌名,别再为它重查
+        item.recog = None
     # 标题明说是翻唱/现场/合集的不去认:认出来的是原曲,封面反而贴错
     item.shazam = 'pending' if not found and not skipped and shazam_enabled() else ''
     item.artwork_done = True
@@ -988,9 +1004,11 @@ def _shazam_step(item, providers=None):
         return False
     if not found:
         return False
+    from media import same_song
     if is_variant(found, item.title):
         # 认成了标题没提到的现场版 / 混音版:歌手是对的,歌名、专辑和封面不是这一版的
         item.track, item.artist, item.album = '', found['artists'][0], ''
+        item.recog = {'by': 'shazam', 'level': 'guess', 'ref': found.get('ref')}
         item.version += 1
         log.info("artwork: Shazam heard another version of %s: %s", item.format_title(), found['title'])
         return False
@@ -1001,11 +1019,14 @@ def _shazam_step(item, providers=None):
             continue
         try:
             if _apply(item, _fetch_image(match['image']), 'album', match):
+                # 是听歌识曲认出来的,曲库只是给了封面和正式写法
+                item.recog = same_song.recog_for(item, 'shazam', found.get('ref'))
                 return True
         except Exception:
             log.debug("artwork: image download failed for %s", match.get('source'), exc_info=True)
     # 封面都下不来:歌名还是记下
     item.track, item.artist, item.album = found['title'], found['artists'][0], found['album']
+    item.recog = same_song.recog_for(item, 'shazam', found.get('ref'))
     item.version += 1
     return False
 

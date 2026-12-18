@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 import base64
 
 from constants import tr_cli as tr
-from media import artwork, bilibili, failure
+from media import artwork, bilibili, failure, same_song
 import variables as var
 from media.item import BaseItem, item_builders, item_loaders, item_id_generators, ValidationFailedError, \
     PreparationFailedError, BlockedHereError, validation_guild
@@ -64,6 +64,8 @@ class URLItem(BaseItem):
             self.track = None  # 曲库里的正式歌名;None = 还没查过,'' = 查过但没匹配到
             self.shazam = ''  # 听歌识曲:'' = 不需要,'pending' = 等音频下载好,'done' = 试过了
             self.uploader = ''  # 频道 / UP 主
+            self.recog = None  # 歌名是谁认的、有多可信(media/same_song.py)
+            self.vid = same_song.vid_of(self.url)  # 哪个视频,不管链接怎么写
         else:
             super().__init__(from_dict)
             self.url = from_dict['url']
@@ -79,6 +81,8 @@ class URLItem(BaseItem):
             self.track = from_dict.get('track')
             self.shazam = from_dict.get('shazam')  # 旧记录没有(None):见 artwork._done
             self.uploader = from_dict.get('uploader', '')
+            self.recog = from_dict.get('recog')
+            self.vid = from_dict.get('vid') or same_song.vid_of(self.url)
             if not self.title:  # 以前没读信息就存下来的:重新校验,把歌名补上
                 self.ready = 'pending'
 
@@ -301,6 +305,7 @@ class URLItem(BaseItem):
                 self.title = str(info.get('title') or '').strip() or self.url
                 self.keywords = self.title
                 self.uploader = str(info.get('uploader') or info.get('channel') or '')
+                self.vid = same_song.vid_of(self.url, info) or self.vid
                 if info.get('_type', 'video') == 'video':
                     # 直链可能绑定了读取时拿到的 cookie(B 站 buvid 等),一起留着给下载用
                     self._info, self._info_at = info, time.time()
@@ -671,6 +676,8 @@ class URLItem(BaseItem):
         dict['track'] = self.track
         dict['shazam'] = self.shazam
         dict['uploader'] = self.uploader
+        dict['recog'] = self.recog
+        dict['vid'] = self.vid
 
         return dict
 

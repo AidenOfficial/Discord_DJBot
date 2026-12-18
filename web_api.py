@@ -23,7 +23,7 @@ import web_activity
 import web_context
 import web_search
 from web_security import json_body, rate_limited
-from media import artwork, lyrics
+from media import artwork, lyrics, same_song
 from bot import notices
 from bot.limits import limits_for
 from media.cache import ItemNotCachedError, get_cached_wrapper_from_scrap
@@ -101,6 +101,8 @@ def _item_summary(wrapper, index):
         'requester_avatar': requester_avatar(user),
         # 自动播放挑的歌:上面那位第一次点它的时间(unix 秒)。这次就是他点的是 None
         'first_asked_at': first_asked_at,
+        # 在这个服务器算作曲库里另一首歌(放完记到那首上):{"id", "name"},平时是 None
+        'same_as': same_song.same_as(getattr(web_context.session(), 'guild_id', ''), item.id),
     }
     if getattr(item, 'downloading', False):
         # 后台下载中(预下载/边下边播):队列里显示进度,播放条上画"已缓冲"部分

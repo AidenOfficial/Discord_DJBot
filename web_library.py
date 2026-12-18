@@ -102,7 +102,7 @@ def _visible_condition(scoped):
     condition = build_query_condition({}, visible_types(scoped))
     if scoped:
         condition.and_from_guild(scoped)
-    return condition
+    return library_scope.hide_merged(condition, web_context.guild_id())
 
 
 def _listed_condition(payload, scoped):
@@ -116,7 +116,7 @@ def _listed_condition(payload, scoped):
         condition.and_artist(payload['artist'])
     if scoped:
         condition.and_from_guild(scoped)
-    return condition
+    return library_scope.hide_merged(condition, web_context.guild_id())
 
 
 def _item_payload(item, artists=(), first=None):
@@ -168,6 +168,7 @@ def create_blueprint(requires_auth):
             return jsonify({'artists': [], 'uncategorised': 0})
         if scoped:
             condition.and_from_guild(scoped)
+        library_scope.hide_merged(condition, web_context.guild_id())
         artists, uncategorised = var.music_db.artists.summary(_visible_condition(scoped), condition, words)
         return jsonify({'artists': artists, 'uncategorised': uncategorised})
 
