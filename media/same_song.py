@@ -48,6 +48,7 @@
 队列只在 playlist_lock 里换。
 """
 
+import importlib
 import json
 import logging
 import os
@@ -379,12 +380,13 @@ def _load(snapshot):
 
 
 def _song_name():
-    """名字修正(media/song_name.py,另一条分支)。还没合进来时当作没有任何修正。"""
+    """名字修正(media/song_name.py)。导入不了时当作没有任何修正。"""
+    # import_module goes through sys.modules; `from media import song_name` would take the package
+    # attribute and ignore a module that was swapped out or blocked there
     try:
-        from media import song_name
+        return importlib.import_module('media.song_name')
     except ImportError:
         return None
-    return song_name
 
 
 def has_fix(guild_id, item_id):

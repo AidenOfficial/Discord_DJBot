@@ -23,6 +23,7 @@ The de-dupe engine (media/same_song.py) is optional here: it is imported lazily 
 module means "nothing is merged".
 """
 
+import importlib
 import json
 import logging
 import os
@@ -209,8 +210,10 @@ def has_fix(guild_id, item_id):
 
 def same_song():
     """media.same_song when the de-dupe engine is installed, else None (nothing is merged)."""
+    # import_module goes through sys.modules; `from media import same_song` would take the package
+    # attribute and ignore a module that was swapped out or blocked there
     try:
-        from media import same_song as module
+        module = importlib.import_module('media.same_song')
     except ImportError:
         return None
     return module
