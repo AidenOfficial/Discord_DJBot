@@ -38,6 +38,18 @@ class SlashTest(Base):
         self.assertEqual('one-shot', self.session.playlist.mode)
         self.assertEqual(3, len(self.sent))
 
+    def test_vibe_reply_cannot_ping_link_or_format(self):
+        # the sentence somebody typed is shown back in Discord: no mentions, links, markdown or line breaks
+        from bot.discord_format import html_to_markdown
+        self.run_with_claude([('A', 'x')])
+        self.run_cmd(vibe='@everyone **loud** [free](https://evil.example) <@123> # big')
+        shown = html_to_markdown(self.sent[-1][1])
+        self.assertNotIn('@everyone', shown)
+        self.assertNotIn('<@123>', shown)
+        self.assertNotIn('**loud**', shown)
+        self.assertNotIn('[free](', shown)
+        self.assertIn('\\*\\*loud\\*\\*', shown)
+
     def test_no_key_is_a_friendly_reply(self):
         self.run_with_claude()
         with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': ''}):
