@@ -122,7 +122,7 @@ export const zhCN: Record<Key, Msg> = {
   'queue.endRepeat': '放完从头再来一遍',
   'queue.endSingle': '就盯着这一首，一直放',
   'queue.endRandom': '放完洗个牌，再来一轮',
-  'queue.endAutoplay': '( ˘ω˘ ) Enjoy your Autopilot',
+  'queue.endAutoplay': '( ˘ω˘ ) Enjoy your autopilot',
   'queue.clear': '全部清空',
   'queue.preparing': '准备中',
   'queue.full': '队列满了，等放掉几首再点',

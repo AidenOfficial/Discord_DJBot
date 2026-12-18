@@ -122,7 +122,7 @@ export const ja: Record<Key, Msg> = {
   'queue.endRepeat': '終わったら頭からもう一回',
   'queue.endSingle': 'この曲をずーっとリピート',
   'queue.endRandom': '終わったら混ぜてもう一周',
-  'queue.endAutoplay': '( ˘ω˘ ) Enjoy your Autopilot',
+  'queue.endAutoplay': '( ˘ω˘ ) Enjoy your autopilot',
   'queue.clear': 'すべてクリア',
   'queue.preparing': '準備中',
   'queue.full': 'キューがいっぱい。何曲か流れてからまた入れて',

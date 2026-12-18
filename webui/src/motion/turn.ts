@@ -27,10 +27,11 @@ function turn(els: Iterable<Element>, { from = 0, to = 0, duration, spread, wait
   const all = [...els] as HTMLElement[]
   // 上一次还没翻完的先放平,不然量到的是歪的
   for (const e of all) turning.get(e)?.finish()
-  // 先一次量完再动,免得边量边改。宽 1 的是只给读屏的字;底下多带一行,刚打开时字体换上来整页会挪一点
+  // 先一次量完再动,免得边量边改。宽 1 的是只给读屏的字。屏幕下面再多带一屏:刚放进来的内容上面那几块
+  // 量完还会变矮(字体换上来、控件排好),下面的就被推进屏幕里,没翻的话会直接冒出来
   const list = all
     .map((e) => [e, e.getBoundingClientRect()] as const)
-    .filter(([, r]) => r.width > 1 && r.bottom > 0 && r.top < H + 60)
+    .filter(([, r]) => r.width > 1 && r.bottom > 0 && r.top < H * 2)
     .map(([e, r]) => [e, r, getComputedStyle(e).display === 'inline'] as const)
   let left = list.length
   if (!left) done?.()
@@ -72,27 +73,53 @@ const SLOW = 10000
 let late: MutationObserver | null = null
 let lateBox: Element | null = null
 let lateTimer: ReturnType<typeof setTimeout> | undefined
-let lateFrame = 0
+let lateSeen: ((changes: MutationRecord[], skip?: (n: Node) => boolean) => void) | null = null
+/** 已经收下、排到下一帧翻的那几批 */
+const lateFrames = new Set<number>()
+/** 不再收新出来的。已经收下的照样在下一帧翻:它们可能已经画出来了一帧,丢下就是没翻直接出现 */
 export function stopArriving() {
   clearTimeout(lateTimer)
-  cancelAnimationFrame(lateFrame)
-  lateFrame = 0
   late?.disconnect()
   for (const type of ['click', 'input']) lateBox?.removeEventListener(type, stopArriving, true)
-  late = lateBox = null
+  late = lateBox = lateSeen = null
 }
+/** 这一页要走了:收下的也不翻了(走的那一份由 leavePage 整个翻走) */
+export function dropArriving() {
+  stopArriving()
+  for (const f of lateFrames) cancelAnimationFrame(f)
+  lateFrames.clear()
+}
+/** 队列变了:这一次更新里队列的行(新的、挪了位置的)由 glide.ts 挪过去,这里不翻;别的照常收 */
+export function passRows() {
+  if (!late || !lateSeen) return
+  lateSeen(late.takeRecords(), (n) => !!(n instanceof Element ? n : n.parentElement)?.closest('.sched > li'))
+}
+/** 这一块还在翻,而且还要翻一阵:里面刚放进来的跟着它转。只剩最后一两帧的话,画出来时它已经放平了,
+ *  里面新来的等于直接冒出来,得自己翻 */
+function carries(p: Element) {
+  const a = turning.get(p)
+  const end = a?.effect?.getComputedTiming().endTime
+  const now = a?.currentTime
+  return typeof end === 'number' && typeof now === 'number' && end - now > 50
+}
+
 /** 现在就有的(first)和随后才出来的一起管 */
 function arriving(box: Element, o: Turn, first: Iterable<Element>) {
   stopArriving()
   const t0 = performance.now()
   const fresh = new Set<Element>()
-  // 等到这一帧画出来之前再量:歌词页放好内容后还会滚到正在唱的那句,早了量到的是滚动之前的位置
+  let frame = 0
+  // 等到这一帧画出来之前再量:歌词页放好内容后还会滚到正在唱的那句,早了量到的是滚动之前的位置。
+  // 已经在翻的(上一批收过、半路又被挪进来)让它翻完,不从头再来
   const soon = () => {
-    if (fresh.size) lateFrame ||= requestAnimationFrame(() => {
-      lateFrame = 0
-      turn([...fresh].filter((e) => e.isConnected), { ...o, wait: Math.max(0, (o.wait ?? 0) - (performance.now() - t0)) })
+    if (!fresh.size || frame) return
+    const f = frame = requestAnimationFrame(() => {
+      frame = 0
+      lateFrames.delete(f)
+      turn([...fresh].filter((e) => e.isConnected && !turning.has(e)), { ...o, wait: Math.max(0, (o.wait ?? 0) - (performance.now() - t0)) })
       fresh.clear()
     })
+    lateFrames.add(f)
   }
   // 一次来几百行时,每一行都要问同一个列表是不是盒子,而问一次要看遍它的所有行:同一批里只问一次
   const known = new Map<Element, boolean>()
@@ -101,7 +128,7 @@ function arriving(box: Element, o: Turn, first: Iterable<Element>) {
     if (!(n instanceof HTMLElement) || turning.has(n)) return
     let inPiece = false
     for (let p = n.parentElement; p && p !== box.parentElement; p = p.parentElement) {
-      if (turning.has(p) || fresh.has(p)) return // 外面那一块会带着它翻
+      if (carries(p) || fresh.has(p)) return // 外面那一块会带着它翻
       if (!known.has(p)) known.set(p, isBox(p))
       inPiece ||= !known.get(p)
     }
@@ -111,15 +138,17 @@ function arriving(box: Element, o: Turn, first: Iterable<Element>) {
   }
   for (const e of first) for (const x of pieces(e)) fresh.add(x)
   soon()
-  late = new MutationObserver((changes) => {
+  const seen = (changes: MutationRecord[], skip?: (n: Node) => boolean) => {
     const had = fresh.size
     known.clear()
-    for (const { addedNodes } of changes) addedNodes.forEach(add)
+    for (const { addedNodes } of changes) addedNodes.forEach((n) => { if (!skip?.(n)) add(n) })
     if (fresh.size === had) return
     soon()
     clearTimeout(lateTimer)
     lateTimer = setTimeout(stopArriving, QUIET)
-  })
+  }
+  late = new MutationObserver((changes) => seen(changes))
+  lateSeen = seen
   late.observe(box, { childList: true, subtree: true })
   lateTimer = setTimeout(stopArriving, SLOW)
   lateBox = box

@@ -40,7 +40,12 @@ function keepInView() {
   setTimeout(fit, 400)
 }
 
-defineExpose({ focus: () => input.value?.focus() })
+defineExpose({
+  focus: () => input.value?.focus(),
+  /** 只把输入框那一行挪进来:滚得最多一行,按下去的地方停着的是原来那个按钮或输入框,
+   *  不会是"直接 Autopilot"或那几句现成的话(连点第二下就直接开了) */
+  reveal: () => input.value?.closest('.apf-line')?.scrollIntoView({ block: 'nearest' }),
+})
 </script>
 
 <template>
