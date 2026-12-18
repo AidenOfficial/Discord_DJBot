@@ -69,6 +69,10 @@ LEVELS = [
     # 歌手对上了、歌名是另一首:不确定,但不是反证
     ('shazam', 'Ji Fen Shang Xin Ji Fen Chi', '王杰', '王杰一場遊戲一場夢粵語版。', '', 254, 0, 'likely'),
     ('netease', '', '', '随便一个视频', '', 100, 0, None),
+    # 2026-12-18 staging:iTunes 上叫 "七里香" 的歌手唱的七里香。标题里的歌名证明不了歌手
+    ('itunes', '七里香', '七里香', '七里香 歌词版', 'Lyrics Channel', 299, 299, 'guess'),
+    # 视频自己的频道就是这个名字时才信
+    ('itunes', '七里香', '七里香', '七里香 歌词版', '七里香 - Topic', 299, 299, 'sure'),
 ]
 
 
@@ -78,6 +82,21 @@ class ConfidenceTest(unittest.TestCase):
             with self.subTest(title=title):
                 self.assertEqual(want, same_song.confidence(by, track, artist, title, uploader, duration, provider,
                                                             heard=by == 'shazam'))
+
+    def test_artist_named_like_the_song_needs_the_video_to_say_so(self):
+        self.assertEqual('sure', same_song.confidence('itunes', '七里香', '七里香', '七里香 歌词版', 'x', 299, 299,
+                                                      video_artist='七里香'))
+        # shown as the raw title, not as "七里香 — 七里香"
+        from media import song_name
+        item = URLItem('https://www.youtube.com/watch?v=qilixiang01')
+        item.title, item.duration = '七里香 歌词版', 299
+        with mock.patch.object(same_song, 'aliases', return_value=same_song.NO_ALIASES), \
+                mock.patch.object(artwork, 'save', return_value=''):
+            artwork._apply(item, Image.new('RGB', (10, 10)), 'album',
+                           {'title': '七里香', 'artists': ['七里香'], 'album': '', 'duration': 299,
+                            'source': 'itunes', 'ref': 'itunes:9'})
+        self.assertEqual('guess', item.recog['level'])
+        self.assertEqual('七里香 歌词版', song_name.automatic(item).label)
 
     def test_rows_without_recog_read_as_likely(self):
         self.assertEqual('likely', same_song.level_of(None))

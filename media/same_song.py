@@ -8,7 +8,9 @@
                 写法按歌手架的别名分组:iTunes 的 "Jay Chou" 对得上标题里的 "周杰伦")里找到,
                 曲库给了时长的还要和视频时长对得上(durations_match)
          guess  有反证:认出的是标题没提到的另一个版本(artwork.is_variant);
-                或者听歌识曲认出的歌名、歌手和标题 / UP 主一个字都不沾
+                或者听歌识曲认出的歌名、歌手和标题 / UP 主一个字都不沾;
+                或者歌手名就是歌名("七里香 歌词版" → iTunes 上叫 "七里香" 的歌手),
+                除非视频自己的歌手(yt-dlp)/ UP 主就是这个名字
          likely 其余(过了原来的关卡,但标题证实不了)
   用法:guess 不改显示的歌名、不去重;likely 改歌名、不去重;sure 两样都做。
   没有 recog 的旧记录读的时候当 likely。
@@ -199,15 +201,20 @@ def durations_match(a, b):
 
 
 def confidence(by, track, artist, title, uploader='', duration=0, provider_duration=0, album='', heard=False,
-               names=NO_ALIASES):
+               names=NO_ALIASES, video_artist=''):
     """认出的 (track, artist) 有多可信:'sure' / 'likely' / 'guess';没认出歌名是 None。
     heard:是听歌识曲认的(只有它会认出和标题毫不相干的歌)。names:歌手的别名分组(aliases())。
-    规则和依据见模块说明。"""
+    video_artist:yt-dlp 读到的视频自己的歌手。规则和依据见模块说明。"""
     if not track:
         return None
     if by == 'ytdlp':
         return 'sure'
     if artwork.is_variant({'title': track, 'album': album}, title):
+        return 'guess'
+    if artwork.key(artist) and artwork.key(artist) == artwork.key(track) \
+            and not _artist_in(artist, f"{_uploader(uploader)} {video_artist}", names):
+        # 歌手名就是歌名("七里香 歌词版" → iTunes 上叫 "七里香" 的歌手唱的七里香):标题里的歌名
+        # 证明不了歌手,多半是同名的错结果;视频自己的歌手 / UP 主是这个名字才算
         return 'guess'
     track_in = _track_in(track, title)
     artist_in = _artist_in(artist, f"{title} {_uploader(uploader)}", names)
@@ -218,12 +225,13 @@ def confidence(by, track, artist, title, uploader='', duration=0, provider_durat
     return 'likely'
 
 
-def recog_for(item, by, ref=None, provider_duration=0):
-    """按条目上刚写好的 track / artist 算 recog。"""
+def recog_for(item, by, ref=None, provider_duration=0, video_artist=''):
+    """按条目上刚写好的 track / artist 算 recog。video_artist:yt-dlp 读到的视频自己的歌手。"""
     level = confidence(by, getattr(item, 'track', '') or '', getattr(item, 'artist', '') or '',
                        getattr(item, 'title', '') or '', getattr(item, 'uploader', '') or '',
                        getattr(item, 'duration', 0) or 0, provider_duration or 0,
-                       getattr(item, 'album', '') or '', heard=by == 'shazam', names=aliases())
+                       getattr(item, 'album', '') or '', heard=by == 'shazam', names=aliases(),
+                       video_artist=video_artist or '')
     if level is None:
         return None
     return {'by': by, 'level': level, 'ref': str(ref) if ref else None}

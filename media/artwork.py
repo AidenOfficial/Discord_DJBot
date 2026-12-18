@@ -892,7 +892,8 @@ def _persist(item, fields=None):
                            skip=(lambda meta: meta.get('artwork') in ('album', 'embedded')) if keep_album else None)
 
 
-def _apply(item, im, state, match=None):
+def _apply(item, im, state, match=None, video_artist=''):
+    """video_artist:yt-dlp 读到的视频自己的歌手(评认歌可信度用)。"""
     with _apply_lock:
         if state == 'video' and getattr(item, 'artwork', '') in ('album', 'embedded') and has_hd(item.id):
             return False  # 专辑封面已经先到了,别被视频封面盖掉
@@ -905,7 +906,7 @@ def _apply(item, im, state, match=None):
                 from media import same_song
                 item.track = match.get('title') or ''
                 item.recog = same_song.recog_for(item, match.get('source'), match.get('ref'),
-                                                 match.get('duration') or 0)
+                                                 match.get('duration') or 0, video_artist)
         item.version += 1  # 通知 wrapper 存库
     log.info("artwork: %s cover for %s%s", state, item.format_title(),
              f" ({match['source']}: {', '.join(match['artists'])} - {match['title']})" if match else '')
@@ -982,7 +983,7 @@ def resolve(item, info=None, providers=None):
         match = find_album(meta, providers)
         if match:
             try:
-                found = _apply(item, _fetch_image(match['image']), 'album', match)
+                found = _apply(item, _fetch_image(match['image']), 'album', match, meta['artist'])
             except Exception:
                 log.debug("artwork: album image download failed", exc_info=True)
             if found and meta['track']:
@@ -994,7 +995,7 @@ def resolve(item, info=None, providers=None):
         if known and not getattr(item, 'track', ''):
             from media import same_song
             item.track, item.artist, item.album = known.track, known.artist, known_album
-            item.recog = same_song.recog_for(item, 'ytdlp' if meta['track'] else 'card')
+            item.recog = same_song.recog_for(item, 'ytdlp' if meta['track'] else 'card', video_artist=meta['artist'])
         if not (item.artwork == 'video' and has_hd(item.id)):
             _video_step(item, info)  # 查不到专辑封面:用视频封面
     if not has_hd(item.id):
