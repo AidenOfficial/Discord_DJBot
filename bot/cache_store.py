@@ -335,16 +335,18 @@ def save_to_library(item_id, subfolder='saved', guild_id=None, user=None):
         return None
     record = var.music_db.query_music_by_id(item_id) or {}
     title = record.get('title') or item_id
-    target_dir = os.path.join(var.music_folder, subfolder)
-    os.makedirs(target_dir, exist_ok=True)
     base = _safe_filename(title, item_id)
     ext = _guess_ext(src)
     rel = os.path.join(subfolder, base + ext)
+    dst = util.path_inside(var.music_folder, rel)
     n = 1
-    while os.path.exists(os.path.join(var.music_folder, rel)):
+    while dst is not None and os.path.exists(dst):
         n += 1
         rel = os.path.join(subfolder, f"{base} ({n}){ext}")
-    dst = os.path.join(var.music_folder, rel)
+        dst = util.path_inside(var.music_folder, rel)
+    if dst is None:
+        return None
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
     shutil.copyfile(src, dst)
     cover = src + '.jpg'
     if not os.path.isfile(cover):
