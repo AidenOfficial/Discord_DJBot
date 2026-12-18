@@ -44,8 +44,8 @@ async function toggleAp() {
   apOpen.value = !apOpen.value
   if (!apOpen.value) return
   await nextTick()
-  // 最后一行常常就在屏幕底边:展开的选项整块露出来
-  ;(apForm.value?.$el as HTMLElement | undefined)?.scrollIntoView({ block: 'nearest' })
+  // 最后一行常常就在屏幕底边:露出输入框那一行就够,下面的往上划就有
+  apForm.value?.reveal()
   // 手机上不自动弹键盘:可能只是想点一句现成的
   if (!coarse.matches) apForm.value?.focus()
 }
@@ -278,7 +278,7 @@ function onDrop(uid: string) {
           <button v-if="ap.on" type="button" class="btn" :aria-label="t('ap.offLabel')" @click="turnOff">
             <Icon icon="xmark" /><span>{{ t('ap.off') }}</span>
           </button>
-          <button v-else ref="apBtn" type="button" class="btn" :aria-expanded="apOpen" :title="t('ap.plainTitle')" @click="toggleAp">
+          <button v-else ref="apBtn" type="button" class="btn" :aria-expanded="apOpen" @click="toggleAp">
             <Icon icon="infinity" /><span>{{ t('ap.open') }}</span>
           </button>
           <button type="button" class="btn" :title="t('common.queue')" @click="emit('search')"><Icon icon="plus" /><span>{{ t('common.queue') }}</span></button>
