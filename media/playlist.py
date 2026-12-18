@@ -27,6 +27,10 @@ class QueueFullError(Exception):
         self.limit = limit
 
 
+def is_autopilot_pick(wrapper):
+    return library_scope.is_autoplay(getattr(wrapper, 'user', None))
+
+
 def get_playlist(mode):
     """按模式建一个空队列。已有的队列换模式用 BasePlaylist.switch_mode。"""
     return MODES[mode]()
@@ -100,11 +104,19 @@ class BasePlaylist(list):
         if limit and len(self) + adding > limit:
             raise QueueFullError(limit)
 
+    def _request_slot(self):
+        """有人点的歌插在哪:还没放的 Autopilot 挑的歌前面(当前曲和更早点的歌之后)。
+        所有入队路径(网页、斜杠命令、歌单导入……)都经过 append / insert / extend,规则只写在这里。"""
+        for index in range(max(self.current_index + 1, 0), len(self)):
+            if is_autopilot_pick(self[index]):
+                return index
+        return len(self)
+
     def append(self, item: CachedItemWrapper):
         with self.playlist_lock:
             self.check_room(1)
             self.version += 1
-            super().append(item)
+            super().insert(len(self) if is_autopilot_pick(item) else self._request_slot(), item)
             self.pending_items.append(item)
 
         self.async_validate()
@@ -117,6 +129,8 @@ class BasePlaylist(list):
             self.version += 1
             if index == -1:
                 index = self.current_index
+            if not is_autopilot_pick(item):
+                index = min(index, self._request_slot())
 
             super().insert(index, item)
 
@@ -133,7 +147,28 @@ class BasePlaylist(list):
         items = list(items)
         with self.playlist_lock:
             self.check_room(len(items))
-            return self._extend(items)
+            self.version += 1
+            slot = self._request_slot()
+            for item in items:
+                if is_autopilot_pick(item):
+                    super().append(item)
+                else:
+                    super().insert(slot, item)
+                    slot += 1
+            self.pending_items.extend(items)
+
+        self.async_validate()
+        return items
+
+    def remove_autopilot_picks(self, keep=None):
+        """拿掉还没放的 Autopilot 挑的歌(当前曲不动)。keep(wrapper) 为真的留下。返回拿掉了几首。"""
+        with self.playlist_lock:
+            start = max(self.current_index + 1, 0)
+            doomed = [i for i in range(start, len(self))
+                      if is_autopilot_pick(self[i]) and not (keep and keep(self[i]))]
+            for index in reversed(doomed):
+                self.remove(index)
+            return len(doomed)
 
     def _extend(self, items):
         with self.playlist_lock:

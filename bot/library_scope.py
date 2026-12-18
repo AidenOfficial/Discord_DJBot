@@ -68,8 +68,8 @@ def in_scope(item_id, guild_id, store=None):
     return db is not None and db.has_origin(item_id, gid)
 
 
-def _is_autoplay(user):
-    """自动播放挑的,不是谁点的(也可能真有人叫这个名字,他带着账号 id)。"""
+def is_autoplay(user):
+    """自动播放(Autopilot)挑的,不是谁点的(也可能真有人叫这个名字,他带着账号 id)。"""
     return user == 'AutoPlay' and not getattr(user, 'discord_id', None)
 
 
@@ -78,7 +78,7 @@ def find_first_askers(wrappers, guild_id):
     一批查一次库,在进队列时查好:状态接口每秒都有人问,不能到那时再查。
     返回有没有变。从不抛异常(校验线程、播放循环里调用)。"""
     db = getattr(var, 'music_db', None)
-    picked = [w for w in wrappers if _is_autoplay(getattr(w, 'user', None))]
+    picked = [w for w in wrappers if is_autoplay(getattr(w, 'user', None))]
     if db is None or not picked or not guild_id:
         return False
     try:
