@@ -5,6 +5,7 @@ import logging
 from flask import Blueprint, abort, jsonify
 
 from bot import cache_store
+from web_activity import _for_log
 from web_security import json_body as _payload
 from web_users import current_user_name
 
@@ -47,7 +48,8 @@ def create_blueprint(requires_auth):
         item_id = _item_id()
         pinned = bool(_payload().get('pinned', True))
         cache_store.set_pinned(item_id, pinned)
-        log.info("web: %s %s cache item %s", current_user_name(), 'pinned' if pinned else 'unpinned', item_id)
+        log.info("web: %s %s cache item %s", current_user_name(), 'pinned' if pinned else 'unpinned',
+                 _for_log(item_id))
         return jsonify({'id': item_id, 'pinned': pinned})
 
     @api.route('/delete', methods=['POST'])
@@ -81,7 +83,8 @@ def create_blueprint(requires_auth):
         else:
             abort(400)
         after = cache_store.summary()['total_bytes']
-        log.info("web: %s ran cache cleanup (%s), freed %d bytes", current_user_name(), mode, before - after)
+        log.info("web: %s ran cache cleanup (%s), freed %d bytes", current_user_name(), _for_log(mode),
+                 before - after)
         return jsonify({'freed': max(0, before - after)})
 
     @api.route('/save', methods=['POST'])
@@ -93,7 +96,7 @@ def create_blueprint(requires_auth):
             import web_context
             rel = cache_store.save_to_library(item_id, guild_id=web_context.guild_id(), user=current_user_name())
         except OSError as e:
-            log.warning("web: could not save %s to library: %s", item_id, e)
+            log.warning("web: could not save %s to library: %s", _for_log(item_id), e)
             return jsonify({'error': 'io'}), 500
         if rel is None:
             return jsonify({'error': 'incomplete'}), 409

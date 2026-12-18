@@ -30,6 +30,7 @@ import web_activity
 import web_context
 from bot import discord_users
 from bot.limits import limits_for
+from web_activity import _for_log
 from web_security import json_body as _payload, rate_limited
 
 log = logging.getLogger("bot")
@@ -154,7 +155,7 @@ def resolve_identity(auth_user=None):
         try:
             ident.alias = var.user_db.touch(ident.key, ident.email)
         except Exception:
-            log.debug("web: could not load alias for %s", ident.key, exc_info=True)
+            log.debug("web: could not load alias for %s", _for_log(ident.key), exc_info=True)
     return ident
 
 
@@ -1005,7 +1006,7 @@ def create_blueprint(requires_auth):
         except AliasTakenError:
             return jsonify({'error': 'alias_taken'}), 409
         ident.alias = alias or None
-        log.info("web: %s set alias to %r", ident.key, alias)
+        log.info("web: %s set alias to %r", _for_log(ident.key), _for_log(alias or ''))
         return jsonify(_me_payload(ident))
 
     @api.route('/playlists', methods=['GET'])
@@ -1120,7 +1121,7 @@ def create_blueprint(requires_auth):
         if not var.user_db.set_public(owner, playlist_id, public):
             abort(404)
         playlist = var.user_db.get_playlist(owner, playlist_id)
-        log.info("web: %s made playlist %r %s", current_user_name(), playlist['name'],
+        log.info("web: %s made playlist %r %s", current_user_name(), _for_log(playlist['name']),
                  'public' if public else 'private')
         return jsonify(playlist)
 
@@ -1136,7 +1137,7 @@ def create_blueprint(requires_auth):
         except ValueError:
             return jsonify({'error': 'too_many_playlists'}), 409
         var.user_db.add_items(owner, new_id, source['items'])
-        log.info("web: %s copied playlist %r (%d)", current_user_name(), source['name'], playlist_id)
+        log.info("web: %s copied playlist %r (%d)", current_user_name(), _for_log(source['name']), playlist_id)
         return jsonify(var.user_db.get_playlist(owner, new_id))
 
     @api.route('/playlists/<int:playlist_id>', methods=['DELETE'])
@@ -1220,8 +1221,8 @@ def create_blueprint(requires_auth):
             tag_group(wrappers, playlist['name'], 'playlist', playlist_id)
         enqueue(wrappers, mode)
         log.info("web: %s queued %d item(s) from playlist %r%s (%s)",
-                 user, len(wrappers), playlist['name'],
-                 '' if playlist['mine'] else f" by {playlist.get('owner_name')}", mode)
+                 user, len(wrappers), _for_log(playlist['name']),
+                 '' if playlist['mine'] else _for_log(f" by {playlist.get('owner_name')}"), _for_log(mode))
         status = web_api.status_payload()
         status['queued'] = len(wrappers)
         status['skipped'] = len(entries) - len(wrappers)

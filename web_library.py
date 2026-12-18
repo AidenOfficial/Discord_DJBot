@@ -24,6 +24,7 @@ from database import Condition
 from media.artist_rules import artist_key
 from media.cache import get_cached_wrapper_by_id, get_cached_wrappers, tag_group
 from media.item import dicts_to_items
+from web_activity import _for_log
 from web_security import json_body as _payload, rate_limited
 from web_users import current_user_name, enqueue, requester_avatar, requester_display_name
 
@@ -219,7 +220,7 @@ def create_blueprint(requires_auth):
         music_wrapper = get_cached_wrapper_by_id(item_id, current_user_name())
         if not music_wrapper:
             abort(404)
-        log.info(f"web: add to playlist({mode}): {music_wrapper.format_debug_string()}")
+        log.info("web: add to playlist(%s): %s", mode, _for_log(music_wrapper.format_debug_string()))
         enqueue([music_wrapper], mode)
         return jsonify({'ok': True})
 
@@ -237,7 +238,8 @@ def create_blueprint(requires_auth):
         if len(wrappers) > 1:
             tag_group(wrappers, payload.get('name'), 'artist')
         enqueue(wrappers, 'append')
-        log.info("web: %s queued %d library item(s) of %r", current_user_name(), len(wrappers), payload.get('name'))
+        log.info("web: %s queued %d library item(s) of %r", current_user_name(), len(wrappers),
+                 _for_log(payload.get('name') or ''))
         return jsonify({'queued': len(wrappers)})
 
     return api

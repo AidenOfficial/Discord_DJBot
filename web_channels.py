@@ -16,6 +16,7 @@ from flask import Blueprint, abort, jsonify
 
 import web_context
 from bot.channels import FOLLOW_MODES
+from web_activity import _for_log
 from web_security import json_body as _payload
 from web_users import current_identity, current_user_name, for_client
 
@@ -234,7 +235,7 @@ def create_blueprint(requires_auth):
         if not changes:
             abort(400)
         web_context.session().save_channel_settings(**changes)
-        log.info("web: %s changed channel settings: %s", current_user_name(), changes)
+        log.info("web: %s changed channel settings: %s", current_user_name(), _for_log(changes))
         return jsonify(overview())
 
     @api.route('/join', methods=['POST'])

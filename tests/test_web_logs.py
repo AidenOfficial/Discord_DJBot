@@ -264,6 +264,27 @@ class ApiTest(unittest.TestCase):
             web_logs._client_window[:] = [0.0, 0]
         self.assertIn('TypeError: x is undefined', captured[0].getMessage())
 
+    def test_client_error_report_cannot_forge_log_lines(self):
+        import web_logs
+        captured = []
+        handler = logging.Handler()
+        handler.emit = captured.append
+        client_log = logging.getLogger('bot.webui')
+        client_log.addHandler(handler)
+        web_logs._client_window[:] = [0.0, 0]
+        try:
+            rv = self.client.post('/api/logs/client', json={
+                'message': 'oops\r\n[Dec 18 12:00:00 ERROR] fake', 'url': '/\n[x] fake',
+                'stack': 'at a\r\n[Dec 18 12:00:00 ERROR] fake\nat b'})
+            self.assertEqual(rv.status_code, 200)
+        finally:
+            client_log.removeHandler(handler)
+            web_logs._client_window[:] = [0.0, 0]
+        lines = captured[0].getMessage().split('\n')
+        self.assertIn('fake', lines[0])
+        self.assertTrue(all(line.startswith(' ') for line in lines[1:]), lines)
+        self.assertNotIn('\r', captured[0].getMessage())
+
     def test_json_that_is_not_an_object_is_a_bad_request(self):
         import web_logs
         web_logs._client_window[:] = [0.0, 0]

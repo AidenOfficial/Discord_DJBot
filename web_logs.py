@@ -21,6 +21,7 @@ from flask import Blueprint, Response, abort, jsonify, request
 import variables as var
 import web_context
 from bot.logbuffer import buffer
+from web_activity import _for_log
 from web_security import json_body
 from web_users import current_identity
 
@@ -150,15 +151,17 @@ def create_blueprint(requires_auth):
             if _client_window[1] > CLIENT_REPORTS_PER_MINUTE:
                 return jsonify({'ok': False, 'throttled': True}), 429
         payload = json_body()
-        message =str(payload.get('message') or '')[:1000]
+        message = str(payload.get('message') or '')[:1000]
         if not message:
             abort(400)
-        stack = str(payload.get('stack') or '')[:4000]
-        where = str(payload.get('url') or '')[:300]
-        agent = request.headers.get('User-Agent', '')[:200]
+        # 都是浏览器发来的文字:单行字段去掉换行;堆栈保留分行,但每行缩进,
+        # 伪造不出以 [时间 级别] 开头的日志行
+        stack = str(payload.get('stack') or '')[:4000].replace('\r', '').replace('\n', '\n    ')
+        where = _for_log(str(payload.get('url') or '')[:300])
+        agent = _for_log(request.headers.get('User-Agent', '')[:200])
         client_log.warning("browser error from %s: %s\n  at %s\n  ua: %s%s",
-                           current_identity().display_name, message, where, agent,
-                           ('\n' + stack) if stack else '')
+                           _for_log(current_identity().display_name), _for_log(message), where, agent,
+                           ('\n    ' + stack) if stack else '')
         return jsonify({'ok': True})
 
     return api
