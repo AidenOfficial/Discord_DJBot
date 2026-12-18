@@ -111,7 +111,7 @@
         "np_ended": "That was the whole queue. A few more? (˘ω˘)",
         "np_footer": "{mode} · Track {index}/{total}",
         "np_live": "Live",
-        "np_mode_autoplay": "Autoplay",
+        "np_mode_autoplay": "Autopilot",
         "np_mode_one-shot": "Play once",
         "np_mode_random": "Shuffle",
         "np_mode_repeat": "Repeat queue",

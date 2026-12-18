@@ -49,7 +49,7 @@ It is the Discord port of [Mumble-DJBot](https://github.com/AidenOfficial/Mumble
 - **Stream while downloading.** Playback of long videos starts once roughly 30 seconds of audio is available, and the rest is downloaded in the background.
 - **Non-music segment skipping.** Segments marked by the [SponsorBlock] and [BilibiliSponsorBlock] communities, such as spoken intros and sponsor reads, are skipped automatically.
 - Queue prefetching, loudness normalization (`loudnorm`), smooth volume changes and stereo Opus output.
-- Five playback modes: one-shot, repeat, single-track loop, random and autoplay (random tracks from the library).
+- Five playback modes: one-shot, repeat, single-track loop, random and Autopilot (random tracks from the library).
 - **Autopilot** (`/autopilot`, or the button on the panel once the queue runs out) turns autoplay on and starts the music in one go. **Auto Autopilot** takes one sentence ("rainy day city pop") and lets Claude pick real songs for it, topping up as they play; songs people ask for always go first. Needs `ANTHROPIC_API_KEY`.
 - Voice connections use Discord's end-to-end encryption (DAVE), which Discord requires for voice.
 

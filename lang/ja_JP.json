@@ -111,7 +111,7 @@
         "np_ended": "キューはぜんぶ流したよ。もう何曲かいく？ (˘ω˘)",
         "np_footer": "{mode} · {index}/{total} 曲目",
         "np_live": "ライブ",
-        "np_mode_autoplay": "自動再生",
+        "np_mode_autoplay": "Autopilot",
         "np_mode_one-shot": "通常",
         "np_mode_random": "シャッフル",
         "np_mode_repeat": "リピート",

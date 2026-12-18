@@ -49,7 +49,7 @@ Discord-DJBot 进入 Discord 服务器的语音频道，播放来自 YouTube、B
 - **边下边播：** 长视频缓冲约 30 秒音频后即开始播放，其余部分在后台继续下载。
 - **跳过非音乐片段：** 自动跳过 [SponsorBlock] 与 [BilibiliSponsorBlock] 社区标注的片段，如片头口播、赞助推广等。
 - 支持队列预下载、响度标准化（`loudnorm`）、平滑的音量调节以及立体声 Opus 输出。
-- 五种播放模式：顺序、循环、单曲循环、随机、自动（从曲库中随机选曲）。
+- 五种播放模式：顺序、循环、单曲循环、随机、Autopilot（从曲库中随机选曲）。
 - **Autopilot**（`/autopilot`，或队列放完后面板上的按钮）一步打开自动播放并开始放歌。**Auto Autopilot** 说一句想听的感觉（“下雨天的 city pop”），由 Claude 挑真实存在的歌，边放边续；有人点的歌永远排在前面。需要 `ANTHROPIC_API_KEY`。
 - 语音连接使用 Discord 强制要求的端到端加密（DAVE）。
 
