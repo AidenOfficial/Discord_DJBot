@@ -249,7 +249,7 @@ def _join_requester_channel(bot):
         return False
     if not web_channels.unrestricted() and not web_channels.voice_perms(bot).get(cid, (False, False))[1]:
         return False
-    return bool(bot.move_to_channel(cid, f"autopilot by {web_activity._for_log(current_user_name())} on the web"))
+    return bool(bot.move_to_channel(cid, f"autopilot by {util.for_log(current_user_name())} on the web"))
 
 
 def _autopilot_person():
