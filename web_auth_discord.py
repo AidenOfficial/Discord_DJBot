@@ -409,6 +409,28 @@ def _refresh(user_id, entry):
     entry['fetched_at'] = time.time()
     entry['retry_at'] = 0.0
     _save(user_id, entry)
+    if _in_no_served_guild(user_id, guilds):
+        # Discord 刚给的新列表说他和 bot 没有共同的服务器了:门禁本来就会拒他,token 不留。
+        # 只在拉取成功后判断,Discord 暂时连不上(上面的 except)不算
+        log.info("web: discord:%s shares no server with the bot any more, dropping the saved Discord login",
+                 for_log(user_id))
+        forget(user_id)
+
+
+def _bot_guilds_known():
+    """bot 这边的服务器列表是全的。Hub 还没连上 Discord 时只知道主服务器(Hub.guild_ids),
+    这时候不能拿它判断"不在任何服务器"。"""
+    hub = getattr(var, 'hub', None)
+    if hub is not None:
+        return getattr(hub, 'client', None) is not None
+    return bool(bot_guild_ids())
+
+
+def _in_no_served_guild(user_id, guilds):
+    if is_bot_owner(user_id) or not _bot_guilds_known():
+        return False
+    bot_ids = bot_guild_ids()
+    return not any(g['id'] in bot_ids for g in guilds)
 
 
 def discord_user_id(identity=None):

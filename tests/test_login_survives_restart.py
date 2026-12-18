@@ -162,6 +162,57 @@ def test_global_ban_keeps_the_owners_login(env):
     assert env.client.get('/api/queue').status_code == 200
 
 
+NOT_SERVED = [{'id': '999', 'name': 'X', 'icon': None, 'owner': True, 'permissions': '8'}]
+
+
+def stale(env, user=USER):
+    env.auth._cache[user]['fetched_at'] = 0
+
+
+def test_fresh_list_without_a_served_guild_deletes_the_login(env):
+    login(env.client)
+    env.hub.client = object()                 # Hub 连上了:bot 的服务器列表是全的
+    env.discord.guilds = NOT_SERVED           # 他退出了 bot 所在的所有服务器
+    stale(env)
+    rv = env.client.get('/api/me')
+    assert rv.status_code == 403 and rv.get_json()['error'] == 'not_a_member'
+    assert saved(env) is None and USER not in env.auth._cache
+    assert env.client.get('/api/me').status_code == 401
+
+
+@pytest.mark.parametrize('status', [429, 500])
+def test_failed_refresh_keeps_the_login(env, status):
+    # Discord 暂时不给列表:不能当成"不是成员"删掉
+    login(env.client)
+    env.hub.client = object()
+    env.discord.guilds_status = status
+    stale(env)
+    assert env.client.get('/api/me').status_code == 403
+    assert saved(env) is not None
+    env.discord.guilds_status = 200
+    env.auth._cache[USER]['retry_at'] = 0
+    assert env.client.get('/api/me').status_code == 200
+
+
+def test_incomplete_bot_guild_list_keeps_the_login(env):
+    # Hub 还没连上 Discord:只知道主服务器,不能据此认定他哪个服务器都不在
+    login(env.client)
+    env.discord.guilds = NOT_SERVED
+    stale(env)
+    assert env.client.get('/api/me').status_code == 403
+    assert saved(env) is not None
+
+
+def test_owner_outside_every_guild_keeps_the_login(env):
+    env.discord.user = dict(env.discord.user, id=OWNER)
+    login(env.client)
+    env.hub.client = object()
+    env.discord.guilds = NOT_SERVED
+    stale(env, OWNER)
+    assert [g['id'] for g in env.auth.discord_guilds(OWNER)] == ['999']
+    assert saved(env, OWNER) is not None
+
+
 def test_banned_user_rejected_after_restart(env):
     login(env.client)
     restart(env)

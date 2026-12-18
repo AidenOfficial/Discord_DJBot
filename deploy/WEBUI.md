@@ -122,7 +122,8 @@ access_aud = <Access 应用 Overview 页的 Application Audience (AUD) Tag>
 - 会话 Cookie 由 `flask_secret` 签名(不配置时随机生成一次存进 settings 库),
   `HttpOnly`、`SameSite=Lax`,`public_url` 是 `https://` 时还带 `Secure`。Cookie 里**不放 Discord 的 access / refresh
   token**,它们和服务器列表存在服务端的 settings 库(`[discord_oauth]` 段,和 `flask_secret` 同一个文件),
-  所以 bot 重启后已登录的人照常用,不用重新登录。Discord 判定 token 失效(用户取消授权)或者这个人退出登录时那一行会删掉,
+  所以 bot 重启后已登录的人照常用,不用重新登录。Discord 判定 token 失效(用户取消授权)、这个人退出登录,或者 Discord 新给的服务器列表里已经没有 bot 服务的服务器时,
+  那一行会删掉(Discord 暂时连不上不算),
   封禁、`allowed_guilds` 和成员检查每个请求都重新算,不受重启影响。
 
 ## 不用 Access 直接上公网(用 Discord 登录)
