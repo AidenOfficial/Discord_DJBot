@@ -15,8 +15,9 @@
   .who-n { overflow: hidden; text-overflow: ellipsis; }
   .who-auto { flex: none; width: 20px; }
   /* 挂在头像(20px,排在最前)右下角,不占一行里的位置:名字和没挂 ∞ 的行一样宽。
-     和头像同一种底色,在黄色那一行上也看得清 */
-  .who-mark { position: absolute; inset-inline-start: 11px; top: calc(50% - .5px); box-sizing: content-box; width: 9px; height: 9px; padding: 2px; border-radius: 50%; background: var(--chip); color: var(--chip-ink); }
+     和头像同一种底色,在黄色那一行上也看得清;那里是深色整圆,所以右边只比头像多出 1px,
+     和名字之间留着 5px,不像是贴着名字 */
+  .who-mark { position: absolute; inset-inline-start: 8px; top: calc(50% - .5px); box-sizing: content-box; width: 9px; height: 9px; padding: 2px; border-radius: 50%; background: var(--chip); color: var(--chip-ink); }
   .ava { position: relative; display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; overflow: hidden; border-radius: 50%; background: var(--chip); color: var(--chip-ink); font-size: .6875rem; font-weight: 600; line-height: 1; }
   .ava img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 
