@@ -110,7 +110,7 @@ class JwtTest(Base):
         from cryptography.hazmat.primitives.asymmetric import rsa
         self.key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         signing_key = mock.Mock(key=self.key.public_key())
-        client = mock.Mock()
+        client = self.jwks = mock.Mock()
         client.get_signing_key_from_jwt.return_value = signing_key
         web_users._jwks_clients.clear()
         self.patch = mock.patch('jwt.PyJWKClient', return_value=client)
@@ -134,6 +134,22 @@ class JwtTest(Base):
     def test_missing_jwt_is_forbidden_even_with_spoofed_header(self):
         rv = self.client.get('/api/me', headers=self.as_user('evil@example.com'))
         self.assertEqual(rv.status_code, 403)
+
+    def test_a_forged_key_id_cannot_forge_log_lines(self):
+        # PyJWT 找不到公钥时把令牌头里的 kid 原样写进报错,这时签名还没验过
+        import jwt
+        kid = 'x"\nINFO: admin logged in'
+        token = jwt.encode({'aud': 'aud-tag'}, self.key, algorithm='RS256', headers={'kid': kid})
+
+        def no_such_key(raw):
+            raise jwt.exceptions.PyJWKClientError(
+                f'Unable to find a signing key that matches: "{jwt.get_unverified_header(raw)["kid"]}"')
+        self.jwks.get_signing_key_from_jwt.side_effect = no_such_key
+        with self.assertLogs('bot', level='WARNING') as logs:
+            rv = self.client.get('/api/me', headers={'Cf-Access-Jwt-Assertion': token})
+        self.assertEqual(rv.status_code, 403)
+        self.assertTrue(any('admin logged in' in line for line in logs.output))
+        self.assertFalse(any('\n' in r.getMessage() for r in logs.records))
 
     def test_wrong_audience_is_forbidden(self):
         rv = self.client.get('/api/me', headers={'Cf-Access-Jwt-Assertion': self.token(aud='other')})

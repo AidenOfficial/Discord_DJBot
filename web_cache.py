@@ -48,7 +48,7 @@ def create_blueprint(requires_auth):
         item_id = _item_id()
         pinned = bool(_payload().get('pinned', True))
         cache_store.set_pinned(item_id, pinned)
-        log.info("web: %s %s cache item %s", current_user_name(), 'pinned' if pinned else 'unpinned',
+        log.info("web: %s %s cache item %s", _for_log(current_user_name()), 'pinned' if pinned else 'unpinned',
                  _for_log(item_id))
         return jsonify({'id': item_id, 'pinned': pinned})
 
@@ -83,8 +83,8 @@ def create_blueprint(requires_auth):
         else:
             abort(400)
         after = cache_store.summary()['total_bytes']
-        log.info("web: %s ran cache cleanup (%s), freed %d bytes", current_user_name(), _for_log(mode),
-                 before - after)
+        log.info("web: %s ran cache cleanup (%s), freed %d bytes", _for_log(current_user_name()),
+                 _for_log(mode), before - after)
         return jsonify({'freed': max(0, before - after)})
 
     @api.route('/save', methods=['POST'])

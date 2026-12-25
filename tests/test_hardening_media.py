@@ -182,6 +182,25 @@ def test_playlist_url_is_rejected(config, ydl, kind):
     assert item._info is None
 
 
+# ---- 日志里的歌名 -----------------------------------------------------------------
+
+def test_no_item_type_puts_a_line_break_in_the_log(config, monkeypatch):
+    # 点歌、播放、删除的日志都打 format_debug_string();标题是上传者 / 电台 / 音乐文件标签随便填的
+    import media.cache  # noqa: F401  (登记所有条目类型)
+    from media.item import item_builders
+    monkeypatch.setattr(var, 'music_folder', '/nowhere/', raising=False)
+    forged = 'song\r\n[2026-01-01 00:00:00 INFO] forged'
+    fields = {'url': 'https://example.com/a\nb', 'path': 'a\nb.mp3', 'name': forged, 'title': forged,
+              'playlist_url': 'https://example.com/list', 'playlist_title': forged}
+    kinds = {k: build for k, build in item_builders.items() if k != 'base'}  # base 只是示例,没有标题
+    assert set(kinds) == {'file', 'livestream', 'radio', 'url', 'url_from_playlist'}
+    for kind, build in kinds.items():
+        item = build(**fields)
+        item.title = forged
+        said = item.format_debug_string()
+        assert 'forged' in said and '\n' not in said and '\r' not in said, kind
+
+
 # ---- media/artwork.py -----------------------------------------------------------
 
 class FakeResponse:
@@ -244,6 +263,56 @@ def test_fetch_image_uses_streaming(monkeypatch):
     im = artwork._fetch_image('https://img.example.com/a.png')
     assert im.size == (40, 30)
     assert seen.get('stream') is True
+
+
+@pytest.mark.parametrize('url, bilibili', [
+    ('https://i0.hdslb.com/bfs/archive/a.jpg', True),
+    ('https://www.bilibili.com/a.jpg', True),
+    ('https://hdslb.com.evil.example/a.jpg', False),
+    ('https://evilhdslb.com/a.jpg', False),
+    ('https://evil.example/a.jpg?u=hdslb.com', False),
+    ('https://evil.example/bilibili/a.jpg', False),
+])
+def test_bilibili_referer_only_goes_to_bilibili(monkeypatch, url, bilibili):
+    import requests
+    from media import artwork
+    seen = {}
+
+    def fake_get(url, **kwargs):
+        seen.update(kwargs['headers'])
+        return FakeResponse([png_bytes((4, 4))])
+    monkeypatch.setattr(requests, 'get', fake_get)
+    artwork._fetch_image(url)
+    assert (seen.get('Referer') == 'https://www.bilibili.com/') is bilibili
+
+
+@pytest.mark.parametrize('url, prefix', [
+    ('https://space.bilibili.com/1/lists/2', 'https://www.bilibili.com/video/'),
+    ('https://www.bilibili.com/list/1', 'https://www.bilibili.com/video/'),
+    ('https://b23.tv/abc', 'https://www.bilibili.com/video/'),
+    ('https://www.youtube.com/playlist?list=PL1', 'https://www.youtube.com/watch?v='),
+    ('https://www.youtube.com/playlist?list=PL1&from=bilibili.com', 'https://www.youtube.com/watch?v='),
+    ('https://bilibili.com.evil.example/list/1', 'https://www.youtube.com/watch?v='),
+    ('https://evil.example/?u=b23.tv', 'https://www.youtube.com/watch?v='),
+])
+def test_playlist_entries_get_the_base_url_of_the_real_site(config, monkeypatch, url, prefix):
+    from media import url_from_playlist
+
+    class FakeYDL:
+        def __init__(self, opts):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def extract_info(self, url, download=True):
+            return {'title': 'list', 'entries': [{'title': 't', 'url': 'SOMEID'}]}
+    monkeypatch.setattr(url_from_playlist.youtube_dl, 'YoutubeDL', FakeYDL)
+    items = url_from_playlist.get_playlist_info(url, limit=5)
+    assert [i['url'] for i in items] == [prefix + 'SOMEID']
 
 
 def test_fetch_image_refuses_huge_dimensions(monkeypatch):

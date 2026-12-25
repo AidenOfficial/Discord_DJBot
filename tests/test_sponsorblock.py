@@ -42,6 +42,24 @@ class RefTest(unittest.TestCase):
         self.assertEqual(sb.video_ref(url), ('bilibili', 'BV1GJ411x7h7', None))
         self.assertEqual(sb.video_ref('https://www.bilibili.com/video/BV1GJ411x7h7?p=3')[2], '3')
 
+    def test_every_real_host_counts(self):
+        for host in ('youtube.com', 'm.youtube.com', 'WWW.YouTube.com', 'youtube-nocookie.com',
+                     'www.youtube-nocookie.com', 'www.youtube.com:443'):
+            self.assertEqual(sb.video_ref(f'https://{host}/embed/kJQP7kiw5Fk'), ('youtube', 'kJQP7kiw5Fk', None), host)
+        for host in ('bilibili.com', 'm.bilibili.com'):
+            self.assertEqual(sb.video_ref(f'https://{host}/video/BV1GJ411x7h7'), ('bilibili', 'BV1GJ411x7h7', None),
+                             host)
+
+    def test_lookalike_hosts_are_not_the_site(self):
+        # same_song 拿这个结果当"是哪个视频":冒名的网站不能顶替真的那首
+        for url in ('https://youtube.com.evil.example/watch?v=kJQP7kiw5Fk',
+                    'https://notyoutube.com/watch?v=kJQP7kiw5Fk', 'https://evilyoutu.be/kJQP7kiw5Fk',
+                    'https://evil.example/watch?v=kJQP7kiw5Fk&u=youtube.com',
+                    'https://youtube.com@evil.example/watch?v=kJQP7kiw5Fk',
+                    'https://notbilibili.com/video/BV1GJ411x7h7',
+                    'https://bilibili.com.evil.example/video/BV1GJ411x7h7', 'http://[youtube.com/watch?v=kJQP7kiw5Fk'):
+            self.assertIsNone(sb.video_ref(url), url)
+
     def test_other_sites(self):
         self.assertIsNone(sb.video_ref('https://soundcloud.com/x/y'))
         self.assertIsNone(sb.video_ref(''))

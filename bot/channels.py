@@ -33,6 +33,8 @@ import logging
 import threading
 import time
 
+from util import for_log
+
 from . import discord_users
 from .executor import default_timers
 from .session_queue import SessionQueue
@@ -235,8 +237,8 @@ class ChannelMixin(SessionQueue):
             return False
         if not self._joinable(channel_id):
             return False
-        log.info("channel: moving to %s%s", '/'.join(self.channel_path(channel_id)) or '(root)',
-                 f" ({reason})" if reason else '')
+        log.info("channel: moving to %s%s", for_log('/'.join(self.channel_path(channel_id)) or '(root)'),
+                 for_log(f" ({reason})" if reason else ''))
         return self.link.move(channel_id)
 
     def join_channel(self):
@@ -278,7 +280,7 @@ class ChannelMixin(SessionQueue):
             if self.move_to_channel(cid, 'back where we were before the restart'):
                 return True
         else:
-            log.info("channel: nobody in %s any more, not rejoining", self.channel_display_name(cid))
+            log.info("channel: nobody in %s any more, not rejoining", for_log(self.channel_display_name(cid)))
         self.remember_voice_channel(None)
         return False
 

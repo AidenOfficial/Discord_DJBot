@@ -30,6 +30,7 @@ from flask import session as flask_session
 
 import variables as var
 import web_activity
+from util import for_log as _for_log
 
 log = logging.getLogger("bot")
 
@@ -65,7 +66,7 @@ def linked_discord_id(ident):
         try:
             return var.user_db.discord_id_for(ident.key)
         except Exception:
-            log.debug("web: discord_link lookup failed for %s", ident.key, exc_info=True)
+            log.debug("web: discord_link lookup failed for %s", _for_log(ident.key), exc_info=True)
     return None
 
 
@@ -107,7 +108,7 @@ def member_state(guild_id, user_id):
         if h.is_member(str(guild_id), str(user_id)):
             return True
     except Exception:
-        log.debug("web: is_member(%s, %s) failed", guild_id, user_id, exc_info=True)
+        log.debug("web: is_member(%s, %s) failed", _for_log(guild_id), _for_log(user_id), exc_info=True)
         return None
     return False if getattr(h, 'client', None) is not None else None
 
@@ -125,8 +126,8 @@ def user_banned(discord_id, guild_id, manage=False):
     try:
         return DJBot.banned(probe, 'user_ban', str(discord_id), admin=owner or manage, owner=owner)
     except Exception:
-        log.warning("web: ban lookup for %s in %s failed", web_activity._for_log(discord_id),
-                    web_activity._for_log(guild_id), exc_info=True)
+        log.warning("web: ban lookup for %s in %s failed", _for_log(discord_id),
+                    _for_log(guild_id), exc_info=True)
         return False
 
 
@@ -176,7 +177,7 @@ def _compute_access():
                 if h.is_member(gid, discord_id):
                     guilds[gid] = False
             except Exception:
-                log.debug("web: is_member(%s, %s) failed", gid, discord_id, exc_info=True)
+                log.debug("web: is_member(%s, %s) failed", _for_log(gid), _for_log(discord_id), exc_info=True)
     token_gid = token_guild_id()
     if token_gid and token_gid in bot_ids:
         guilds.setdefault(token_gid, False)

@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import uuid
 
+import util
 import variables as var
 from media import sponsorblock
 
@@ -203,7 +204,7 @@ def _recognize_clip(path, start):
     try:
         uri, samplems, timestamp = _signature(_clip(path, start))
     except Exception as e:
-        log.debug("recognize: no signature for %s at %.0fs: %s", path, start, e)
+        log.debug("recognize: no signature for %s at %.0fs: %s", util.for_log(path), start, util.for_log(e))
         return None
     lang, country = _language()
     body = {'timezone': 'Asia/Tokyo', 'signature': {'uri': uri, 'samplems': samplems},
@@ -228,6 +229,6 @@ def shazam(path, duration=0, url=''):
         match = _recognize_clip(path, start)
         if match:
             log.info("recognize: shazam matched %s at %.0fs: %s - %s",
-                     path, start, match['artists'][0], match['title'])
+                     util.for_log(path), start, util.for_log(match['artists'][0]), util.for_log(match['title']))
             return dict(match, clip_start=start)
     return None

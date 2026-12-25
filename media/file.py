@@ -187,10 +187,10 @@ class FileItem(BaseItem):
         return dict
 
     def format_debug_string(self):
-        return "[file] {descrip} ({path})".format(
+        return util.for_log("[file] {descrip} ({path})".format(
             descrip=self.format_title(),
             path=self.path
-        )
+        ))
 
     def format_song_string(self, user, guild_id=None):
         shown = song_name.shown(self, guild_id)

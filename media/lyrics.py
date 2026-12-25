@@ -542,8 +542,8 @@ def resolve(item, sources=None):
             lyric_duration = data.get('duration') or 0
             data['aligned'] = bool(duration and lyric_duration and abs(duration - lyric_duration) <= ALIGN_TOLERANCE)
             data['align'] = 'pending' if artwork.shazam_enabled() else ''
-        log.info("lyrics: %s for %s%s", data['status'], item.format_title(),
-                 f" ({data['source']}: {data['artist']} - {data['title']})" if found else '')
+        log.info("lyrics: %s for %s%s", data['status'], util.for_log(item.format_title()),
+                 util.for_log(f" ({data['source']}: {data['artist']} - {data['title']})") if found else '')
     if _needs_align(item, data):
         _align(item, data)
     save(item.id, data)
@@ -582,7 +582,7 @@ def _align(item, data):
             offset = 0.0
         if -15 <= offset <= min(MAX_INTRO, duration / 2 if duration else MAX_INTRO):
             data.update(offset=offset, aligned=True, align='done')
-            log.info("lyrics: aligned %s, offset %.1fs", item.format_title(), offset)
+            log.info("lyrics: aligned %s, offset %.1fs", util.for_log(item.format_title()), offset)
             return
 
 

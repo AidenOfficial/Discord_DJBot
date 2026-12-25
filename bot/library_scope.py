@@ -14,6 +14,7 @@ import logging
 
 import variables as var
 from bot.discord_users import NOBODY, Requester
+from util import for_log
 
 log = logging.getLogger("bot")
 
@@ -33,7 +34,7 @@ def scope_of(guild_id, store=None):
     try:
         value = store.get(str(guild_id), SCOPE_KEY, DEFAULT_SCOPE)
     except Exception:
-        log.debug("library: could not read the scope of %s", guild_id, exc_info=True)
+        log.debug("library: could not read the scope of %s", for_log(guild_id), exc_info=True)
         return DEFAULT_SCOPE
     return value if value in SCOPES else DEFAULT_SCOPE
 
@@ -97,7 +98,7 @@ def find_first_askers(wrappers, guild_id):
     try:
         firsts = db.first_requesters({w.id for w in picked}, guild_id)
     except Exception:
-        log.debug("library: could not read who asked first in %s", guild_id, exc_info=True)
+        log.debug("library: could not read who asked first in %s", for_log(guild_id), exc_info=True)
         return False
     changed = False
     for wrapper in picked:
@@ -123,4 +124,4 @@ def note(item_id, guild_id, requester=None, asked_at=None):
     try:
         db.add_origin(item_id, guild_id, asked_at, requester, discord_id)
     except Exception:
-        log.debug("library: could not note %s for %s", item_id, guild_id, exc_info=True)
+        log.debug("library: could not note %s for %s", for_log(item_id), for_log(guild_id), exc_info=True)

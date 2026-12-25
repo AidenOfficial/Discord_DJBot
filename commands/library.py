@@ -10,6 +10,7 @@ from media import song_name
 from media.item import dict_to_item, dicts_to_items
 from media.cache import get_cached_wrapper_from_scrap, get_cached_wrapper_by_id, get_cached_wrappers_by_tags, \
     get_cached_wrapper, discard_everywhere
+from util import for_log
 
 from . import _shared
 from ._shared import (log, ITEMS_PER_PAGE, send_multi_lines,
@@ -64,7 +65,7 @@ def cmd_add_tag(bot, user, text, command, parameter):
     if tags[0]:
         if index.isdigit() and 1 <= int(index) <= len(bot.playlist):
             bot.playlist[int(index) - 1].add_tags(tags)
-            log.info(f"cmd: add tags {', '.join(tags)} to song {bot.playlist[int(index) - 1].format_debug_string()}")
+            log.info(f"cmd: add tags {for_log(', '.join(tags))} to song {bot.playlist[int(index) - 1].format_debug_string()}")
             bot.send_msg(tr("added_tags",
                                       tags=chat_text(", ".join(tags)),
                                       song=song_name.chat(bot.playlist[int(index) - 1], bot.guild_id)), text)
@@ -73,7 +74,7 @@ def cmd_add_tag(bot, user, text, command, parameter):
         elif index == "*":
             for item in bot.playlist:
                 item.add_tags(tags)
-                log.info(f"cmd: add tags {', '.join(tags)} to song {item.format_debug_string()}")
+                log.info(f"cmd: add tags {for_log(', '.join(tags))} to song {item.format_debug_string()}")
             bot.send_msg(tr("added_tags_to_all", tags=chat_text(", ".join(tags))), text)
             return
 
@@ -99,7 +100,7 @@ def cmd_remove_tag(bot, user, text, command, parameter):
         if index.isdigit() and 1 <= int(index) <= len(bot.playlist):
             if tags[0] != "*":
                 bot.playlist[int(index) - 1].remove_tags(tags)
-                log.info(f"cmd: remove tags {', '.join(tags)} from song {bot.playlist[int(index) - 1].format_debug_string()}")
+                log.info(f"cmd: remove tags {for_log(', '.join(tags))} from song {bot.playlist[int(index) - 1].format_debug_string()}")
                 bot.send_msg(tr("removed_tags",
                                           tags=chat_text(", ".join(tags)),
                                           song=song_name.chat(bot.playlist[int(index) - 1], bot.guild_id)), text)
@@ -115,7 +116,7 @@ def cmd_remove_tag(bot, user, text, command, parameter):
             if tags[0] != "*":
                 for item in bot.playlist:
                     item.remove_tags(tags)
-                    log.info(f"cmd: remove tags {', '.join(tags)} from song {item.format_debug_string()}")
+                    log.info(f"cmd: remove tags {for_log(', '.join(tags))} from song {item.format_debug_string()}")
                 bot.send_msg(tr("removed_tags_from_all", tags=chat_text(", ".join(tags))), text)
                 return
             else:

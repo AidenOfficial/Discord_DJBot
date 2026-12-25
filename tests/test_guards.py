@@ -130,6 +130,61 @@ def test_sql_guard_sees_the_patterns_it_is_for():
 
 
 # =====================================================================
+#  Links: which site it is comes from the host name
+# =====================================================================
+
+_DOMAIN = re.compile(r'(?:https?://)?(?:[a-z0-9-]+\.)+(?:com|net|org|tv|be|co|cn|jp|io|me)/?', re.I)
+
+
+def _is_domain(node):
+    return isinstance(node, ast.Constant) and isinstance(node.value, str) and bool(_DOMAIN.fullmatch(node.value))
+
+
+def url_check_hits(tree):
+    """'site.com' in url / url.find('site.com') / host.endswith('site.com'). Looking the domain up in a
+    literal collection or an ALL_CAPS constant compares whole names and is fine; so is '.site.com'."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Compare) and _is_domain(node.left) and isinstance(node.ops[0], (ast.In, ast.NotIn)):
+            where = node.comparators[0]
+            if not isinstance(where, (ast.Tuple, ast.List, ast.Set, ast.Dict)) \
+                    and not (isinstance(where, ast.Name) and where.id.isupper()):
+                yield node.lineno
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.args \
+                and node.func.attr in ('endswith', 'find', 'index', 'count'):
+            arg = node.args[0]
+            if any(_is_domain(a) for a in (arg.elts if isinstance(arg, ast.Tuple) else [arg])):
+                yield node.lineno
+
+
+def test_sites_are_recognised_by_host_name():
+    found = {}
+    for rel, path in python_files():
+        if rel.startswith('tests/'):
+            continue
+        lines = sorted(set(url_check_hits(parse(path))))
+        if lines:
+            found[rel] = lines
+    ratchet(found, {}, "A domain is searched for inside a link or a host name",
+            "evil.example/?u=youtube.com and evilyoutube.com would pass: use "
+            "util.host_is(util.host_of(url), 'youtube.com').")
+
+
+def test_url_guard_sees_the_patterns_it_is_for():
+    bad = ast.parse("'youtube.com' in url\n"
+                    "host.endswith('youtu.be')\n"
+                    "host.endswith(('.bilibili.com', 'hdslb.com'))\n"
+                    "url.lower().find('https://open.spotify.com/')\n")
+    good = ast.parse("host == 'youtube.com' or host.endswith('.youtube.com')\n"
+                     "host in ('b23.tv', 'www.b23.tv')\n"
+                     "'b23.tv' in ('b23.tv', host)\n"
+                     "'i.ytimg.com' in IMAGE_HOSTS\n"
+                     "name.endswith('.jpg')\n"
+                     "util.host_is(util.host_of(url), 'youtube.com')\n")
+    assert sorted(set(url_check_hits(bad))) == [1, 2, 3, 4]
+    assert list(url_check_hits(good)) == []
+
+
+# =====================================================================
 #  Discord: names only through bot/discord_format.py
 # =====================================================================
 

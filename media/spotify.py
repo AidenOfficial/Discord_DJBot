@@ -228,7 +228,7 @@ def list_spotify_tracks(url):
         # "--" keeps argparse from treating the URL as an option.
         command += ['--', url]
 
-        log.info("spotify: resolving track list for %s" % url)
+        log.info("spotify: resolving track list for %s" % util.for_log(url))
         result = _run_spotdl(command, timeout, 'save')
         output = result.stdout.decode('utf-8', errors='replace') if result.stdout else ''
 
@@ -237,7 +237,7 @@ def list_spotify_tracks(url):
                 raise SpotifyError("spotdl save failed with exit code %d"
                                    % result.returncode)
             log.warning("spotify: spotdl save produced no track list for %s. "
-                        "Output below:\n%s" % (url, output))
+                        "Output below:\n%s" % (util.for_log(url), output))
             return []
 
         try:
@@ -262,7 +262,7 @@ def list_spotify_tracks(url):
                 'artist': song.get('artist', '') or '',
                 'duration': song.get('duration') or 0,
             })
-        log.info("spotify: %s resolved to %d track(s)" % (url, len(tracks)))
+        log.info("spotify: %s resolved to %d track(s)" % (util.for_log(url), len(tracks)))
         return tracks
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -334,7 +334,7 @@ def download_tracks(queries):
                 final_paths.append(os.path.abspath(dst))
             except OSError as e:
                 log.warning("spotify: could not move downloaded file %s (%s)"
-                            % (name, e))
+                            % (util.for_log(name), util.for_log(e)))
 
         if not final_paths:
             if result.returncode != 0:

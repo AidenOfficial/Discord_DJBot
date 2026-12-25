@@ -155,7 +155,7 @@ def _spotify_feeder_loop(bot, user, url, cancel_event):
             paths = media.spotify.download_tracks([track['url']])
         except media.spotify.SpotifyError as e:
             hard_failures += 1
-            log.warning("cmd: spotify feeder download failed (%s)" % e)
+            log.warning("cmd: spotify feeder download failed (%s)" % util.for_log(e))
             if hard_failures >= 3:
                 log.error("cmd: spotify feeder aborting after repeated failures")
                 bot.send_channel_msg(tr('spotify_error', url=url))
@@ -177,7 +177,7 @@ def _spotify_feeder_loop(bot, user, url, cancel_event):
                 log.info("cmd: spotify feeder added: " + music_wrapper.format_debug_string())
         else:
             log.info("cmd: spotify feeder found no match for '%s', skipping"
-                     % track.get('name', ''))
+                     % util.for_log(track.get('name', '')))
         fed += 1
 
     log.info("cmd: spotify feeder finished (%d track(s) processed)" % fed)
@@ -252,7 +252,7 @@ def cmd_play_spotify(bot, user, text, command, parameter):
         try:
             paths = media.spotify.download_tracks([query])
         except media.spotify.SpotifyError as e:
-            log.error("cmd: spotify download failed: %s" % e)
+            log.error("cmd: spotify download failed: %s" % util.for_log(e))
             bot.send_channel_msg(tr('spotify_error', url=query))
             return
         except Exception:

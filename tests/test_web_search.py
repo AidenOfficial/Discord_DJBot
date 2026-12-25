@@ -87,6 +87,17 @@ class UnifiedSearchTestCase(unittest.TestCase):
         self.assertEqual(['youtube', 'bilibili', 'youtube', 'bilibili', 'youtube'],
                          [r['source'] for r in results])
 
+    def test_failure_log_stays_on_one_line(self):
+        # yt-dlp 的报错会带上搜索词
+        def fail(query, limit=None):
+            raise RuntimeError(f'cannot read {query}')
+        with mock.patch.object(web_search, 'search_youtube', fail), \
+                mock.patch.object(web_search, 'search_bilibili', fail), \
+                self.assertLogs('bot', level='WARNING') as logs:
+            web_search.unified_search('song\nINFO: forged line')
+        self.assertEqual(len(logs.records), 2)
+        self.assertFalse(any('\n' in r.getMessage() for r in logs.records))
+
     def test_failed_source_degrades(self):
         yt = [{'source': 'youtube', 'id': '1'}]
         with mock.patch.object(web_search, 'search_youtube', return_value=yt), \

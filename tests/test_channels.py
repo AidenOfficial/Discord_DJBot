@@ -16,6 +16,17 @@ from bot.store import GuildStore  # noqa: E402
 from database import SettingsDatabase  # noqa: E402
 
 
+def test_moving_is_logged_on_one_line():
+    mixin = mock.Mock(spec=ChannelMixin)
+    mixin.my_channel_id.return_value = 1
+    mixin.channel_path.return_value = ['Lobby\nINFO: forged']
+    mixin.link = FakeLink()
+    with unittest.TestCase().assertLogs('bot', level='INFO') as logs:
+        ChannelMixin.move_to_channel(mixin, 2, 'requested by Eve\r\nINFO: forged')
+    said = [r.getMessage() for r in logs.records]
+    assert said == ['channel: moving to Lobby INFO: forged (requested by Eve  INFO: forged)']
+
+
 class FakeUser:
     def __init__(self, session, name, channel_id):
         self.session, self.name, self.channel_id = session, name, channel_id
