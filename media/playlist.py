@@ -543,6 +543,7 @@ class OneshotPlaylist(BasePlaylist):
                 self._played.append(self[self.current_index])
                 super().__delitem__(self.current_index)
                 if len(self) == 0:
+                    self.current_index = -1
                     return False
             else:
                 self.current_index = 0
