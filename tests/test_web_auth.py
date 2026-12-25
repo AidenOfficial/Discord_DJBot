@@ -86,6 +86,23 @@ def test_token_page_when_no_token(interface, monkeypatch):
     assert 'name="token"' in body
 
 
+def test_token_user_cannot_forge_log_lines(interface, monkeypatch):
+    import json
+    import unittest
+    var.config.set('webinterface', 'auth_method', 'token')
+    name = 'alice\r\nINFO: admin logged in'
+    var.db = FakeSettingsDb({('web_token', 'tok123'): name, ('user', name): json.dumps({})})
+    var.db.set = lambda *a: None
+    monkeypatch.setattr(interface.web_users, 'resolve_identity', lambda user: user)
+    interface.web.secret_key = 'test'
+    with unittest.TestCase().assertLogs('bot', level='DEBUG') as logs, \
+            interface.web.test_request_context('/?token=tok123'):
+        assert interface.requires_auth(lambda: 'ok')() == 'ok'
+    said = [r.getMessage() for r in logs.records]
+    assert any('admin logged in' in m for m in said)
+    assert not any('\n' in m or '\r' in m for m in said)
+
+
 def test_token_grants_access(interface, monkeypatch):
     import json
     var.config.set('webinterface', 'auth_method', 'token')

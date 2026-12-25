@@ -40,6 +40,7 @@ import discord
 from discord import app_commands
 
 from constants import tr_cli as tr
+from util import for_log
 
 from . import discord_users
 from .discord_format import html_to_markdown, split_message
@@ -663,7 +664,7 @@ class DiscordClient:
                 if len(guilds) > 1:
                     log.warning("discord: the bot is in %d servers but runs in single-server mode; "
                                 "serving %s (%s). Set [discord] guild_id to choose.",
-                                len(guilds), guilds[0].name, guilds[0].id)
+                                len(guilds), for_log(guilds[0].name), guilds[0].id)
         home = self.client.get_guild(self.home_guild_id) if self.home_guild_id else None
         if home is None and self.home_guild_id is not None:
             log.error("discord: server %s not found; is the bot invited to it?", self.home_guild_id)
@@ -677,7 +678,7 @@ class DiscordClient:
             self.client.add_view(self._panel_view)
             self._ended_view = _PanelView(self, ended=True)
             self.client.add_view(self._ended_view)
-        log.info("discord: logged in as %s, serving %s", self.client.user, home.name if home else '-')
+        log.info("discord: logged in as %s, serving %s", self.client.user, for_log(home.name) if home else '-')
         self._ready.set()
 
     # ---- 命令同步 ----------------------------------------------------------
@@ -785,12 +786,12 @@ class DiscordClient:
             return tr('bot_starting')
 
     async def on_guild_join(self, guild):
-        log.info("discord: joined server %s (%s)", guild.name, guild.id)
+        log.info("discord: joined server %s (%s)", for_log(guild.name), guild.id)
         if self.on_guild_joined is not None:
             self.on_guild_joined(guild.id)
 
     async def on_guild_remove(self, guild):
-        log.info("discord: removed from server %s (%s)", getattr(guild, 'name', '?'), guild.id)
+        log.info("discord: removed from server %s (%s)", for_log(getattr(guild, 'name', '?')), guild.id)
         if self.on_guild_removed is not None:
             self.on_guild_removed(guild.id)
 
@@ -872,7 +873,7 @@ class DiscordClient:
             await link._on_panel_button(interaction, action)
 
     async def _on_tree_error(self, interaction, error):
-        log.error("discord: slash command error: %s", error, exc_info=error)
+        log.error("discord: slash command error: %s", for_log(error), exc_info=error)
         try:
             if interaction.response.is_done():
                 await interaction.followup.send(tr('command_failed'), ephemeral=True)
@@ -1415,7 +1416,7 @@ class GuildLink:
         """回复一条斜杠命令。message 是 bot 内部的 HTML,这里转 Markdown 并按长度切分。不抛异常。"""
         if ctx.silent:
             # 面板按钮:交互的"原始消息"就是面板,编辑它会把面板换成这句回复;结果看面板就行
-            log.debug("discord: dropped a reply to a panel button: %s", message)
+            log.debug("discord: dropped a reply to a panel button: %s", for_log(message))
             return
         text = html_to_markdown(message)
         if not text:
@@ -1654,7 +1655,7 @@ class GuildLink:
         if attach:
             kwargs['file'] = self._cover_file()
         self._panel_msg = await target.send(**kwargs)
-        log.info("discord: now-playing panel posted in #%s", getattr(target, 'name', target.id))
+        log.info("discord: now-playing panel posted in #%s", for_log(getattr(target, 'name', target.id)))
         return True
 
     async def _panel_end(self, panel):
@@ -1708,7 +1709,7 @@ class GuildLink:
                 self._voice_status_warned = True
                 log.warning("discord: no 'Set Voice Channel Status' permission in %s, so the song is not "
                             "shown under the voice channel. Re-invite the bot with the link in the README "
-                            "or give its role that permission.", channel.name)
+                            "or give its role that permission.", for_log(channel.name))
             return False
         await self._client.http.edit_voice_channel_status(text or None, channel_id=channel.id)
         self._voice_status = (channel.id, text) if text else (None, '')

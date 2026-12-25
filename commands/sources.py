@@ -165,7 +165,7 @@ def cmd_play_playlist(bot, user, text, command, parameter):
         bot.send_msg(tr('bad_url'), text)
         return
     if url:
-        log.debug(f"cmd: fetching media info from playlist url {url}")
+        log.debug(f"cmd: fetching media info from playlist url {util.for_log(url)}")
         items = get_playlist_info(url=url, start_index=offset, user=user,
                                   limit=limits_for(bot.guild_id).max_playlist_tracks)
         if len(items) > 0:
@@ -221,14 +221,14 @@ def cmd_rb_query(bot, user, text, command, parameter):
         log.debug('rbquery without parameter')
         bot.send_msg(tr('bad_parameter', command=command), text)
     else:
-        log.debug('cmd: Found query parameter: ' + parameter)
+        log.debug('cmd: Found query parameter: ' + util.for_log(parameter))
         rb = RadioBrowser()
         rb_stations = rb.search(name=parameter, name_exact=False)
         msg = tr('rb_query_result')
         msg += '\n' + _table_head('ID', tr('table_station'), tr('table_genre'), tr('table_quality'),
                                   tr('table_country'))
         if not rb_stations:
-            log.debug(f"cmd: No matches found for rbquery {parameter}")
+            log.debug(f"cmd: No matches found for rbquery {util.for_log(parameter)}")
             bot.send_msg(tr('rb_no_match', query=html.escape(parameter)), text)
         else:
             # everything from Radio Browser is written by whoever listed the station
@@ -278,7 +278,7 @@ def cmd_rb_play(bot, user, text, command, parameter):
         msg = tr('rb_play_empty')
         bot.send_msg(msg, text)
     else:
-        log.debug('cmd: Retreiving url for station ID ' + parameter)
+        log.debug('cmd: Retreiving url for station ID ' + util.for_log(parameter))
         rb = RadioBrowser()
         rstation = rb.station_by_uuid(parameter)
         stationname = rstation[0]['name']
@@ -295,7 +295,7 @@ def cmd_rb_play(bot, user, text, command, parameter):
                  f"<td>{chat_text(codec)}/{chat_text(bitrate)}</td><td>{chat_text(country)}</td>"
                  f"<td>{chat_text(homepage)}</td></tr></table>")
             bot.send_msg(msg, text)
-            log.info('cmd: Found url: ' + url)
+            log.info('cmd: Found url: ' + util.for_log(url))
             music_wrapper = get_cached_wrapper_from_scrap(type='radio', url=url, name=stationname, user=user)
             bot.playlist.append(music_wrapper)
             log.info("cmd: add to playlist: " + music_wrapper.format_debug_string())
@@ -322,7 +322,7 @@ def _yt_search(query, limit=YT_SEARCH_LIMIT):
     try:
         return web_search.search_youtube(query, limit)
     except Exception as e:
-        log.error(f"cmd: youtube search failed: {e}")
+        log.error(f"cmd: youtube search failed: {util.for_log(e)}")
         return None
 
 

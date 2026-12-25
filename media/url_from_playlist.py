@@ -3,6 +3,7 @@ import logging
 import yt_dlp as youtube_dl
 from bot.discord_format import chat_text
 from constants import tr_cli as tr
+import util
 import variables as var
 from media import song_name
 from media.item import asked_by, item_builders, item_loaders, item_id_generators
@@ -49,7 +50,7 @@ def get_playlist_info(url, start_index=0, user="", limit=None):
 
                 # Flat-extracted entries may carry only a bare video id. Pick
                 # the right base URL depending on where the playlist comes from.
-                if 'bilibili.com' in url.lower() or 'b23.tv' in url.lower():
+                if util.host_is(util.host_of(url), 'bilibili.com', 'b23.tv'):
                     entry_url_prefix = "https://www.bilibili.com/video/"
                 else:
                     entry_url_prefix = "https://www.youtube.com/watch?v="
@@ -121,11 +122,11 @@ class PlaylistURLItem(URLItem):
         return tmp_dict
 
     def format_debug_string(self):
-        return "[url] {title} ({url}) from playlist {playlist}".format(
+        return util.for_log("[url] {title} ({url}) from playlist {playlist}".format(
             title=self.title,
             url=self.url,
             playlist=self.playlist_title
-        )
+        ))
 
     def format_song_string(self, user, guild_id=None, autoplay=False):
         return tr("url_from_playlist_item",

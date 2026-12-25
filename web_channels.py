@@ -93,8 +93,7 @@ def _fetch_voice_perms(guild_id, user_id):
         result = dc.call(collect(), timeout=10)
     except Exception:
         log.debug("web: could not resolve voice permissions of %s in %s",
-                  str(user_id).replace('\r', ' ').replace('\n', ' '),
-                  str(guild_id).replace('\r', ' ').replace('\n', ' '), exc_info=True)
+                  _for_log(user_id), _for_log(guild_id), exc_info=True)
         return None
     return result if isinstance(result, dict) else None
 
@@ -235,7 +234,7 @@ def create_blueprint(requires_auth):
         if not changes:
             abort(400)
         web_context.session().save_channel_settings(**changes)
-        log.info("web: %s changed channel settings: %s", current_user_name(), _for_log(changes))
+        log.info("web: %s changed channel settings: %s", _for_log(current_user_name()), _for_log(changes))
         return jsonify(overview())
 
     @api.route('/join', methods=['POST'])
@@ -258,7 +257,7 @@ def create_blueprint(requires_auth):
         if current is not None and not unrestricted() and not _requester_in(web_context.session(), current):
             return jsonify({'error': 'not_in_channel'}), 403
         if current is not None:
-            log.info("web: %s asked the bot to leave the voice channel", current_user_name())
+            log.info("web: %s asked the bot to leave the voice channel", _for_log(current_user_name()))
             web_context.session().pause()
             web_context.session().leave_voice()
         return jsonify(overview())

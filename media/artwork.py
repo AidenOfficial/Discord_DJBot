@@ -626,7 +626,7 @@ def _fetch_image(url):
     if not util.is_public_url(url):
         raise ValueError(f"artwork url is not public: {url[:200]}")
     headers = dict(_HEADERS)
-    if 'hdslb.com' in url or 'bilibili' in url:
+    if util.host_is(util.host_of(url), 'hdslb.com', 'bilibili.com', 'bilibili.tv'):
         headers['Referer'] = 'https://www.bilibili.com/'
     with requests.get(url, headers=headers, timeout=10, stream=True) as r:
         r.raise_for_status()
@@ -914,8 +914,8 @@ def _apply(item, im, state, match=None, video_artist=''):
                 item.recog = same_song.recog_for(item, match.get('source'), match.get('ref'),
                                                  match.get('duration') or 0, video_artist)
         item.version += 1  # 通知 wrapper 存库
-    log.info("artwork: %s cover for %s%s", state, item.format_title(),
-             f" ({match['source']}: {', '.join(match['artists'])} - {match['title']})" if match else '')
+    log.info("artwork: %s cover for %s%s", state, util.for_log(item.format_title()),
+             util.for_log(f" ({match['source']}: {', '.join(match['artists'])} - {match['title']})") if match else '')
     return True
 
 
@@ -934,7 +934,7 @@ def _video_step(item, info):
         try:
             urls = _video_thumbnail_urls(_extract_info(item.url), item)
         except Exception:
-            log.debug("artwork: could not read info for %s", item.url, exc_info=True)
+            log.debug("artwork: could not read info for %s", util.for_log(item.url), exc_info=True)
     for url in urls:
         try:
             return _apply(item, _fetch_image(url), 'video')
@@ -958,7 +958,7 @@ def resolve(item, info=None, providers=None):
         try:
             info = dict(_extract_info(item.url), **info)
         except Exception:
-            log.debug("artwork: could not read info for %s", item.url, exc_info=True)
+            log.debug("artwork: could not read info for %s", util.for_log(item.url), exc_info=True)
     meta = {
         'title': info.get('title') or item.title,
         'duration': info.get('duration') or item.duration,
@@ -982,7 +982,8 @@ def resolve(item, info=None, providers=None):
             # 歌名换成了标题里的(去掉了版本标注)时,卡片上的专辑不一定是这一版的
             known_album = cards[0]['album'] if meta['music'].track == cards[0]['title'] else ''
             log.info("artwork: YouTube music card for %s: %s - %s",
-                     item.format_title(), meta['music'].artist, meta['music'].track)
+                     util.for_log(item.format_title()), util.for_log(meta['music'].artist),
+                     util.for_log(meta['music'].track))
 
     found = False
     if lookup_enabled() and meta['title']:
@@ -1039,7 +1040,8 @@ def _shazam_step(item, providers=None):
         item.track, item.artist, item.album = '', found['artists'][0], ''
         item.recog = {'by': 'shazam', 'level': 'guess', 'ref': found.get('ref')}
         item.version += 1
-        log.info("artwork: Shazam heard another version of %s: %s", item.format_title(), found['title'])
+        log.info("artwork: Shazam heard another version of %s: %s", util.for_log(item.format_title()),
+                 util.for_log(found['title']))
         return False
     meta = {'title': item.title, 'duration': getattr(item, 'duration', 0) or 0,
             'track': found['title'], 'artist': found['artists'][0]}

@@ -422,7 +422,8 @@ class DJBot(PlayerMixin, ChannelMixin):
             return
         spec = entry['spec']
         user = discord_users.Requester(ctx.name, ctx.actor)
-        self.log.info(f'bot: received /{entry["name"]} "{ctx.argument}" from {user} ({ctx.actor})')
+        self.log.info(f'bot: received /{entry["name"]} "{util.for_log(ctx.argument)}" from {util.for_log(user)} '
+                      f'({ctx.actor})')
 
         # 预检查之外再查一遍权限:管理员 / bot 主人命令的 handler 自己不检查,不能只靠预检查
         refusal = self._permission_refusal(spec, ctx)

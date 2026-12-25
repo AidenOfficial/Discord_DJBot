@@ -13,6 +13,7 @@ import unicodedata
 from collections import OrderedDict
 from urllib.parse import quote
 
+import util
 import variables as var
 
 log = logging.getLogger("bot")
@@ -165,12 +166,12 @@ def resolve(title, artist='', duration=0):
     try:
         music = search_music(query)
     except Exception as e:
-        log.warning("follow: YouTube Music search failed for %r: %s", query, e)
+        log.warning("follow: YouTube Music search failed for %r: %s", query, util.for_log(e))
     if not any(title_matches(title, e.get('title') or '') for e in music):
         try:
             videos = search_videos(query)
         except Exception as e:
-            log.warning("follow: YouTube search failed for %r: %s", query, e)
+            log.warning("follow: YouTube search failed for %r: %s", query, util.for_log(e))
     url = pick(title, artist, duration, music, videos)
     if url:
         with _cache_lock:

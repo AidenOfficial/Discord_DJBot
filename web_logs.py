@@ -106,7 +106,8 @@ def create_blueprint(requires_auth):
         _require_viewer()
         payload = json_body()
         enabled =bool(payload.get('enabled'))
-        log.info("web: %s turned debug logging %s", current_identity().display_name, 'on' if enabled else 'off')
+        log.info("web: %s turned debug logging %s", _for_log(current_identity().display_name),
+                 'on' if enabled else 'off')
         buffer.set_debug(enabled)
         return jsonify(buffer.state())
 

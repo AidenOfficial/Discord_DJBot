@@ -79,6 +79,19 @@ class TestForLog:
         assert util.for_log({'a': 1}) == "{'a': 1}"
 
 
+class TestHosts:
+    def test_host_of(self):
+        assert util.host_of('https://User@Open.Spotify.com:443/x?u=youtube.com') == 'open.spotify.com'
+        for bad in ('youtube.com/watch', '', 'http://[bad'):
+            assert util.host_of(bad) == ''
+
+    def test_host_is_the_domain_or_a_real_subdomain(self):
+        assert util.host_is('youtube.com', 'youtu.be', 'youtube.com')
+        assert util.host_is('music.youtube.com', 'youtube.com')
+        for host in ('', 'com', 'evilyoutube.com', 'youtube.com.evil.example', 'evil.example'):
+            assert not util.host_is(host, 'youtube.com')
+
+
 class TestPathInside:
     def test_plain_name_stays_in_base(self, tmp_path):
         assert util.path_inside(str(tmp_path), "abc123.jpg") == str(tmp_path / "abc123.jpg")

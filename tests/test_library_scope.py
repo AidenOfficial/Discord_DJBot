@@ -82,6 +82,15 @@ class ScopeTest(Base):
         with self.assertRaises(ValueError):
             library_scope.set_scope('g1', 'everything')
 
+    def test_log_lines_stay_single(self):
+        broken = mock.Mock(get=mock.Mock(side_effect=sqlite3.OperationalError('locked')))
+        with self.assertLogs('bot', level='DEBUG') as logs:
+            self.assertEqual(library_scope.scope_of('g1\nINFO: forged', broken), 'all')
+            with mock.patch.object(var.music_db, 'add_origin', side_effect=sqlite3.OperationalError('locked')):
+                library_scope.note('a\r\nINFO: forged', 'g1\nINFO: forged')
+        self.assertEqual(len(logs.records), 2)
+        self.assertFalse(any('\n' in r.getMessage() or '\r' in r.getMessage() for r in logs.records))
+
     def test_note_never_raises(self):
         with mock.patch.object(var.music_db, 'add_origin', side_effect=sqlite3.OperationalError('locked')):
             library_scope.note('a', 'g1')

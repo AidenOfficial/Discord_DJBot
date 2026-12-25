@@ -178,7 +178,7 @@ def create_blueprint(requires_auth):
             song_name.undo(guild_id, obj, user_id, user_name)
         else:
             _split(guild_id, item_id, body, user_id, user_name)
-        log.info("web: song name %s on %s by %s", action, item_id, for_log(user_name))
+        log.info("web: song name %s on %s by %s", for_log(action), for_log(item_id), for_log(user_name))
         import web_api
         return jsonify({'name': name_payload(guild_id, item_id, obj), 'status': web_api.status_payload()})
 

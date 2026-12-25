@@ -191,7 +191,7 @@ def _ip_banned(ip):
 
 def _log_safe(value):
     # 用户名、IP(来自请求头)都是访问者给的:去掉换行,免得伪造出多行日志
-    return str(value).replace('\r', '').replace('\n', '')[:200]
+    return util.for_log(value)[:200]
 
 
 def _record_failure(ip, what):
@@ -280,8 +280,8 @@ def requires_auth(f):
                     user_dict['IP'] = request.remote_addr
                     var.db.set("user", token_user, json.dumps(user_dict))
 
-                    log.debug(
-                        f"web: new user access, token validated for the user: {token_user}, from ip {request.remote_addr}.")
+                    log.debug("web: new user access, token validated for the user: %s, from ip %s.",
+                              _log_safe(token_user), _log_safe(request.remote_addr))
                     session['token'] = token
                     session['user'] = token_user
                     return _with_identity(f, token_user, args, kwargs)

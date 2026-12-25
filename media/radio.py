@@ -7,6 +7,7 @@ import traceback
 import hashlib
 import html
 
+import util
 from bot.discord_format import chat_text
 from media import song_name
 from media.item import BaseItem, asked_by
@@ -166,10 +167,10 @@ class RadioItem(BaseItem):
         return dict
 
     def format_debug_string(self):
-        return "[radio] {name} ({url})".format(
+        return util.for_log("[radio] {name} ({url})".format(
             name=self.title,
             url=self.url
-        )
+        ))
 
     def format_song_string(self, user, guild_id=None, autoplay=False):
         # the station writes its own current-song title (ICY metadata): escape it like any other name
