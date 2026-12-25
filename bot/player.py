@@ -406,6 +406,7 @@ class PlayerMixin(SessionQueue):
                 self.playlist.remove_by_id(wrapper.id)
 
     def async_download(self, item):
+        description = item.format_debug_string()
         # Guard against the same item being downloaded twice concurrently,
         # by this or any other session (they share the cache): otherwise a
         # second prepare() would return at once and end up failing the item.
@@ -415,9 +416,14 @@ class PlayerMixin(SessionQueue):
 
         th = threading.Thread(
             target=self._download, name="Prepare-" + item.id[:7], args=(item,))
-        self.log.info(f"bot: start preparing item in thread: {item.format_debug_string()}")
+        self.log.info(f"bot: start preparing item in thread: {description}")
         th.daemon = True
-        th.start()
+        try:
+            th.start()
+        except RuntimeError:
+            self.log.exception("bot: could not start the download thread for %s", item.id[:7])
+            downloads.end(item.id)
+            return None
         return th
 
     def start_download(self, item):
@@ -1132,9 +1138,9 @@ class PlayerMixin(SessionQueue):
             self.log.info(f"bot: music paused at {self.playhead:.2f} seconds.")
 
     def resume(self):
-        self.is_pause = False
         if self.playlist.current_index == -1:
             self.playhead = 0  # 还没开始:播放循环自己会走到第一首,这里也走一步的话就把它跳过去了
+            self.is_pause = False
             return
 
         music_wrapper = self.playlist.current_item()
@@ -1145,8 +1151,10 @@ class PlayerMixin(SessionQueue):
                     and music_wrapper.is_failed():
                 # 暂停时切到了预下载失败过的歌:现在才轮到它,先再试一次,不然播放循环直接把它移出队列
                 self.start_download(music_wrapper)
+            self.is_pause = False
             return
 
         # 边下边播的可能还没缓冲到停下的位置:播放循环会等,不等的话它会当成放完了、切到下一首
         self.wait_for_ready = True
         self.pause_at_id = ""
+        self.is_pause = False
