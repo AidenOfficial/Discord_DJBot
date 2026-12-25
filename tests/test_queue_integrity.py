@@ -66,7 +66,7 @@ class FakeItem:
     def format_debug_string(self):
         return self.id
 
-    def format_song_string(self, user=''):
+    def format_song_string(self, user='', guild_id=None):
         return self.id
 
 
@@ -281,6 +281,28 @@ class WaitStateTest(Base):
         self.assertEqual('D', var.playlist.current_item().id)
         self.assertEqual(['D'], p.downloads)  # 以前没人下载 D,永远等下去
 
+    def test_skip_while_paused_to_a_failed_prefetch_still_retries_it(self):
+        var.playlist = fill(mp.RepeatPlaylist(), [W('A'), W('B', ready='failed'), W('C')], 0)
+        p = Player()
+        p.pause_at_id, p.is_pause = 'A', True
+        var.playlist.next()
+        p.wait_for_ready = True
+        p.resume()
+        self.assertEqual(['B'], p.downloads)
+
+    def test_resume_before_the_download_caught_up_keeps_the_song(self):
+        var.playlist = fill(mp.OneshotPlaylist(), [W('A', ready='preparing'), W('B')], 0)
+        p = Player()
+        p.playhead, p.pause_at_id, p.is_pause = 60.0, 'A', True   # 边下边播到 60 秒时暂停
+        downloads.begin('A')
+        p.resume()
+        p.run(2)
+        self.assertEqual(([], 60.0), (p.launched, p.playhead))    # 以前直接切到 B
+        var.cache['A'].ready = 'yes'
+        downloads.end('A')
+        p.run(1)
+        self.assertEqual(['A'], p.launched)
+
     def test_waits_while_another_thread_is_still_downloading(self):
         # 清空后重加同一链接:旧对象的下载还在跑,新对象要等它结束再补发
         var.playlist = fill(mp.RepeatPlaylist(), [W('X', ready='validated')], 0)
@@ -421,6 +443,32 @@ class UserPatternTest(Base):
             start = time.monotonic()
             sources.cmd_list_file(self.bot, 'u', 'txt', 'listfile', self.EVIL)
             self.assertLess(time.monotonic() - start, 1)
+
+
+class RacingPlayer(Player):
+    """interrupt() 停掉 ffmpeg 的那一下,播放循环正好转了一圈(真实情况下它在另一个线程里)。"""
+
+    def interrupt(self):
+        self.thread = None
+        self.run(1)
+
+
+class PlayNowRaceTest(Base):
+    def test_play_now_keeps_the_chosen_song(self):
+        # 立即播放刚插在当前曲后面的 NEW(网页"播放这首"、电脑跟播都是这样)
+        var.playlist = fill(mp.OneshotPlaylist(), [W('A'), W('NEW', ready='no'), W('B')], 0)
+        p = RacingPlayer()
+        p.play(1)
+        self.assertEqual('NEW', var.playlist.current_item().id)  # 以前 NEW 被删掉,放成了 B
+        self.assertIn('NEW', ids(var.playlist))
+        self.assertTrue(p.wait_for_ready)
+
+    def test_seek_stays_on_the_same_song(self):
+        var.playlist = fill(mp.RepeatPlaylist(), [W('A'), W('B')], 0)
+        p = RacingPlayer()
+        p.play(-1, 50)
+        self.assertEqual('A', var.playlist.current_item().id)  # 以前跳到了 B
+        self.assertEqual(50, p.playhead)
 
 
 class RepeatLimitTest(Base):

@@ -1,0 +1,34 @@
+/* 全景:选项是没有底板的大字,直接写在门后面的屋子里;大标题占着原来页签的位置(手机上在选项上面)。
+   行挨得紧,字大:从按下去的地方往下(手机往上)一小段就够得到每一项 */
+.menu[data-look="panorama"] { width: max-content; min-width: 0; max-width: calc(100vw - 16px); }
+.menu[data-look="panorama"] .mi-in { min-height: 48px; gap: .4em; font-size: 1.875rem; font-weight: 500; line-height: 1.2; }
+.menu[data-look="panorama"] .mi-in > span { flex: 0 1 auto; }
+.menu[data-look="panorama"] .mi-in > svg { display: none; }
+.menu[data-look="panorama"] [aria-checked="true"] .mi-in > svg { display: block; order: 2; width: auto; height: .5em; color: var(--soft); }
+.menu[data-look="panorama"] .mi-in > small { font-size: .46em; }
+.menu[data-look="panorama"] .menu-form { flex-direction: column; align-items: flex-start; gap: 14px; padding: 0 12px; }
+.menu[data-look="panorama"] .menu-form .inp { width: min(420px, calc(100vw - 48px)); font-size: 1.375rem; }
+
+/* 宽屏:行高由 panorama.ts 写成页签的高,正好盖在页签原来的地方 */
+.p-head { position: absolute; bottom: 100%; left: 12px; color: color-mix(in oklab, var(--ink) 42%, transparent); font-size: 2.75rem; font-weight: 600; letter-spacing: -.02em; white-space: nowrap; }
+
+/* 飞向新页面标题的那个字:按标题的字号排好,落地时就是它。外面一圈底色:飞过黄色卡片、下拉框时也看得清 */
+.p-fly { position: absolute; transform-origin: 0 0; white-space: nowrap; }
+.p-fly > :is(span, i) { text-shadow: 0 0 4px var(--bg), 0 0 10px var(--bg), 0 0 18px var(--bg); }
+.p-fly > i { position: absolute; inset: 0 auto auto 0; font-style: normal; font-weight: 500; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .menu[data-look="panorama"] { --menu-bg: var(--panel); }
+  .menu[data-look="panorama"] .menu-plate { display: none; }
+  .menu[data-look="panorama"] .menu-box { padding: 0; }
+  /* 屋子:门推开后露出来的墙,右上角亮一点 */
+  :root[data-menu-away]:has([data-menu-part="under"][data-look="panorama"]) #app { background: none; }
+  :root[data-menu-away]:has([data-menu-part="under"][data-look="panorama"]) .app { background: var(--bg); }
+  [data-menu-part="under"][data-look="panorama"] { background: radial-gradient(90vw 120vh at 100% 0, color-mix(in oklab, var(--ink) 7%, transparent), transparent 70%), var(--panel); }
+  /* 门上的阴影:离轴越远越暗,门边一道浅色的边 */
+  [data-menu-part="scrim"][data-look="panorama"] { background: linear-gradient(90deg, rgb(0 0 0 / .08), rgb(0 0 0 / .26) 45%, rgb(0 0 0 / .46)); box-shadow: inset -2px 0 color-mix(in oklab, #fff 30%, transparent); }
+}
+@media (max-width: 719px) {
+  .menu[data-look="panorama"] .mi-in { font-size: 1.75rem; }
+  .p-head { bottom: calc(100% + 6px); font-size: 2.25rem; line-height: 1.2; }
+}

@@ -71,11 +71,13 @@ def test_sessions_keep_their_own_queue():
 
 def test_mode_switch_keeps_the_owner():
     a = Session()
-    a.set_playlist(mp.OneshotPlaylist())
-    a.set_playlist(mp.get_playlist('repeat', a.playlist))
-    assert isinstance(a.playlist, mp.RepeatPlaylist)
-    assert a.playlist.session is a
-    assert mp.get_playlist('random', a.playlist).session is a
+    queue = mp.OneshotPlaylist()
+    a.set_playlist(queue)
+    for mode, cls in (('repeat', mp.RepeatPlaylist), ('random', mp.RandomPlaylist)):
+        a.switch_mode(mode)
+        assert a.playlist is queue          # 拿着队列的线程不用重新取
+        assert type(queue) is cls
+        assert queue.session is a
 
 
 def test_validation_failure_goes_to_the_owning_session_not_var_bot():

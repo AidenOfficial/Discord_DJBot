@@ -1,0 +1,253 @@
+/* 各页共用的零件:封面、点歌人、列表行、按钮、输入框、分段选择、开关、滑块、图表、日志、菜单。
+   写在 components 层:Tailwind 的工具类和组件自己的 scoped 样式都能盖过它。 */
+@layer components {
+  /* ---- 封面;没有图的时候把歌名排在色块上 ---- */
+  .cv { position: relative; display: block; flex: none; aspect-ratio: 1; overflow: hidden; border-radius: var(--cv-r); background: var(--raised); }
+  .cv img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .cv-none { display: grid; align-content: end; padding: 9%; background: var(--none-bg); color: var(--none-ink); }
+  .cv-none b { display: -webkit-box; overflow: hidden; font-weight: 600; line-height: 1.15; -webkit-box-orient: vertical; -webkit-line-clamp: 5; line-clamp: 5; overflow-wrap: anywhere; }
+  .cv-s { width: 44px; }
+  .cv-s.cv-none { padding: 4px; }
+  .cv-s.cv-none b { font-size: .5625rem; line-height: 1.12; -webkit-line-clamp: 3; line-clamp: 3; }
+
+  /* ---- 点歌人 ---- */
+  .who { position: relative; display: inline-flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
+  .who-n { overflow: hidden; text-overflow: ellipsis; }
+  .who-auto { flex: none; width: 20px; }
+  /* 挂在头像(20px,排在最前)右下角,不占一行里的位置:名字和没挂 ∞ 的行一样宽。
+     和头像同一种底色,在黄色那一行上也看得清;那里是深色整圆,所以右边只比头像多出 1px,
+     和名字之间留着 5px,不像是贴着名字 */
+  .who-mark { position: absolute; inset-inline-start: 8px; top: calc(50% - .5px); box-sizing: content-box; width: 9px; height: 9px; padding: 2px; border-radius: 50%; background: var(--chip); color: var(--chip-ink); }
+  .ava { position: relative; display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; overflow: hidden; border-radius: 50%; background: var(--chip); color: var(--chip-ink); font-size: .6875rem; font-weight: 600; line-height: 1; }
+  .ava img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+
+  /* ---- 滑块:外观自己画,input 本身是透明的命中区域 ---- */
+  .slider { --fill: var(--ink); appearance: none; height: 24px; margin: 0; padding: 0; border: 0; background: none; cursor: pointer; }
+  .slider::-webkit-slider-runnable-track { height: 4px; border: 0; border-radius: 2px; background: linear-gradient(to right, var(--fill) var(--pct, 0%), var(--track) var(--pct, 0%)); }
+  .slider::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; margin-top: -5px; border: 0; border-radius: 50%; background: var(--fill); }
+  .slider::-moz-range-track { height: 4px; border: 0; border-radius: 2px; background: var(--track); }
+  .slider::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--fill); }
+  .slider::-moz-range-thumb { width: 14px; height: 14px; border: 0; border-radius: 50%; background: var(--fill); }
+
+  /* ---- 列表行:一首歌一行,只留一个主按钮,其余收进菜单 ---- */
+  .row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; align-items: center; gap: 0 14px; min-height: 60px; }
+  .row-main { display: grid; gap: 1px; min-width: 0; }
+  .row-t { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+  .row-s, .row-d { color: var(--soft); font-size: .8125rem; white-space: nowrap; }
+  .row-s { overflow: hidden; text-overflow: ellipsis; }
+  .row-d { font-variant-numeric: tabular-nums; }
+  .row-add { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 36px; padding: 0 14px; border-radius: var(--btn-r); background: var(--ink); color: var(--bg); font-size: .875rem; font-weight: 600; white-space: nowrap; }
+  .row-ic { display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--btn-r); color: var(--soft); }
+  .row-ic:hover { background: var(--hover); color: var(--ink); }
+  .row-ic[aria-pressed="true"] { color: var(--mark); }
+  .row-by { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .row-by .who { flex: none; max-width: 50%; color: var(--soft); font-size: .8125rem; }
+
+  /* ---- 页面骨架 ---- */
+  .page { width: 100%; max-width: 1180px; padding: 28px var(--pad) 40px; }
+  .page > h1 { margin-bottom: 18px; font-size: 1.875rem; font-weight: 700; line-height: 1.2; }
+  .page h2 { font-size: 1.0625rem; font-weight: 700; line-height: 1.3; }
+  .lead { color: var(--soft); font-size: 1.0625rem; text-wrap: pretty; }
+  .lead b { color: var(--ink); font-size: 1.35em; font-variant-numeric: tabular-nums; }
+  .block { margin-top: 28px; }
+  .block > h2 { margin-bottom: 12px; }
+  .block > p { margin-bottom: 10px; color: var(--soft); }
+  .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 40px; }
+  .hint { color: var(--soft); font-size: .875rem; }
+  .oops { color: var(--danger); font-size: .875rem; }
+  .acts, .bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 18px; }
+  .bar-row { justify-content: space-between; }
+
+  /* ---- 两栏的页面(曲库、歌单):左边挑一个,右边是里面的歌;手机上一次一边,picked = 在看歌 ---- */
+  .p-a { display: grid; grid-template-columns: 290px minmax(0, 1fr); max-width: none; height: 100%; padding: 0; }
+  .names { padding: 20px 12px 0 calc(var(--pad) - 12px); overflow-y: auto; border-inline-end: 1px solid var(--line); }
+  .names .field { min-height: 44px; margin: 0 0 10px 12px; }
+  .names .field input { height: 44px; text-overflow: ellipsis; }
+  .names h2 { margin: 18px 12px 6px; color: var(--soft); font-size: .875rem; font-weight: 600; }
+  .names li button { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 0 12px; border-radius: 6px; font-size: 1rem; font-weight: 500; text-align: start; --focus-at: -2px; }
+  .names .cv { display: grid; place-items: center; width: 38px; color: var(--soft); }
+  .names .cv-none b { display: none; }
+  .names li button > span:not(.cv) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .names small { display: block; overflow: hidden; color: var(--soft); font-size: .8125rem; font-weight: 400; text-overflow: ellipsis; }
+  .names i { color: var(--soft); font-style: normal; font-variant-numeric: tabular-nums; }
+  .names li button:hover { background: var(--hover); }
+  .names [aria-current] { background: var(--raised); font-weight: 700; }
+  .names .un { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+  .songs { padding: 20px 20px 0 28px; overflow-y: auto; }
+  .songs header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 18px; margin-bottom: 10px; padding-inline-end: 12px; }
+  .songs :is(h1, h2) { min-width: 0; font-size: 1.875rem; font-weight: 700; line-height: 1.2; outline: 0; overflow-wrap: anywhere; }
+  .back { display: none; align-items: center; gap: 8px; width: 100%; min-height: 44px; color: var(--soft); }
+
+  /* ---- 输入框、按钮、分段选择、开关 ---- */
+  .field { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 16px; border-radius: var(--field-r); background: var(--raised); color: var(--soft); }
+  .field:focus-within { outline: 2px solid var(--focus, var(--ink)); outline-offset: 1px; }
+  .field input { flex: 1; min-width: 0; height: 46px; padding: 0; border: 0; outline: 0; background: none; color: var(--ink); font-size: 1rem; appearance: none; }
+  .field input::placeholder { color: var(--soft); opacity: 1; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 16px; border-radius: var(--btn-r); background: var(--raised); color: var(--ink); font-size: .875rem; font-weight: 600; white-space: nowrap; }
+  .btn:hover { background: color-mix(in oklab, var(--ink) 12%, var(--raised)); }
+  .btn-main { background: var(--ink); color: var(--bg); }
+  .btn-main:hover { background: color-mix(in oklab, var(--ink) 88%, var(--bg)); }
+  .btn-danger { color: var(--danger); }
+  .seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: var(--btn-r); background: var(--raised); }
+  .seg button { min-height: 36px; padding: 0 14px; border-radius: calc(var(--btn-r) - 2px); color: var(--soft); font-size: .875rem; }
+  .seg button:hover { color: var(--ink); }
+  .seg button:is([aria-pressed="true"], [aria-checked="true"]) { background: var(--ink); color: var(--bg); font-weight: 600; }
+  .set { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: 52px; padding-block: 6px; }
+  .set + .set { border-top: 1px solid var(--line); }
+  .inp { min-height: 40px; max-width: 100%; padding: 0 12px; border: 0; border-radius: var(--btn-r); background: var(--raised); color: var(--ink); }
+  .inp::placeholder { color: var(--soft); opacity: 1; }
+  .num { width: 84px; }
+  .switch { position: relative; flex: none; width: 46px; height: 28px; margin: 0; appearance: none; border-radius: 14px; background: var(--track); cursor: pointer; }
+  .switch::before { content: ""; position: absolute; inset: 4px auto 4px 4px; width: 20px; border-radius: 50%; background: var(--bg); transition: translate .15s; }
+  .switch:checked { background: var(--mark); }
+  .switch:checked::before { translate: 18px 0; }
+  .switch:disabled { cursor: default; opacity: .5; }
+
+  /* ---- 图 ---- */
+  .meter { display: flex; gap: 2px; height: 14px; margin-top: 16px; overflow: hidden; border-radius: 4px; background: var(--track); }
+  .meter i { background: var(--c); }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-top: 10px; color: var(--soft); font-size: .8125rem; }
+  .legend li { display: flex; align-items: center; gap: 8px; }
+  .legend li::before { content: ""; width: 11px; height: 11px; border-radius: 2px; background: var(--c); }
+  .m-pin { --c: var(--ink); }
+  .m-keep { --c: var(--mid); }
+  .m-free { --c: var(--mark); }
+  .hist { display: flex; align-items: end; gap: 3px; height: 120px; }
+  .hist i { flex: 1; border-radius: 2px 2px 0 0; background: var(--mark); }
+  .hist-x { display: flex; justify-content: space-between; margin-top: 6px; color: var(--soft); font-size: .75rem; }
+  .bars li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 12px; margin-bottom: 11px; font-size: .875rem; }
+  .bars li > :first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bars b { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .bars i { grid-column: 1 / -1; height: 5px; border-radius: 2px; background: var(--mid); }
+
+  /* ---- 日志 ---- */
+  .log { margin-top: 16px; font-size: .875rem; }
+  .log li { display: grid; grid-template-columns: 66px 40px 44px minmax(0, 1fr); gap: 0 12px; margin-inline: -12px; padding: 9px 12px; border-radius: 6px; }
+  .log time { color: var(--soft); font-variant-numeric: tabular-nums; }
+  .log b { font-weight: 600; }
+  .log span, .lv-INFO b, .lv-DEBUG b { color: var(--soft); font-weight: 400; }
+  .log p { overflow-wrap: anywhere; }
+  .lv-WARNING b { color: var(--warn); }
+  :is(.lv-ERROR, .lv-CRITICAL) { background: color-mix(in oklab, var(--danger) 15%, transparent); }
+  :is(.lv-ERROR, .lv-CRITICAL) b { color: var(--danger); }
+
+  /* ---- 弹出菜单 ---- */
+  /* .menu 和 .mi 是不动的命中区,打开那一刻就在最终位置;看得见的(底板、每行的内容)在里面动,见 motion/menu/ */
+  .menu { position: fixed; inset: auto; min-width: 176px; max-width: min(340px, calc(100vw - 16px)); margin: 0; padding: 0; overflow: visible; border: 0; background: none; color: var(--ink); }
+  .menu[data-leaving] { z-index: 40; display: block; pointer-events: none; }
+  .menu-in { position: relative; height: 100%; }
+  .menu :is(.menu-under, .menu-plate, .menu-face, .menu-olds, .menu-hold, .menu-over) { position: absolute; inset: 0; pointer-events: none; }
+  .menu-face { border-radius: var(--menu-r); background: var(--menu); box-shadow: 0 10px 34px rgb(0 0 0 / .32); }
+  .menu-box { position: relative; height: 100%; padding: 6px; }
+  .menu-old { position: absolute; overflow: hidden; }
+  .menu[data-scroll] .menu-box { overflow: auto; overscroll-behavior: contain; border-radius: var(--menu-r); }
+  /* 长列表底下还有:和页面上的列表一样,最后一行淡出去(shell.css 的 more-below) */
+  .menu[data-scroll] .menu-box::after { content: ""; position: sticky; bottom: 0; display: block; height: 28px; margin-top: -28px; background: linear-gradient(transparent, var(--menu-bg, var(--menu))); pointer-events: none; opacity: 0; animation: more-below linear both; animation-timeline: scroll(); animation-range: calc(100% - 28px) 100%; }
+  .menu .mi { display: block; width: 100%; }
+  .menu .mi:focus-visible { --focus-at: -2px; border-radius: calc(var(--menu-r) - 4px); }
+  .mi-in { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 0 12px; border-radius: calc(var(--menu-r) - 4px); text-align: start; pointer-events: none; }
+  .mi:is(:hover, :focus-visible) > .mi-in { background: var(--hover); }
+  .mi-in > :first-child { width: 1.25em; text-align: center; }
+  .mi-in > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mi-in > small { color: var(--soft); font-size: .8125rem; font-variant-numeric: tabular-nums; }
+  .mi.danger { color: var(--danger); }
+  .menu-form { display: flex; gap: 6px; }
+  .menu-form .inp { flex: 1; min-width: 0; }
+  /* 有说明文字的一页、带标签的表单:宽度固定,换内容时按钮不挪地方;名字再长也只在里面折行或省略 */
+  .menu-page, .menu-fields { width: min(316px, calc(100vw - 28px)); }
+  /* 出错的那一行加在离按钮远的一头:菜单往上开时长高是往上长,错误放在按钮上面,
+     刚点的那一行才留在指针底下(读屏顺序不变,还是在最后) */
+  .menu-page { display: flex; flex-direction: column; }
+  .menu[data-up] .menu-page > [data-kind="oops"] { order: 1; }
+  .menu[data-up] .menu-page > [role="menu"] { order: 2; }
+  .menu-about { margin-bottom: 4px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+  .mi-line .mi-in { display: block; min-height: 0; padding: 5px 12px; }
+  /* 说明文字点不了:指针停在上面也不亮,免得像个按钮 */
+  .mi-line:hover > .mi-in { background: none; }
+  .mi-line .mi-in > span { display: grid; gap: 1px; width: auto; white-space: normal; text-align: start; }
+  .mi-line b { font-weight: 500; overflow-wrap: anywhere; }
+  .mi-line small { color: var(--soft); font-size: .75rem; }
+  .mi-line[data-kind="head"] .mi-in { padding-block: 8px 6px; }
+  .mi-line[data-kind="head"] b { overflow: hidden; font-size: 1.0625rem; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+  .mi-line[data-kind="head"] .mi-sub { min-height: 1.4em; overflow: hidden; font-size: .8125rem; text-overflow: ellipsis; white-space: nowrap; }
+  .mi-line[data-kind="info"] b { display: -webkit-box; overflow: hidden; font-size: .875rem; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+  .mi-line[data-kind="note"] b { color: var(--soft); font-size: .8125rem; font-weight: 400; text-wrap: pretty; }
+  .mi-line[data-kind="done"] .mi-in { min-height: 44px; align-content: center; }
+  .mi-line[data-kind="done"] b { overflow: hidden; color: var(--soft); text-overflow: ellipsis; white-space: nowrap; }
+  .mi-line[data-kind="oops"] b { color: var(--danger); font-size: .875rem; }
+  .menu-fields { flex-direction: column; gap: 10px; padding: 6px; }
+  .mf { display: grid; gap: 5px; }
+  .mf label { color: var(--soft); font-size: .8125rem; font-weight: 600; }
+  .mf .inp { width: 100%; }
+  .mf .inp[aria-invalid] { box-shadow: inset 0 0 0 2px var(--danger); }
+  .mf-oops { color: var(--danger); font-size: .8125rem; }
+  .mf-acts { display: flex; justify-content: flex-end; gap: 6px; margin-top: 2px; }
+  /* 暂时由飞出去的那一份代替 */
+  [data-menu-out] { opacity: 0 !important; }
+
+  /* 菜单开着时整页退到后面:露出来的底、盖上去的暗色 */
+  [data-menu-away] :is(#app, .app) { background-color: inherit; }
+  [data-menu-part="under"] { position: fixed; inset: 0; z-index: -1; background: var(--panel); }
+  [data-menu-part="scrim"] { position: fixed; inset: 0; z-index: 2; background: #000; opacity: 0; pointer-events: none; }
+
+  @media (min-width: 1100px) {
+    .p-cache { display: grid; grid-template-columns: 360px minmax(0, 1fr); align-items: start; gap: 0 64px; }
+    .p-cache > h1 { grid-column: 1 / -1; }
+    .c-list > .bar-row { margin-top: 0; }
+  }
+  @media (min-width: 720px) and (max-width: 1199px) {
+    .p-a { grid-template-columns: 206px minmax(0, 1fr); }
+    .names .cv { display: none; }
+    .names .field { gap: 8px; padding: 0 4px 0 12px; }
+    .names li button { grid-template-columns: minmax(0, 1fr) auto; min-height: 44px; }
+    .songs { padding: 16px 10px 0 20px; }
+    .songs :is(h1, h2) { font-size: 1.625rem; }
+  }
+  @media (min-width: 720px) and (max-width: 899px) {
+    .songs .row { gap: 0 8px; }
+    .songs .row-add { width: 44px; min-height: 44px; padding: 0; }
+    .songs .row-add span { display: none; }
+  }
+  @media (max-width: 719px) {
+    .p-a { display: block; height: auto; padding: 0; }
+    .names { padding: 16px 6px 0; border: 0; }
+    .names .field { margin: 0 12px 8px; }
+    .names li button { min-height: 58px; font-size: 1.0625rem; }
+    .names .cv { width: 44px; }
+    .names [aria-current] { background: none; font-weight: 500; }
+    .songs { display: none; padding: 6px 8px 0 var(--pad); }
+    .songs header { padding-inline-end: 10px; }
+    .songs :is(h1, h2) { font-size: 1.625rem; }
+    .back { display: flex; }
+    .picked .names { display: none; }
+    .picked .songs { display: block; }
+    .page { padding-top: 18px; }
+    .page > h1 { margin-bottom: 14px; font-size: 1.625rem; }
+    .two { grid-template-columns: minmax(0, 1fr); }
+    .row { grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 0 10px; min-height: 64px; }
+    .row-d { display: none; }
+    .row-c { grid-template-columns: auto minmax(0, 1fr) auto auto auto; gap: 0 6px; }
+    .row-c .row-d { display: block; }
+    .row-c .cv { margin-inline-end: 6px; }
+    .row-add { width: 44px; height: 44px; padding: 0; }
+    .row-add span { display: none; }
+    .row-ic { width: 44px; height: 44px; }
+    .log li { grid-template-columns: 66px 40px 1fr; gap: 2px 10px; }
+    .log p { grid-column: 1 / -1; }
+  }
+  @media (pointer: coarse), (max-width: 719px) {
+    .seg button, .btn, .inp { min-height: 44px; }
+    .slider { height: 44px; }
+  }
+  @media (forced-colors: active) {
+    :is(.meter, .hist, .bars) i { background: CanvasText; }
+    .menu-face { border: 1px solid CanvasText; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .switch::before { transition: none; }
+    /* 不翻不转,只很快地淡入淡出 */
+    .menu { opacity: 0; transition-property: opacity, display, overlay; transition-duration: .1s; transition-behavior: allow-discrete; }
+    .menu:popover-open { opacity: 1; }
+    @starting-style { .menu:popover-open { opacity: 0; } }
+  }
+}

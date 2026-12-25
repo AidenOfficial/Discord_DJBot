@@ -19,6 +19,9 @@ from flask import Blueprint, abort, jsonify, request
 import util
 import variables as var
 import web_context
+from bot import library_scope
+from util import for_log as _for_log
+from web_security import json_body as _payload
 from web_users import current_identity, current_user_name
 
 log = logging.getLogger("bot")
@@ -26,10 +29,6 @@ log = logging.getLogger("bot")
 CDN_BASE = 'https://cdn.discordapp.com'
 BAN_KINDS = ('user_ban', 'url_ban')
 NOTE_MAX_LEN = 100
-
-
-def _payload():
-    return request.get_json(silent=True) or request.form or {}
 
 
 def icon_url(guild_id, icon):
@@ -103,6 +102,7 @@ def _settings_payload():
         'text_channels': channels,
         'max_volume': round(max_volume * 100),
         'default_max_volume': round(_default_max_volume() * 100),
+        'library_scope': library_scope.scope_of(gid, store),
     }
 
 
@@ -181,9 +181,15 @@ def create_blueprint(requires_auth):
             if helper is not None and helper.plain_volume_set > max_vol:
                 helper.set_volume(max_vol)
                 store.set(gid, 'volume', str(max_vol))
+        if 'library_scope' in payload:
+            scope = payload['library_scope']
+            if scope not in library_scope.SCOPES:
+                abort(400)
+            library_scope.set_scope(gid, scope, store)
+            changed['library_scope'] = scope
         if not changed:
             abort(400)
-        log.info("web: %s changed settings of guild %s: %s", current_user_name(), gid, changed)
+        log.info("web: %s changed settings of guild %s: %s", current_user_name(), _for_log(gid), _for_log(changed))
         return jsonify(_settings_payload())
 
     @api.route('/guild/bans', methods=['GET'])
@@ -205,7 +211,8 @@ def create_blueprint(requires_auth):
         gid = web_context.guild_id()
         ident = current_identity()
         _store().add_rule(gid, kind, value, created_by=ident.key or current_user_name(), note=note)
-        log.info("web: %s added %s %s in guild %s", current_user_name(), kind, value, gid)
+        log.info("web: %s added %s %s in guild %s", current_user_name(), _for_log(kind), _for_log(value),
+                 _for_log(gid))
         return jsonify(_bans_payload())
 
     @api.route('/guild/bans', methods=['DELETE'])
@@ -222,7 +229,8 @@ def create_blueprint(requires_auth):
         gid = web_context.guild_id()
         if not _store().remove_rule(gid, kind, value):
             abort(404)
-        log.info("web: %s removed %s %s in guild %s", current_user_name(), kind, value, gid)
+        log.info("web: %s removed %s %s in guild %s", current_user_name(), _for_log(kind), _for_log(value),
+                 _for_log(gid))
         return jsonify(_bans_payload())
 
     return api

@@ -5,7 +5,7 @@ from constants import tr_cli as tr
 import util
 import variables as var
 from media.cache import discard_everywhere
-from media.item import item_id_generators
+from media.item import SongError, item_id_generators
 
 
 
@@ -147,6 +147,8 @@ def cmd_global_ban(bot, user, text, command, parameter):
     if target:
         name = html.escape(target_name or target)
         bot.store.add_rule(GLOBAL, 'user_ban', target, created_by=_actor(text), note=name)
+        import web_auth_discord
+        web_auth_discord.forget_banned(target)
         bot.send_msg(tr("user_ban_success", user=name), text)
     if raw_url or not target:
         url, item_id = _resolve_url(bot, raw_url)
@@ -155,7 +157,7 @@ def cmd_global_ban(bot, user, text, command, parameter):
             return
         # 全局封禁:所有服务器的队列都拿掉,文件和曲库记录也删
         bot.drop_from_queue(item_id)
-        discard_everywhere(item_id, done=bot.playlist)
+        discard_everywhere(item_id, done=bot.playlist, error=SongError(reason='banned'))
         if bot.store.remove_rule(GLOBAL, 'url_whitelist', url):
             bot.send_msg(tr("url_unwhitelist_success", url=url), text)
         bot.store.add_rule(GLOBAL, 'url_ban', url, created_by=_actor(text))
@@ -223,7 +225,8 @@ def cmd_help(bot, user, text, command, parameter):
 
 
 def cmd_kill(bot, user, text, command, parameter):
-    bot.pause()
+    # 只是先安静下来,重启后接着放;原来就手动暂停着的,重启后还是暂停
+    bot.pause(bot.pause_reason if bot.is_pause else 'exit')
     if var.hub is not None:
         var.hub.stop()  # 整个进程退出:所有服务器的播放循环都停
     else:

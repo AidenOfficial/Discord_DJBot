@@ -1,4 +1,4 @@
-"""歌词(默认关闭,[bot] lyrics_lookup = True 打开)。
+"""歌词(默认打开,[bot] lyrics_lookup = False 关掉)。
 
 来源(默认依次,[bot] lyrics_sources 可以改顺序):
   1. LRCLIB(lrclib.net):免费、不用 key,社区上传的 LRC。按歌名 + 歌手搜,再按时长挑。
@@ -26,6 +26,7 @@ import re
 import threading
 import time
 
+import util
 import variables as var
 from media import artwork
 
@@ -47,7 +48,7 @@ _ID_RE = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
 
 
 def enabled():
-    return var.config.getboolean('bot', 'lyrics_lookup', fallback=False) if var.config else False
+    return var.config.getboolean('bot', 'lyrics_lookup', fallback=True) if var.config else False
 
 
 # ---- 存储 -----------------------------------------------------------------------
@@ -62,9 +63,9 @@ def folder():
 
 
 def path_for(item_id):
-    if not item_id or not _ID_RE.match(item_id):
+    if not isinstance(item_id, str) or not _ID_RE.fullmatch(item_id):
         return None
-    return os.path.join(folder(), item_id + '.json')
+    return util.path_inside(folder(), item_id + '.json')
 
 
 _memory = {}
@@ -98,7 +99,14 @@ def save(item_id, data):
     tmp = path + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(data, f, ensure_ascii=False)
-    os.replace(tmp, path)
+    from media import same_song
+    with same_song.writing(item_id) as allowed:
+        if allowed:
+            os.replace(tmp, path)
+        else:
+            os.remove(tmp)  # 查歌词的时候这首被并掉、清理了:不留没有主人的文件
+    if not allowed:
+        return
     _remember(item_id, data)
     _prune()
 

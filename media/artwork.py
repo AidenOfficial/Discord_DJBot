@@ -26,7 +26,12 @@ import time
 import unicodedata
 from io import BytesIO
 
+from PIL import Image
+
+import util
 import variables as var
+from bot.executor import KeyedExecutor
+from media.item import dict_to_item
 
 log = logging.getLogger("bot")
 
@@ -40,6 +45,10 @@ MAX_CALLS_PER_ITEM = 10    # 每首歌最多查几次曲库
 URL_TYPES = ('url', 'url_from_playlist')
 
 _ID_RE = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
+
+MAX_IMAGE_BYTES = 8 * 1024 * 1024
+# 封面链接是别人网页里填的:小文件也能解压成几十亿像素(解压炸弹),超过 2 倍时 PIL 直接报错
+Image.MAX_IMAGE_PIXELS = 40_000_000
 
 
 # ---- 存储 -----------------------------------------------------------------------
@@ -56,9 +65,9 @@ def folder():
 
 
 def path_for(item_id):
-    if not item_id or not _ID_RE.match(item_id):
+    if not isinstance(item_id, str) or not _ID_RE.fullmatch(item_id):
         return None
-    return os.path.join(folder(), item_id + '.jpg')
+    return util.path_inside(folder(), item_id + '.jpg')
 
 
 def has_hd(item_id):
@@ -77,7 +86,6 @@ def small_b64(im):
 
 def save(item_id, im):
     """存高清图(原子替换),返回 100px 的 base64 缩略图。"""
-    from PIL import Image
     path = path_for(item_id)
     small = small_b64(im)
     if not path:
@@ -87,8 +95,14 @@ def save(item_id, im):
     big.thumbnail((MAX_EDGE, MAX_EDGE), Image.LANCZOS)
     tmp = path + '.tmp'
     big.save(tmp, format='JPEG', quality=88, optimize=True)
-    os.replace(tmp, path)
-    _note_saved()
+    from media import same_song
+    with same_song.writing(item_id) as allowed:
+        if allowed:
+            os.replace(tmp, path)
+        else:
+            os.remove(tmp)  # 找封面的时候这首被并掉、清理了:不留没有主人的文件
+    if allowed:
+        _note_saved()
     return small
 
 
@@ -208,7 +222,7 @@ _SKIP = re.compile(
 _VARIANT = re.compile(
     r'live|现场|演唱会|cover|翻唱|翻自|原唱|remix|inst\b|instrumental|off vocal|伴奏|karaoke|カラオケ|'
     r'piano|钢琴|guitar|吉他|acoustic|女声|男声|\bdj\b|dj版|demo|试听|片段|sped up|speed up|slowed|'
-    r'\b8d\b|music box|八音盒|オルゴール|纯音乐|版\)|\bmix\b|extended|rework|bootleg|mashup|reimagined|'
+    r'\b8d\b|music box|八音盒|オルゴール|纯音乐|版\s*(?:\d{4}年?)?\s*\)|\bmix\b|extended|rework|bootleg|mashup|reimagined|'
     r're-?recorded|recorded at|\bsessions?\b|unplugged|stripped|orchestral|symphonic|lullaby|8-?bit|'
     r'\bcovers?\b|tribute|\bvs\.?\b', re.I)
 
@@ -459,6 +473,7 @@ def search_netease(query):
             # 没带封面地址时选中后再查详情(_with_image)
             'image': f"{pic}?param={ALBUM_SIZE}y{ALBUM_SIZE}" if pic else None,
             'netease_id': s.get('id'),
+            'ref': f"netease:{s['id']}" if s.get('id') else None,
             'source': 'netease',
         })
     return results
@@ -498,6 +513,7 @@ def search_itunes(query):
         'album': r.get('collectionName') or '',
         'duration': (r.get('trackTimeMillis') or 0) / 1000,
         'image': (r.get('artworkUrl100') or '').replace('100x100bb', f'{ALBUM_SIZE}x{ALBUM_SIZE}bb') or None,
+        'ref': f"itunes:{r['trackId']}" if r.get('trackId') else None,
         'source': 'itunes',
     } for r in (data or {}).get('results') or []]
 
@@ -511,6 +527,7 @@ def search_deezer(query):
         'album': (r.get('album') or {}).get('title') or '',
         'duration': r.get('duration') or 0,
         'image': (r.get('album') or {}).get('cover_xl'),
+        'ref': f"deezer:{r['id']}" if r.get('id') else None,
         'source': 'deezer',
     } for r in (data or {}).get('data') or [] if isinstance(r, dict)]
 
@@ -603,7 +620,6 @@ def _with_image(match):
 
 def _fetch_image(url):
     import requests
-    from PIL import Image
 
     import util
     # 封面链接来自视频页的元数据(yt-dlp 的 thumbnail / og:image),别人的网页可以随便填
@@ -612,9 +628,17 @@ def _fetch_image(url):
     headers = dict(_HEADERS)
     if 'hdslb.com' in url or 'bilibili' in url:
         headers['Referer'] = 'https://www.bilibili.com/'
-    r = requests.get(url, headers=headers, timeout=10)
-    r.raise_for_status()
-    im = Image.open(BytesIO(r.content))
+    with requests.get(url, headers=headers, timeout=10, stream=True) as r:
+        r.raise_for_status()
+        data = bytearray()
+        for chunk in r.iter_content(64 * 1024):
+            data += chunk
+            if len(data) > MAX_IMAGE_BYTES:
+                raise ValueError(f"artwork larger than {MAX_IMAGE_BYTES} bytes: {url[:200]}")
+    im = Image.open(BytesIO(bytes(data)))
+    # PIL 只在超过 2 倍 MAX_IMAGE_PIXELS 时报错,之间只是警告;解码前按头部尺寸自己拦
+    if im.width * im.height > Image.MAX_IMAGE_PIXELS:
+        raise ValueError(f"artwork too large ({im.width}x{im.height}): {url[:200]}")
     im.load()
     return im
 
@@ -656,10 +680,14 @@ _queued = set()
 _urgent = set()
 _active = set()
 _quick = set()
+_stored = {}  # 补认歌的条目 -> 做完时通知(recognise_stored)
 _infos = {}
 _lock = threading.Lock()
 _apply_lock = threading.Lock()
 _worker = None
+# 视频封面:每首歌一个线程的话,一次加整张歌单会同时开几百个连接。
+# 不用 ThreadPoolExecutor:它的线程不是 daemon,解释器退出前会把排队的几百个任务全跑完才退
+_thumb_pool = KeyedExecutor(max_workers=2, name='Thumb')
 
 
 def lookup_enabled():
@@ -709,16 +737,70 @@ def ensure(item, info=None, urgent=False):
             _infos[item.id] = {k: info.get(k) for k in _INFO_KEYS if info.get(k) is not None}
         if not hd and item.type in URL_TYPES and (info or urgent) and item.id not in _quick:
             _quick.add(item.id)
-            threading.Thread(target=_quick_video, args=(item, _infos.get(item.id)),
-                             name='Thumb-' + item.id[:7], daemon=True).start()
+            try:
+                _thumb_pool.submit(item.id, _quick_video, item, _infos.get(item.id))
+            except RuntimeError:  # 开不了新线程
+                _quick.discard(item.id)
         if item.id in _active:
             return
-        if item.id in _queued and (not urgent or item.id in _urgent):
+        stored = _stored.pop(item.id, None)
+        if stored is not None:
+            stored.set()  # 正在排队补认歌的这首有人点了:改走正常流程,排前面
+        elif item.id in _queued and (not urgent or item.id in _urgent):
             return
         _queued.add(item.id)
         if urgent:
             _urgent.add(item.id)
         _queue.put((0 if urgent else 1, next(_seq), item))
+
+
+def stored_other_version(title, track, album):
+    """以前把标题没提到的版本存了下来("天天" → "天天 (Live)")。"""
+    return bool(track) and is_variant({'title': track, 'album': album}, title)
+
+
+def _forget_version(item):
+    """存着的是另一个版本:歌名、专辑、封面作废,重新认;歌手是对的,认不出新的就留着。"""
+    if item.type not in URL_TYPES or not stored_other_version(item.title, item.track, item.album):
+        return False
+    item.track, item.album, item.artwork, item.artwork_done, item.shazam = None, '', '', False, ''
+    item.recog = None
+    item.version += 1
+    return True
+
+
+def recognise_stored(db, item_id, timeout):
+    """给曲库里没在用的条目补做一次认歌(media/artists.py 逐条调用),排在所有正事后面,等它做完。
+    认成另一个版本的重认。返回是不是真的做了:已经查过的、正在队列里的(自己会走正常流程)不做。"""
+    cache = getattr(var, 'cache', None)
+    in_use = cache.get(item_id) if cache is not None else None
+    if in_use is not None:
+        if _forget_version(in_use):
+            ensure(in_use)
+        return False
+    record = db.query_music_by_id(item_id)
+    if not record:
+        return False
+    item = dict_to_item(record)
+    if not _forget_version(item) and _done(item):
+        return False
+    finished = threading.Event()
+    with _lock:
+        if item_id in _queued or item_id in _active:
+            return False
+        _queued.add(item_id)
+        _stored[item_id] = finished
+        _queue.put((2, next(_seq), item))
+    return finished.wait(timeout)
+
+
+def _save_stored(item):
+    """补认歌的结果写库。期间有人点了这首(缓存里是另一个对象):结果也给它,它没走完的再自己走一遍。"""
+    _persist(item)
+    cache = getattr(var, 'cache', None)
+    in_use = cache.get(item.id) if cache is not None else None
+    if in_use is not None:
+        ensure(in_use)
 
 
 def start():
@@ -740,15 +822,26 @@ def _run():
             _urgent.discard(item.id)
             _active.add(item.id)
             info = _infos.pop(item.id, None)
+            stored = _stored.pop(item.id, None)
         try:
             resolve(item, info)
-            _persist(item)
-            _notify_lyrics(item)
+            if stored is None:
+                _persist(item)
+                _notify_lyrics(item)
+                # 补认歌的(stored)是曲库里早就有的:已有的重复不自动并
+                from media import same_song
+                same_song.on_recognised(item)
         except Exception:
             log.warning("artwork: failed for %s", getattr(item, 'id', '?'), exc_info=True)
         finally:
             with _lock:
                 _active.discard(item.id)
+        if stored is not None:
+            try:
+                _save_stored(item)
+            except Exception:
+                log.warning("artwork: could not save %s", item.id, exc_info=True)
+            stored.set()
 
 
 def _notify_lyrics(item):
@@ -766,7 +859,7 @@ def _notify_lyrics(item):
 def _quick_video(item, info):
     try:
         if not has_hd(item.id) and _video_step(item, info or {}):
-            _persist(item)
+            _persist(item, VIDEO_FIELDS)
     except Exception:
         log.debug("artwork: video cover failed for %s", item.id, exc_info=True)
     finally:
@@ -774,15 +867,39 @@ def _quick_video(item, info):
             _quick.discard(item.id)
 
 
-def _persist(item):
-    """后台改完直接存库:wrapper 只在校验/下载时同步版本,封面常常在那之后才好。
-    条目已经不在缓存里(被删了)就不写,免得把删掉的记录又写回去。"""
+# 封面和认歌写在条目上的字段(都在 music.metadata 里)
+RESULT_FIELDS = ('thumbnail', 'artwork', 'artwork_done', 'artist', 'album', 'track', 'shazam', 'uploader', 'recog')
+FILE_FIELDS = ('thumbnail', 'artwork', 'artwork_done')
+VIDEO_FIELDS = ('thumbnail', 'artwork')
+
+
+def _persist(item, fields=None):
+    """后台改完直接存库:wrapper 只在校验/下载时同步版本,封面和认歌常常在那之后才好。
+    缓存里还是这个对象:整条存。已经不是了(放完移出了缓存、又被点了换成从库里新读的对象):
+    结果照样写进库里还在的那一行,缓存里的新对象也带上,免得它下次存库时把结果盖回去。
+    行已经删了就不写,删掉的记录不会被写回来。fields:只写这几项(视频封面只写封面)。"""
     cache = getattr(var, 'cache', None)
-    if cache is not None and getattr(cache, 'get', lambda _id: None)(item.id) is item:
+    current = getattr(cache, 'get', lambda _id: None)(item.id) if cache is not None else None
+    if current is item:
         cache.save_item(item)
+        return
+    if fields is None:
+        fields = RESULT_FIELDS if getattr(item, 'type', '') in URL_TYPES else FILE_FIELDS
+    result = {name: getattr(item, name) for name in fields if hasattr(item, name)}
+    # 视频封面晚到:专辑 / 内嵌封面已经有了就不换(和 _apply 一样)
+    keep_album = fields is VIDEO_FIELDS
+    if current is not None and not (keep_album and getattr(current, 'artwork', '') in ('album', 'embedded')):
+        for name, value in result.items():
+            setattr(current, name, value)
+        current.version += 1
+    db = getattr(var, 'music_db', None)
+    if db is not None:
+        db.update_metadata(item.id, result,
+                           skip=(lambda meta: meta.get('artwork') in ('album', 'embedded')) if keep_album else None)
 
 
-def _apply(item, im, state, match=None):
+def _apply(item, im, state, match=None, video_artist=''):
+    """video_artist:yt-dlp 读到的视频自己的歌手(评认歌可信度用)。"""
     with _apply_lock:
         if state == 'video' and getattr(item, 'artwork', '') in ('album', 'embedded') and has_hd(item.id):
             return False  # 专辑封面已经先到了,别被视频封面盖掉
@@ -792,7 +909,10 @@ def _apply(item, im, state, match=None):
             item.artist = ', '.join(a for a in match.get('artists') or [] if a)
             item.album = match.get('album') or ''
             if item.type in URL_TYPES:
+                from media import same_song
                 item.track = match.get('title') or ''
+                item.recog = same_song.recog_for(item, match.get('source'), match.get('ref'),
+                                                 match.get('duration') or 0, video_artist)
         item.version += 1  # 通知 wrapper 存库
     log.info("artwork: %s cover for %s%s", state, item.format_title(),
              f" ({match['source']}: {', '.join(match['artists'])} - {match['title']})" if match else '')
@@ -801,7 +921,6 @@ def _apply(item, im, state, match=None):
 
 def _video_step(item, info):
     """下载视频封面;成功返回 True。"""
-    from PIL import Image
     tmp_cover = os.path.join(var.tmp_folder or '', item.id + '.jpg')
     if not info and os.path.isfile(tmp_cover):  # 上一版下载时存的原图
         try:
@@ -849,6 +968,7 @@ def resolve(item, info=None, providers=None):
         'track': info.get('track') or '',
         'artist': info.get('artist') or ', '.join(info.get('artists') or []) or info.get('creator') or '',
     }
+    item.uploader = meta['uploader'] or getattr(item, 'uploader', '')  # 按歌手分类用(media/artists.py)
     # "xxx - Topic" 是 YouTube 自动生成的歌手频道
     meta['uploader'] = re.sub(r'\s*-\s*topic$|vevo$', '', meta['uploader'], flags=re.I)
 
@@ -869,20 +989,26 @@ def resolve(item, info=None, providers=None):
         match = find_album(meta, providers)
         if match:
             try:
-                found = _apply(item, _fetch_image(match['image']), 'album', match)
+                found = _apply(item, _fetch_image(match['image']), 'album', match, meta['artist'])
             except Exception:
                 log.debug("artwork: album image download failed", exc_info=True)
+            if found and meta['track']:
+                # 视频自带官方歌名,曲库只是确认了它
+                item.recog = {'by': 'ytdlp', 'level': 'sure', 'ref': match.get('ref')}
     if not found:
         # 曲库里没有,但平台 / Content ID 已经说了是哪首:至少把歌名记下来
         known = Candidate(meta['track'], meta['artist']) if meta['track'] else meta.get('music')
         if known and not getattr(item, 'track', ''):
+            from media import same_song
             item.track, item.artist, item.album = known.track, known.artist, known_album
+            item.recog = same_song.recog_for(item, 'ytdlp' if meta['track'] else 'card', video_artist=meta['artist'])
         if not (item.artwork == 'video' and has_hd(item.id)):
             _video_step(item, info)  # 查不到专辑封面:用视频封面
     if not has_hd(item.id):
         item.artwork = 'none'
     if getattr(item, 'track', '') is None:
         item.track = ''  # 查过了,没有正式歌名,别再为它重查
+        item.recog = None
     # 标题明说是翻唱/现场/合集的不去认:认出来的是原曲,封面反而贴错
     item.shazam = 'pending' if not found and not skipped and shazam_enabled() else ''
     item.artwork_done = True
@@ -907,6 +1033,14 @@ def _shazam_step(item, providers=None):
         return False
     if not found:
         return False
+    from media import same_song
+    if is_variant(found, item.title):
+        # 认成了标题没提到的现场版 / 混音版:歌手是对的,歌名、专辑和封面不是这一版的
+        item.track, item.artist, item.album = '', found['artists'][0], ''
+        item.recog = {'by': 'shazam', 'level': 'guess', 'ref': found.get('ref')}
+        item.version += 1
+        log.info("artwork: Shazam heard another version of %s: %s", item.format_title(), found['title'])
+        return False
     meta = {'title': item.title, 'duration': getattr(item, 'duration', 0) or 0,
             'track': found['title'], 'artist': found['artists'][0]}
     for match in (find_album(meta, providers, guess=False), found):
@@ -914,11 +1048,14 @@ def _shazam_step(item, providers=None):
             continue
         try:
             if _apply(item, _fetch_image(match['image']), 'album', match):
+                # 是听歌识曲认出来的,曲库只是给了封面和正式写法
+                item.recog = same_song.recog_for(item, 'shazam', found.get('ref'))
                 return True
         except Exception:
             log.debug("artwork: image download failed for %s", match.get('source'), exc_info=True)
     # 封面都下不来:歌名还是记下
     item.track, item.artist, item.album = found['title'], found['artists'][0], found['album']
+    item.recog = same_song.recog_for(item, 'shazam', found.get('ref'))
     item.version += 1
     return False
 

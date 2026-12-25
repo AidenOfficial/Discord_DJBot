@@ -5,20 +5,25 @@ import time
 import traceback
 
 import media.playlist
+from media import same_song
 import util
 import variables as var
 from constants import tr_cli as tr
 
+from . import discord_users
 from .channels import ChannelMixin
 from .discord_link import CommandContext
+from .executor import default_timers
 from .limits import guild_max_volume
 from .now_playing import NowPlaying
-from .player import PlayerMixin
+from .player import PAUSED_KEY, PlayerMixin
 
 
 PLAYBACK_MODES = ("one-shot", "repeat", "single", "random", "autoplay")
 #: 服务器设置里的公告频道(频道 id;'' = 不指定)
 ANNOUNCE_KEY = 'announce_channel'
+#: 离开语音后多久看一次是断线重连还是被踢(要早于跟随检查的防抖:跟随会把被踢的 bot 带回去)
+VOICE_CHECK_SECONDS = 1.0
 
 
 def new_queue(mode):
@@ -147,7 +152,7 @@ class DJBot(PlayerMixin, ChannelMixin):
 
         if not self.rejoin_saved_channel() and startup:
             self.join_channel()
-        self._pause_outside_voice()
+        self._restore_playback()
         self._humans_in_channel = self.get_user_count_in_channel()
         # 默认频道可能本来就没人:连上后按跟随设置检查一次
         self.schedule_follow_check(delay=5)
@@ -173,14 +178,25 @@ class DJBot(PlayerMixin, ChannelMixin):
         self.load_announce_channel()
         self._guild_state_loaded = True
 
-    def _pause_outside_voice(self):
-        """启动后不在语音里:恢复的队列先暂停(/play 或 Web 上点播放再继续,从当前这首开头放)。"""
-        if self.link.my_channel_id is not None or len(self.playlist) == 0:
+    def _restore_playback(self):
+        """恢复的队列从停下时的那一首接着放(从头开始:位置没有存)。不在语音里、或者停下时
+        有人手动暂停着,就先暂停,/play 或 Web 上点播放再继续。"""
+        if len(self.playlist) == 0:
             return
-        self.is_pause = True
-        self.pause_at_id = ""
+        # 不设的话播放循环会先 next():停下时的那首被跳过,one-shot / autoplay 下还会被删掉
         self.wait_for_ready = self.playlist.current_index != -1
-        self.log.info("bot: not in a voice channel, the restored queue of %s waits paused", self.guild_id or '-')
+        self.playhead = 0
+        self._wait_started = time.time()
+        by_hand = self.setting(PAUSED_KEY) == '1'
+        if self.link.my_channel_id is not None and not by_hand:
+            return
+        left = self._auto_left()
+        self.is_pause = True
+        # 没人时自己离开、之后休眠了的会话:离开时在放的,有人回来就继续
+        self.pause_reason = 'idle' if left and left['resume'] and not by_hand else None
+        self.pause_at_id = ""
+        self.log.info("bot: %s, the restored queue of %s waits paused",
+                      'paused by hand before' if by_hand else 'not in a voice channel', self.guild_id or '-')
 
     # ---- 公告频道(按服务器存,key announce_channel;配置文件的是主服务器的后备) ----
 
@@ -206,7 +222,7 @@ class DJBot(PlayerMixin, ChannelMixin):
                 and var.config.get("bot", "save_music_library") \
                 and getattr(self, '_guild_state_loaded', True):
             self.log.info("bot: save playlist into database (%s)", self.guild_id or '-')
-            self.playlist.save()
+            self.save_playback()
 
     def stop_session(self):
         """让这个会话的播放循环退出(退出前会再存一次队列),面板不再更新。进程退出 / 休眠时由 Hub 调用。
@@ -287,13 +303,37 @@ class DJBot(PlayerMixin, ChannelMixin):
         退出进程时断开语音不算(那时要留着记录)。"""
         if not getattr(self, 'exit', False):
             self.remember_voice_channel(new_channel)
+            if new_channel is not None:
+                self.forget_auto_left()  # 又进语音了(有人 /play、跟随、自动回来):不再等人回来
         if new_channel is None and old_channel is not None and time.time() >= self._leaving_until:
-            # 被人从语音里踢出去了:暂停,别在没人听的情况下继续"播"
+            # 语音断线了,或者被人踢出去了:暂停,别在没人听的情况下继续"播"。
+            # 这时还分不清是哪一种,先当断线,过一会儿再看(_check_voice_lost)
             if not self.is_pause and len(self.playlist) > 0:
                 self.log.info("bot: disconnected from voice, pausing playback")
-                self.pause()
+                self.pause('voice')
+            if self.is_pause and self.pause_reason is not None:
+                self._schedule_voice_check()
+        elif new_channel is not None and self.is_pause and self.pause_reason == 'voice':
+            self.log.info("bot: voice connection is back, resuming playback")
+            self.resume()
         self._humans_in_channel = self.get_user_count_in_channel()
         self.schedule_follow_check()
+
+    def _schedule_voice_check(self):
+        timers = getattr(self, 'timers', None) or default_timers()
+        timers.schedule((self.guild_id or id(self), 'voice'), VOICE_CHECK_SECONDS,
+                        (self.guild_id, 'evt'), self._check_voice_lost)
+
+    def _check_voice_lost(self):
+        """离开语音后隔一会儿看一次:discord.py 还在重连就接着等;不重连了就是被踢出去的
+        (或者连不回来了),之后再进频道也不自己继续放,等人点。"""
+        if getattr(self, 'exit', False) or self.link.my_channel_id is not None or self.pause_reason is None:
+            return
+        if self.link.voice_reconnecting:
+            self._schedule_voice_check()
+            return
+        self.pause_reason = None
+        self.log.info("bot: not reconnecting to voice, playback stays paused")
 
     # =======================
     #         Commands
@@ -381,7 +421,7 @@ class DJBot(PlayerMixin, ChannelMixin):
             self.send_msg(tr('bad_command', command=ctx.command), ctx)
             return
         spec = entry['spec']
-        user = ctx.name
+        user = discord_users.Requester(ctx.name, ctx.actor)
         self.log.info(f'bot: received /{entry["name"]} "{ctx.argument}" from {user} ({ctx.actor})')
 
         # 预检查之外再查一遍权限:管理员 / bot 主人命令的 handler 自己不检查,不能只靠预检查
@@ -390,6 +430,7 @@ class DJBot(PlayerMixin, ChannelMixin):
             self.send_msg(refusal, ctx)
             return
         self._refresh_discord_link(ctx)
+        discord_users.remember(ctx.actor, ctx.name, ctx.avatar, from_gateway=True)
 
         # 点歌类命令:bot 不在语音里就先进发命令的人所在的频道
         if spec.joins_voice and self.link.my_channel_id is None and ctx.voice_channel_id is not None:
@@ -484,7 +525,8 @@ class DJBot(PlayerMixin, ChannelMixin):
 
         if humans > self._humans_in_channel and humans == 1:
             if var.config.get("bot", "when_nobody_in_channel") == "pause_resume":
-                self.resume()
+                if self.is_pause and self.pause_reason is not None:
+                    self.resume()
             elif var.config.get("bot", "when_nobody_in_channel") == "pause" and self.is_pause:
                 self.send_channel_msg(tr("auto_paused"))
         elif humans == 0 and self.link.my_channel_id is not None and len(self.playlist) != 0:
@@ -495,9 +537,11 @@ class DJBot(PlayerMixin, ChannelMixin):
             elif var.config.get("bot", "when_nobody_in_channel") == "stop":
                 self.log.info('bot: No user in my channel. Stop music now.')
                 self.clear()
-            else:
+            elif not self.is_pause:
                 self.log.info('bot: No user in my channel. Pause music now.')
-                self.pause()
+                # "pause" 模式要有人自己点继续,和手动暂停一样
+                resumes = var.config.get("bot", "when_nobody_in_channel") == "pause_resume"
+                self.pause('empty' if resumes else None)
 
         self._humans_in_channel = humans
 
@@ -507,3 +551,4 @@ class DJBot(PlayerMixin, ChannelMixin):
             return
         self._leaving_until = time.time() + 15
         self.link.leave_voice()
+        same_song.ended()

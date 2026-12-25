@@ -1,138 +1,222 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
-import NowPlaying from './components/NowPlaying.vue'
-import QueueList from './components/QueueList.vue'
-import SearchPage from './components/SearchPage.vue'
-import StatsPage from './components/StatsPage.vue'
-import LibraryPage from './components/LibraryPage.vue'
-import PlaylistsPage from './components/PlaylistsPage.vue'
-import UserChip from './components/UserChip.vue'
-import CachePage from './components/CachePage.vue'
-import SettingsPage from './components/SettingsPage.vue'
-import GuildSwitcher from './components/GuildSwitcher.vue'
-import ActivityMini from './components/ActivityMini.vue'
+// 外壳:左边正在放的歌,顶上(手机在底部)的页签,中间是当前这一页。网页和 Discord Activity 是同一个。
+import {
+  computed, defineAsyncComponent, markRaw, nextTick, onMounted, provide, ref, shallowReactive, watch, type Component,
+} from 'vue'
+import AppMenu from './components/AppMenu.vue'
+import LyricsPage from './components/LyricsPage.vue'
+import MiniPlayer from './components/MiniPlayer.vue'
+import PlayerSide from './components/PlayerSide.vue'
+import SchedulePage from './components/SchedulePage.vue'
+import SongNotices from './components/SongNotices.vue'
+import ViewLoadError, { RETRY_VIEW } from './components/ViewLoadError.vue'
+import WhoAsked from './components/WhoAsked.vue'
 import { embedded } from './activity'
+import { useAccount } from './composables/useAccount'
 import { useGuilds } from './composables/useGuilds'
-import { LOCALES, locale, t } from './i18n'
+import { useMe } from './composables/useMe'
+import { openMenu, type MenuItem } from './composables/useMenu'
+import { settingsTab } from './composables/useSettingsTab'
+import { useStatus } from './composables/useStatus'
+import { useTheme } from './composables/useTheme'
+import { toastOn, toastText } from './composables/useToast'
+import { locale, t } from './i18n'
 import type { Key } from './i18n/en'
+import { useMotion } from './motion/useMotion'
 
-type Theme = 'light' | 'dark' | 'auto'
-const theme = ref<Theme>('auto')
-const THEME_KEY: Record<Theme, Key> = { auto: 'theme.auto', light: 'theme.light', dark: 'theme.dark' }
-
-type View = 'home' | 'search' | 'library' | 'lists' | 'stats' | 'cache' | 'settings'
-const VIEWS: View[] = ['home', 'search', 'library', 'lists', 'stats', 'cache', 'settings']
-const VIEW_LABEL: Record<View, Key> = {
-  home: 'nav.home', search: 'nav.search', library: 'nav.library', lists: 'nav.lists', stats: 'nav.stats', cache: 'nav.cache', settings: 'nav.settings',
+// 播放队列之外的页面按需加载
+const loaders = {
+  search: () => import('./components/SearchPage.vue'),
+  library: () => import('./components/LibraryPage.vue'),
+  lists: () => import('./components/PlaylistsPage.vue'),
+  stats: () => import('./components/StatsPage.vue'),
+  cache: () => import('./components/CachePage.vue'),
+  logs: () => import('./components/LogsPage.vue'),
+  settings: () => import('./components/SettingsPage.vue'),
 }
-const view = ref<View>('home')
-const { noAccess } = useGuilds()
+type LazyView = keyof typeof loaders
+type View = 'now' | LazyView
+const LABEL: Record<View, Key> = {
+  now: 'nav.now', search: 'nav.search', library: 'nav.library', lists: 'nav.lists', stats: 'nav.stats',
+  cache: 'nav.cache', logs: 'nav.logs', settings: 'nav.settings',
+}
+const TABS: { view: View; icon: string }[] = [
+  { view: 'now', icon: 'list-ul' }, { view: 'search', icon: 'magnifying-glass' },
+  { view: 'library', icon: 'music' }, { view: 'lists', icon: 'compact-disc' },
+]
 
-function applyTheme(t: Theme) {
-  theme.value = t
-  const root = document.documentElement
-  if (t === 'auto') {
-    root.removeAttribute('data-theme')
-    localStorage.removeItem('theme')
-  } else {
-    root.setAttribute('data-theme', t)
-    localStorage.setItem('theme', t)
+// 页面代码加载失败(断网、刚重新部署旧文件没了):先悄悄重试一次,还不行就显示
+// ViewLoadError,它的"重试"会重建这个组件,让浏览器再请求一次
+function lazyView(name: LazyView): Component {
+  return defineAsyncComponent({
+    loader: loaders[name],
+    errorComponent: ViewLoadError,
+    onError(_err, retry, fail, attempts) {
+      if (attempts <= 1) setTimeout(retry, 1000)
+      else fail()
+    },
+  })
+}
+const pages = shallowReactive({} as Record<LazyView, Component>)
+for (const name of Object.keys(loaders) as LazyView[]) pages[name] = lazyView(name)
+// 空闲时把其它页面的代码先取好并直接换上:切过去那一刻内容就在,换页动画不会翻进来一张空页
+function prefetchPages() {
+  const run = () => {
+    for (const name of Object.keys(loaders) as LazyView[]) {
+      loaders[name]().then((m) => { if (view.value !== name) pages[name] = markRaw(m.default) }, () => { /* 切过去时会再试 */ })
+    }
   }
+  if ('requestIdleCallback' in window) window.requestIdleCallback(run, { timeout: 4000 })
+  else setTimeout(run, 1500)
 }
+onMounted(prefetchPages)
 
-function cycleTheme() {
-  const order: Theme[] = ['auto', 'light', 'dark']
-  applyTheme(order[(order.indexOf(theme.value) + 1) % order.length]!)
+const { status, error } = useStatus()
+const { me } = useMe()
+const { guilds, currentGuild, noAccess, selectGuild } = useGuilds()
+const { scheme, toggleTheme } = useTheme()
+const { signedIn, loginHref } = useAccount()
+const current = computed(() => status.value?.current ?? null)
+
+// ---- 现在是哪一页 ----
+const view = ref<View>('now')
+const mainEl = ref<HTMLElement | null>(null)
+/** 点的那个控件会跟着旧页面消失时用:焦点先放到新页面开头,别掉回 body。tabindex 只临时加 */
+function focusMain() {
+  const el = mainEl.value
+  if (!el) return
+  el.tabIndex = -1
+  el.addEventListener('blur', () => el.removeAttribute('tabindex'), { once: true })
+  el.focus({ preventScroll: true })
 }
-
-// Activity 被缩成画中画小窗:只显示一条迷你播放器
-const pip = embedded ? window.matchMedia('(max-height: 300px)') : null
-const compact = ref(!!pip?.matches)
-function onPip(e: MediaQueryListEvent) { compact.value = e.matches }
-
-onMounted(() => {
-  const saved = localStorage.getItem('theme')
-  if (saved === 'light' || saved === 'dark') applyTheme(saved)
-  pip?.addEventListener('change', onPip)
+async function go(next: View) {
+  view.value = next
+  await nextTick()
+  const on = document.activeElement
+  if (!on || on === document.body) focusMain()
+}
+provide(RETRY_VIEW, () => {
+  if (view.value === 'now') return
+  focusMain()
+  pages[view.value] = lazyView(view.value)
 })
-onBeforeUnmount(() => pip?.removeEventListener('change', onPip))
+
+// 缓存、日志只给能用的人(后端同一个判断)
+const moreViews = computed<{ view: View; icon: string }[]>(() => [
+  { view: 'stats', icon: 'chart-simple' },
+  ...(me.value?.can_manage_cache ? [{ view: 'cache' as const, icon: 'floppy-disk' }] : []),
+  ...(me.value?.can_view_logs ? [{ view: 'logs' as const, icon: 'file-lines' }] : []),
+  { view: 'settings', icon: 'gear' },
+])
+const inTabs = computed(() => TABS.some((x) => x.view === view.value))
+watch(moreViews, (list) => {
+  if (!inTabs.value && !list.some((x) => x.view === view.value)) view.value = 'now'
+})
+
+const guildItems = (): MenuItem[] => guilds.value.map((g) => ({
+  label: g.name, checked: g.id === currentGuild.value?.id, run: () => selectGuild(g.id),
+}))
+// Activity 里服务器固定是打开它的那个
+const manyGuilds = computed(() => !embedded && guilds.value.length > 1)
+const phone = matchMedia('(max-width: 719px)')
+function openMore(e: MouseEvent) {
+  openMenu(e, [
+    ...moreViews.value.map((x): MenuItem => ({ label: t(LABEL[x.view]), icon: x.icon, run: () => { void go(x.view) } })),
+    // 宽屏时顶上有单独的按钮
+    ...(manyGuilds.value && phone.matches ? [{ label: t('guild.switch'), icon: 'server', run: guildItems }] : []),
+    {
+      label: t(scheme.value === 'dark' ? 'theme.toLight' : 'theme.toDark'),
+      icon: scheme.value === 'dark' ? 'sun' : 'moon',
+      run: toggleTheme,
+    },
+  ])
+}
+function openAccount() {
+  settingsTab.value = 'me'
+  void go('settings')
+}
+
+// ---- 歌词:在播放队列那一页里打开 ----
+const lyricsOpen = ref(false)
+const hasLyrics = computed(() => !!current.value?.lyrics && current.value.lyrics !== 'off')
+const showLyrics = computed(() => view.value === 'now' && lyricsOpen.value && hasLyrics.value)
+function toggleLyrics() {
+  lyricsOpen.value = !showLyrics.value
+  if (lyricsOpen.value) void go('now')
+}
+
+const appEl = ref<HTMLElement | null>(null)
+/** 中间那一块的 key:换了就是换页 */
+const page = computed(() => (showLyrics.value ? 'lyrics' : view.value))
+useMotion(appEl, () => page.value)
+
+watch([view, locale], () => {
+  document.title = `${t(LABEL[view.value])} · DJ Bot`
+}, { immediate: true })
 </script>
 
 <template>
-  <ActivityMini v-if="compact" class="h-full" />
-  <div v-else class="flex min-h-full flex-col">
-    <header
-      class="sticky top-0 z-10 border-b backdrop-blur"
-      :style="{ borderColor: 'var(--c-border)', background: 'color-mix(in srgb, var(--c-bg) 85%, transparent)' }"
-    >
-      <div class="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3">
-        <div class="flex min-w-0 items-center gap-2">
-          <span
-            class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
-            :style="{ background: 'var(--c-accent)', color: 'var(--c-on-accent)' }"
-          >
-            <Icon icon="music" class="text-sm" aria-hidden="true" />
-          </span>
-          <span class="hidden text-base font-semibold tracking-tight sm:inline">DJ Bot</span>
-          <!-- Activity 里服务器固定是打开它的那个 -->
-          <GuildSwitcher v-if="!embedded" />
-        </div>
-        <!-- 窄屏时导航换到第二行并可横向滚动 -->
-        <nav
-          class="order-last flex w-full gap-1 overflow-x-auto rounded-full p-1 md:order-none md:w-auto"
-          :style="{ background: 'var(--c-surface-2)' }"
-        >
-          <button
-            v-for="v in VIEWS"
-            :key="v"
-            class="shrink-0 cursor-pointer rounded-full border-0 px-3.5 py-1.5 text-xs font-medium whitespace-nowrap"
-            :style="view === v
-              ? { background: 'var(--c-surface)', color: 'var(--c-text)', boxShadow: 'var(--shadow-1)' }
-              : { background: 'transparent', color: 'var(--c-text-muted)' }"
-            @click="view = v"
-          >{{ t(VIEW_LABEL[v]) }}</button>
-        </nav>
-        <div class="flex items-center gap-2">
-          <UserChip />
-          <select
-            v-model="locale"
-            class="h-9 cursor-pointer rounded-full border-0 px-2.5 text-xs outline-none"
-            :style="{ background: 'var(--c-surface-2)', color: 'var(--c-text)' }"
-            :title="t('lang.title')"
-            :aria-label="t('lang.title')"
-          >
-            <option v-for="l in LOCALES" :key="l.code" :value="l.code">{{ l.label }}</option>
-          </select>
-          <button
-            class="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border-0 text-sm"
-            :style="{ background: 'var(--c-surface-2)', color: 'var(--c-text)' }"
-            :aria-label="t('theme.title', { mode: t(THEME_KEY[theme]) })"
-            :title="t('theme.title', { mode: t(THEME_KEY[theme]) })"
-            @click="cycleTheme"
-          >
-            <Icon :icon="theme === 'light' ? 'sun' : theme === 'dark' ? 'moon' : 'circle-half-stroke'" />
-          </button>
-        </div>
+  <div ref="appEl" class="app" :class="{ 'on-now': view === 'now', idle: !current }">
+    <MiniPlayer />
+    <PlayerSide v-if="current" :current="current" :lyrics-open="showLyrics" @lyrics="toggleLyrics" />
+    <header class="head">
+      <nav class="tabs" :aria-label="t('nav.pages')">
+        <button
+          v-for="x in TABS"
+          :key="x.view"
+          type="button"
+          :aria-current="view === x.view ? 'page' : undefined"
+          @click="go(x.view)"
+        ><Icon class="ic" :icon="x.icon" /><span>{{ t(LABEL[x.view]) }}</span></button>
+        <button type="button" :aria-current="inTabs ? undefined : 'page'" aria-haspopup="menu" @click="openMore">
+          <Icon class="ic" icon="bars" /><span>{{ t('nav.more') }}</span>
+        </button>
+      </nav>
+      <div class="head-end">
+        <span v-if="status?.voice_channel" class="ch">{{ status.voice_channel.name }}</span>
+        <button
+          v-if="manyGuilds && currentGuild"
+          type="button"
+          class="head-btn"
+          :title="t('guild.switch')"
+          :aria-label="`${t('guild.switch')}: ${currentGuild.name}`"
+          aria-haspopup="menu"
+          @click="openMenu($event, guildItems(), t('guild.switch'))"
+        ><span>{{ currentGuild.name }}</span><Icon icon="angle-down" /></button>
+        <button v-if="signedIn" type="button" class="head-btn" :title="t('me.title')" @click="openAccount">
+          <WhoAsked :name="me!.display_name" :avatar="me!.discord_avatar" />
+        </button>
+        <a v-else-if="loginHref" class="btn" :href="loginHref">{{ t('me.loginDiscord') }}</a>
       </div>
     </header>
-
-    <main class="flex-1">
-      <div v-if="noAccess" class="mx-auto mt-6 w-full max-w-3xl px-4">
-        <div class="rounded-2xl p-5" :style="{ background: 'var(--c-surface)', boxShadow: 'var(--shadow-1)' }">
-          <p class="font-medium"><Icon icon="lock" class="mr-2" :style="{ color: 'var(--c-text-muted)' }" />{{ t('guild.noAccessTitle') }}</p>
-          <p class="mt-1 text-sm" :style="{ color: 'var(--c-text-muted)' }">{{ t('guild.noAccessHint') }}</p>
-        </div>
+    <div class="alerts">
+      <div v-if="error" class="alert">
+        <Icon icon="triangle-exclamation" />
+        <div>{{ t('np.unreachable') }}</div>
       </div>
-      <template v-if="view === 'home'">
-        <NowPlaying />
-        <QueueList />
+      <div v-if="noAccess" class="alert">
+        <Icon icon="lock" />
+        <div>
+          <p><b>{{ t('guild.noAccessTitle') }}</b></p>
+          <p class="hint">{{ t('guild.noAccessHint') }}</p>
+        </div>
+        <a v-if="loginHref" class="btn btn-main" :href="loginHref">{{ t('me.loginDiscord') }}</a>
+      </div>
+      <div v-else-if="view === 'now' && status && !status.voice_channel" class="alert">
+        <Icon icon="volume-xmark" />
+        <div>{{ t('np.notInVoice') }}</div>
+      </div>
+      <SongNotices />
+    </div>
+    <main :key="page" ref="mainEl" class="main">
+      <template v-if="view === 'now'">
+        <LyricsPage v-if="showLyrics" :current="current!" @close="lyricsOpen = false" />
+        <SchedulePage v-else-if="!noAccess" @search="go('search')" />
       </template>
-      <SearchPage v-else-if="view === 'search'" />
-      <LibraryPage v-else-if="view === 'library'" />
-      <PlaylistsPage v-else-if="view === 'lists'" />
-      <CachePage v-else-if="view === 'cache'" />
-      <SettingsPage v-else-if="view === 'settings'" />
-      <StatsPage v-else />
+      <component :is="pages[view]" v-else />
     </main>
   </div>
+  <AppMenu />
+  <!-- 读屏由 toast() 里的 announce() 念 -->
+  <div class="toast" :class="{ on: toastOn }" aria-hidden="true">{{ toastText }}</div>
 </template>

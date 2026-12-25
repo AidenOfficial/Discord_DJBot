@@ -2,29 +2,32 @@
 
 import logging
 
-from flask import Blueprint, abort, jsonify, request
+from flask import Blueprint, abort, jsonify
 
 from bot import cache_store
+from util import for_log as _for_log
+from web_security import json_body as _payload
 from web_users import current_user_name
 
 log = logging.getLogger("bot")
 
 
-def _payload():
-    return request.get_json(silent=True) or request.form or {}
-
-
 def _item_id():
     item_id = str(_payload().get('id') or '')
-    if not cache_store.HEX_ID_RE.match(item_id):
+    if not cache_store.HEX_ID_RE.fullmatch(item_id):
         abort(400)
     return item_id
 
 
-def _owner_only():
-    """缓存是所有服务器共用的:多服务器时只有 bot 主人能看、能改(单服务器旧模式照旧)。"""
+def can_manage():
+    """缓存是所有服务器共用的:多服务器时只有 bot 主人能看、能改(单服务器旧模式照旧)。
+    /api/me 的 can_manage_cache 也用它:前端据此决定显不显示缓存页。"""
     import web_context
-    if web_context.hub() is not None and not web_context.is_owner():
+    return web_context.hub() is None or web_context.is_owner()
+
+
+def _owner_only():
+    if not can_manage():
         abort(403)
 
 
@@ -45,7 +48,8 @@ def create_blueprint(requires_auth):
         item_id = _item_id()
         pinned = bool(_payload().get('pinned', True))
         cache_store.set_pinned(item_id, pinned)
-        log.info("web: %s %s cache item %s", current_user_name(), 'pinned' if pinned else 'unpinned', item_id)
+        log.info("web: %s %s cache item %s", current_user_name(), 'pinned' if pinned else 'unpinned',
+                 _for_log(item_id))
         return jsonify({'id': item_id, 'pinned': pinned})
 
     @api.route('/delete', methods=['POST'])
@@ -79,7 +83,8 @@ def create_blueprint(requires_auth):
         else:
             abort(400)
         after = cache_store.summary()['total_bytes']
-        log.info("web: %s ran cache cleanup (%s), freed %d bytes", current_user_name(), mode, before - after)
+        log.info("web: %s ran cache cleanup (%s), freed %d bytes", current_user_name(), _for_log(mode),
+                 before - after)
         return jsonify({'freed': max(0, before - after)})
 
     @api.route('/save', methods=['POST'])
@@ -88,9 +93,10 @@ def create_blueprint(requires_auth):
         _owner_only()
         item_id = _item_id()
         try:
-            rel = cache_store.save_to_library(item_id)
+            import web_context
+            rel = cache_store.save_to_library(item_id, guild_id=web_context.guild_id(), user=current_user_name())
         except OSError as e:
-            log.warning("web: could not save %s to library: %s", item_id, e)
+            log.warning("web: could not save %s to library: %s", _for_log(item_id), e)
             return jsonify({'error': 'io'}), 500
         if rel is None:
             return jsonify({'error': 'incomplete'}), 409

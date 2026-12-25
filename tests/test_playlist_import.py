@@ -26,6 +26,28 @@ class DetectTest(unittest.TestCase):
                     'https://music.163.com/#/song?id=1', 'https://open.spotify.com/track/1', 'https://evil.com/?list=1'):
             self.assertIsNone(pi.detect_source(bad), bad)
 
+    def test_netease_playlist_id_forms(self):
+        cases = {
+            'https://music.163.com/#/playlist?id=79177352': '79177352',
+            'https://music.163.com/playlist?id=79177352&userid=9': '79177352',
+            'https://y.music.163.com/m/playlist?id=5&x=1': '5',
+            'https://music.163.com/#/playlist?userid=9&id=8': None,  # 中间有数字,和以前一样不认
+            'https://music.163.com/playlist?id=abc&id=5': '5',
+            'https://music.163.com/playlist/123': '123',
+            'https://music.163.com/#/song?id=1': None,
+        }
+        for url, want in cases.items():
+            self.assertEqual(pi._netease_playlist_id(url), want, url)
+
+    def test_worst_case_inputs_finish_fast(self):
+        # 以前的写法在一长串 playlist / 空格上是平方级的;上限给得很宽,慢机器也不会误报
+        url = 'https://music.163.com/' + 'playlist' * 100_000
+        start = time.perf_counter()
+        self.assertIsNone(pi._netease_playlist_id(url))
+        self.assertIsNone(pi.detect_source(url))
+        self.assertEqual(pi.core_title('a' + ' ' * 50_000 + 'b'), pi.core_title('a b'))
+        self.assertLess(time.perf_counter() - start, 2.0)
+
 
 class NeteaseTest(unittest.TestCase):
     def test_lists_all_tracks_not_just_first_ten(self):
@@ -61,6 +83,13 @@ class MatchTest(unittest.TestCase):
                  self.cand('アイドル', 'YOASOBI - Topic', 214, 'topic')]
         self.assertTrue(pi.match_on_youtube(self.TRACK, search=lambda q: cands).endswith('v=topic'))
 
+    def test_find_gives_the_chosen_videos_own_title_and_length(self):
+        cands = [self.cand('YOASOBI - アイドル (Lyrics)', 'lyric chan', 213, 'lyr'),
+                 self.cand('アイドル', 'YOASOBI - Topic', 214.0, 'topic')]
+        self.assertEqual({'url': 'https://www.youtube.com/watch?v=topic', 'title': 'アイドル', 'duration': 214},
+                         pi.find_on_youtube(self.TRACK, search=lambda q: cands))
+        self.assertIsNone(pi.find_on_youtube(self.TRACK, search=lambda q: []))
+
     def test_wrong_length_rejected(self):
         cands = [self.cand('YOASOBI アイドル 1 hour', 'x', 3600, 'loop')]
         self.assertIsNone(pi.match_on_youtube(self.TRACK, search=lambda q: cands))
@@ -77,6 +106,26 @@ class MatchTest(unittest.TestCase):
         track = {'title': 'Free Your Mind [Extended]', 'artist': 'Prospa/Cloonee/Sybil', 'duration': 201}
         self.assertTrue(pi.match_on_youtube(track, search=search).endswith('v=ok'))
         self.assertEqual(queries, ['Prospa Cloonee Sybil Free Your Mind', 'prospa Free Your Mind'])
+
+    def test_results_without_length_are_never_picked(self):
+        # 直播 / 待首播 / Shorts 在平铺搜索结果里没有时长:有原曲时长时也不能拿它凑数
+        for missing in (None, 0):
+            self.assertIsNone(pi.score_candidate(self.TRACK, self.cand('YOASOBI「アイドル」 Official Music Video',
+                                                                       'YOASOBI', missing)))
+        cands = [self.cand('YOASOBI - アイドル LIVE', 'YOASOBI', None, 'live'),
+                 self.cand('アイドル', 'YOASOBI - Topic', 214, 'topic')]
+        self.assertTrue(pi.match_on_youtube(self.TRACK, search=lambda q: cands).endswith('v=topic'))
+        self.assertIsNone(pi.match_on_youtube(self.TRACK, search=lambda q: cands[:1]))
+
+    def test_without_a_reference_length_only_song_length_results(self):
+        # Auto Autopilot 不看 Claude 说的时长(duration 0):实测配上过没有时长的 "Intro Tycho Video’s"
+        intro = {'title': 'Intro', 'artist': 'Tycho', 'duration': 0}
+        self.assertIsNone(pi.find_on_youtube(intro, search=lambda q: [self.cand('Intro Tycho Video’s', 'x', None)]))
+        self.assertIsNone(pi.score_candidate(intro, self.cand('Tycho - Intro #shorts', 'Tycho', 40)))
+        self.assertIsNone(pi.score_candidate(intro, self.cand('Tycho - Intro (1 hour)', 'Tycho', 3600)))
+        walk = {'title': 'A Walk', 'artist': 'Tycho', 'duration': 0}
+        self.assertEqual({'url': 'https://www.youtube.com/watch?v=walk', 'title': 'Tycho - A Walk', 'duration': 317},
+                         pi.find_on_youtube(walk, search=lambda q: [self.cand('Tycho - A Walk', 'Tycho', 317, 'walk')]))
 
     def test_vetoes_seen_in_real_imports(self):
         # 同名的别人的歌,时长差很多

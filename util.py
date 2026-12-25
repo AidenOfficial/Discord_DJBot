@@ -17,6 +17,8 @@ import subprocess as sp
 import logging
 import requests
 
+from constants import tr_cli as tr
+
 log = logging.getLogger("bot")
 
 
@@ -31,6 +33,26 @@ def solve_filepath(path):
     else:
         mydir = os.path.dirname(os.path.realpath(__file__))
         return mydir + '/' + path
+
+
+# 控制字符(换行之外)、DEL、NEL、行分隔符、段分隔符:都换成空格
+_LOG_BREAKS = {code: ' ' for code in [*range(0x20), 0x7f, 0x85, 0x2028, 0x2029] if code != 0x0a}
+
+
+def for_log(value):
+    """写进日志的外部值:换行和其他控制字符都换成空格,防止伪造日志行。
+    最后一步必须是字面的 .replace('\\n', ...):CodeQL 的 py/log-injection 只认这种写法。"""
+    return str(value).translate(_LOG_BREAKS).replace('\n', ' ')
+
+
+def path_inside(base, name):
+    """base 目录下名为 name 的路径;规整后跑出 base(../、绝对路径等)就返回 None。
+    name 来自请求或数据库时,拼路径一律走这里,不要直接 os.path.join。"""
+    base = os.path.normpath(os.path.abspath(base))
+    full = os.path.normpath(os.path.join(base, name))
+    if not full.startswith(base.rstrip(os.sep) + os.sep):
+        return None
+    return full
 
 
 def get_recursive_file_list_sorted(path):
@@ -73,16 +95,16 @@ def upgrade_extractors():
                      capture_output=True, text=True, timeout=600)
     except (OSError, sp.TimeoutExpired) as e:
         log.error(f"update: pip failed to run: {e}")
-        return f"Update failed: {html.escape(str(e))}"
+        return tr('update_failed', error=html.escape(str(e)))
     if out.returncode != 0:
         log.error(f"update: pip exited with {out.returncode}:\n{out.stderr[-2000:]}")
-        return f"Update failed (pip exit code {out.returncode}), see the log for details."
+        return tr('update_failed_log', code=out.returncode)
     log.debug(out.stdout)
     installed = [line.split('Successfully installed', 1)[1].strip()
                  for line in out.stdout.splitlines() if 'Successfully installed' in line]
     if installed:
-        return f"Updated: {html.escape(installed[-1])}<br/>Restart the bot to use the new version."
-    return f"{' / '.join(EXTRACTOR_PACKAGES)} already up to date."
+        return tr('update_done', packages=html.escape(installed[-1]))
+    return tr('update_current', packages=' / '.join(EXTRACTOR_PACKAGES))
 
 
 def get_url_from_input(string):
@@ -313,19 +335,6 @@ def format_time(seconds):
     return f"{hours:d}:{minutes:02d}:{seconds:02d}"
 
 
-def parse_file_size(human):
-    units = {"B": 1, "KB": 1024, "MB": 1024 * 1024, "GB": 1024 * 1024 * 1024, "TB": 1024 * 1024 * 1024 * 1024,
-             "K": 1024, "M": 1024 * 1024, "G": 1024 * 1024 * 1024, "T": 1024 * 1024 * 1024 * 1024}
-    match = re.search(r"(\d+(?:\.\d*)?)\s*([A-Za-z]+)", human, flags=re.IGNORECASE)
-    if match:
-        num = float(match[1])
-        unit = match[2].upper()
-        if unit in units:
-            return int(num * units[unit])
-
-    raise ValueError("Invalid file size given.")
-
-
 def get_salted_password_hash(password):
     salt = os.urandom(10)
     hashed = hashlib.pbkdf2_hmac('sha1', password.encode("utf-8"), salt, 100000)
@@ -430,6 +439,11 @@ OBSOLETE_CONFIG = {
     ('bot', 'pip3_path'),          # !update 改用当前解释器的 pip
     ('commands', 'url_ban_list'),        # 并入 /banlist(本服务器)和 /globalbanlist
     ('commands', 'url_whitelist_list'),  # 并入 /globalbanlist
+    # 网页上传已删除
+    ('webinterface', 'upload_enabled'),
+    ('webinterface', 'max_upload_file_size'),
+    ('webinterface', 'upload_extract_audio'),
+    ('webinterface', 'uploaders'),
 }
 
 

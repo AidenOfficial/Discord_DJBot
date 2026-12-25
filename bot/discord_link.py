@@ -32,13 +32,16 @@ import threading
 import time
 from dataclasses import dataclass, field
 from io import BytesIO
-from typing import Any, Callable, Dict, List, Literal, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 import audioop  # Python 3.13+ 由 audioop-lts 提供
 
 import discord
 from discord import app_commands
 
+from constants import tr_cli as tr
+
+from . import discord_users
 from .discord_format import html_to_markdown, split_message
 
 log = logging.getLogger("bot")
@@ -76,6 +79,7 @@ class User:
     channel_id: Optional[int]
     user_id: int = 0
     username: str = ''
+    avatar: str = ''                # 账号头像的 hash,没设是 ''
     bot: bool = False
     self_mute: bool = False
     self_deaf: bool = False
@@ -96,6 +100,7 @@ class CommandContext:
     channel_id: Optional[int] = None        # 发命令的文字频道
     voice_channel_id: Optional[int] = None  # 发命令的人当时所在的语音频道
     guild_id: Optional[int] = None
+    avatar: Optional[str] = None    # 账号头像的 hash('' = 没设,None = 不知道)
     role_ids: Tuple[int, ...] = ()
     is_admin: bool = False
     #: bot 主人([bot] admin 里的用户 ID);服务器管理员只是 is_admin,不是主人
@@ -311,8 +316,8 @@ def default_entry_point():
     """开了 Activity、Discord 上又还没有入口命令时登记的那条(在 Developer Portal 里也能改)。"""
     return {
         'name': 'launch',
-        'description': 'Open the DJ Bot control panel',
-        'description_localizations': {'zh-CN': '打开 DJ Bot 控制面板', 'ja': 'DJ Bot のコントロールパネルを開く'},
+        'description': 'Open the panel and pick some music',
+        'description_localizations': {'zh-CN': '打开控制面板，点几首歌', 'ja': 'コントロールパネルを開いて曲を入れる'},
         'type': ENTRY_POINT_TYPE,
         'handler': ENTRY_POINT_HANDLER_DISCORD,
         'integration_types': [0],   # 装在服务器里
@@ -343,10 +348,6 @@ def _desc(text_by_locale, default_locale='en'):
 #   共享连接:一个进程一个
 # =========================================================================
 
-#: 交互来自还没准备好的服务器时的回复
-STARTING_REPLY = "The bot is still starting, try again in a moment."
-#: 没有 Hub 帮忙建会话时(测试 / 单独用连接层),没有会话的服务器里的交互;私信里的交互
-HOME_ONLY_REPLY = "This bot only works in its home server for now."
 #: 交互来自刚要建会话的服务器时,最多等它准备好多久(秒)
 SESSION_WAIT = 1.5
 
@@ -401,6 +402,7 @@ class DiscordClient:
         self._close_reason = ''
         self._synced = False
         self._panel_view: Any = None    # 持久按钮(on_ready 里建,View 要在事件循环里创建)
+        self._ended_view: Any = None    # 队列放完后面板上的按钮
 
         self._links: Dict[int, 'GuildLink'] = {}
         self._specs: List[Tuple[str, Any]] = []
@@ -417,6 +419,8 @@ class DiscordClient:
         self.on_session_needed: Optional[Callable[[int], Optional[str]]] = None
         #: bot 被拉进 / 移出服务器(在事件循环里调用,要马上返回)
         self.on_guild_joined: Optional[Callable[[int], None]] = None
+        #: 没有会话的服务器里有真人进了语音频道(Hub 据此唤醒"没人时自己走了"的会话);在事件循环里调用
+        self.on_voice_joined: Optional[Callable[[int], None]] = None
         self.on_guild_removed: Optional[Callable[[int], None]] = None
 
     # ---- 生命周期 ----------------------------------------------------------
@@ -671,6 +675,8 @@ class DiscordClient:
             # 持久按钮:custom_id 固定,bot 重启后旧面板上的按钮照样能用;所有服务器共用一个 View
             self._panel_view = _PanelView(self)
             self.client.add_view(self._panel_view)
+            self._ended_view = _PanelView(self, ended=True)
+            self.client.add_view(self._ended_view)
         log.info("discord: logged in as %s, serving %s", self.client.user, home.name if home else '-')
         self._ready.set()
 
@@ -758,18 +764,25 @@ class DiscordClient:
             return
         # 没有会话的服务器:别人进出语音不建会话;只有 bot 自己出现在语音里(重启前留下的状态等)才建
         me = self.client.user
-        if me is not None and member.id == me.id and getattr(after, 'channel', None) is not None:
+        joined = getattr(after, 'channel', None)
+        if me is not None and member.id == me.id and joined is not None:
             self._need_session(member.guild.id)
+        elif joined is not None and joined != getattr(before, 'channel', None)                 and not getattr(member, 'bot', False) and self.on_voice_joined is not None:
+            # 真人进了语音:要不要唤醒会话(之前没人时自己走了,现在回去)由 Hub 决定
+            try:
+                self.on_voice_joined(member.guild.id)
+            except Exception:
+                log.exception("discord: voice join hook failed for %s", member.guild.id)
 
     def _need_session(self, guild_id):
         hook = self.on_session_needed
         if hook is None:
-            return HOME_ONLY_REPLY
+            return tr('home_server_only')
         try:
             return hook(guild_id)
         except Exception:
             log.exception("discord: could not start a session for %s", guild_id)
-            return STARTING_REPLY
+            return tr('bot_starting')
 
     async def on_guild_join(self, guild):
         log.info("discord: joined server %s (%s)", guild.name, guild.id)
@@ -812,7 +825,7 @@ class DiscordClient:
     async def _refuse(self, interaction, text=None):
         if text is None:
             gid = interaction.guild_id
-            text = STARTING_REPLY if gid is not None and gid == self.home_guild_id else HOME_ONLY_REPLY
+            text = tr('bot_starting' if gid is not None and gid == self.home_guild_id else 'home_server_only')
         await interaction.response.send_message(text, ephemeral=True)
 
     async def _link_for(self, interaction):
@@ -821,7 +834,7 @@ class DiscordClient:
         已经答复过的返回 None。"""
         gid = interaction.guild_id
         if gid is None:
-            await self._refuse(interaction, HOME_ONLY_REPLY)
+            await self._refuse(interaction, tr('home_server_only'))
             return None
         loop = asyncio.get_running_loop()
         deadline = loop.time() + SESSION_WAIT
@@ -845,7 +858,7 @@ class DiscordClient:
             await asyncio.sleep(0.05)
         if link is not None:
             return link  # 会话还在读状态:GuildLink 自己回"还在启动"
-        await self._refuse(interaction, STARTING_REPLY)
+        await self._refuse(interaction, tr('bot_starting'))
         return None
 
     async def _invoke(self, spec, interaction, kwargs, ephemeral=None, silent=False):
@@ -862,9 +875,9 @@ class DiscordClient:
         log.error("discord: slash command error: %s", error, exc_info=error)
         try:
             if interaction.response.is_done():
-                await interaction.followup.send("Something went wrong.", ephemeral=True)
+                await interaction.followup.send(tr('command_failed'), ephemeral=True)
             else:
-                await interaction.response.send_message("Something went wrong.", ephemeral=True)
+                await interaction.response.send_message(tr('command_failed'), ephemeral=True)
         except Exception:
             pass
 
@@ -901,6 +914,10 @@ class DiscordClient:
         for opt in spec.options:
             if opt.autocomplete:
                 command.autocomplete(opt.name)(self._make_autocomplete(opt))
+            if opt.choices:
+                app_commands.choices(**{opt.name: [
+                    app_commands.Choice(name=_desc(names, self.default_locale), value=value)
+                    for value, names in opt.choices]})(command)
         return command
 
     def _make_autocomplete(self, opt):
@@ -1137,10 +1154,16 @@ class GuildLink:
                         continue
                     users[uid] = User(
                         session=uid, user_id=uid, name=member.display_name, username=member.name,
-                        channel_id=vc.id, bot=member.bot,
+                        avatar=_avatar_hash(member), channel_id=vc.id, bot=member.bot,
                         self_mute=bool(state.self_mute), self_deaf=bool(state.self_deaf),
                         mute=bool(state.mute), deaf=bool(state.deaf))
+        old = self._users
         self._users = users  # 整体替换:其他线程读到的总是一份完整快照
+        people = [u for uid, u in users.items() if not u.bot and
+                  (uid not in old or (old[uid].name, old[uid].avatar) != (u.name, u.avatar))]
+        if people:
+            # 要写库,不能在事件循环里;也不排在语音事件那一队里,免得拖住跟随
+            self._dc.emit((self.guild_id, 'users'), discord_users.remember_voice, people)
 
     def _rebuild_channels(self):
         guild = self._guild()
@@ -1182,6 +1205,13 @@ class GuildLink:
     def my_channel_id(self):
         me = self.myself
         return me.channel_id if me is not None else None
+
+    @property
+    def voice_reconnecting(self):
+        """不在频道里,但 discord.py 还留着语音连接:它在断线重连(先退出频道,再进来)。
+        被踢出去的也会短暂这样:收到踢出的事件之后,它才异步地清掉连接。"""
+        guild = self._guild()
+        return self.my_channel_id is None and guild is not None and guild.voice_client is not None
 
     @property
     def channels(self):
@@ -1522,7 +1552,8 @@ class GuildLink:
             return False
 
     def panel_end(self, panel):
-        """播放结束:面板换成 panel 的内容并去掉按钮;panel 为 None 时只去掉按钮。"""
+        """播放结束:面板换成 panel 的内容,播放按钮换成放完后的那组(panel['ended'],
+        now_playing.build_ended);panel 为 None 时只去掉按钮。"""
         if self._closed.is_set():
             return False
         try:
@@ -1635,7 +1666,8 @@ class GuildLink:
             if panel is None:
                 await msg.edit(view=None)
             else:
-                self._panel_msg = await msg.edit(embed=self._panel_embed(panel), view=None)
+                view = self._dc._ended_view if panel.get('ended') else None
+                self._panel_msg = await msg.edit(embed=self._panel_embed(panel), view=view)
         except discord.NotFound:
             self._panel_msg = None
         except discord.HTTPException as e:
@@ -1649,7 +1681,7 @@ class GuildLink:
         resolved = resolver(action) if resolver is not None else None
         entry = self._dc._spec_by_key.get(resolved[0]) if resolved else None
         if entry is None:
-            await interaction.response.send_message(STARTING_REPLY, ephemeral=True)
+            await interaction.response.send_message(tr('bot_starting'), ephemeral=True)
             return
         await self._invoke(entry[1], interaction, resolved[1], silent=True)
 
@@ -1737,6 +1769,7 @@ class GuildLink:
             channel_id=interaction.channel_id,
             voice_channel_id=voice.channel.id if voice is not None and voice.channel is not None else None,
             guild_id=interaction.guild_id,
+            avatar=_avatar_hash(member),
             role_ids=role_ids,
             is_admin=bool(is_admin),
             is_owner=bool(is_owner),
@@ -1749,8 +1782,7 @@ class GuildLink:
         """ephemeral:覆盖命令自己的设置。silent:面板按钮,不发任何回复,只确认交互(面板自己会更新);
         被预检查拒绝时仍然只给本人看一句为什么。"""
         if interaction.guild_id is None or interaction.guild_id != self.guild_id:
-            await interaction.response.send_message(
-                HOME_ONLY_REPLY, ephemeral=True)
+            await interaction.response.send_message(tr('home_server_only'), ephemeral=True)
             return
         ctx = self._context(spec, interaction, kwargs, ephemeral=True if silent else ephemeral)
         ctx.silent = silent
@@ -1762,7 +1794,7 @@ class GuildLink:
             except Exception:
                 # 检查不了就拒绝(否则管理员命令 / 封禁会被绕过);命令本身在 bot 里还会再查一遍权限
                 log.exception("discord: precheck for /%s failed", spec.key)
-                refusal = "The bot is busy, please try again in a moment."
+                refusal = tr('bot_busy')
             if refusal:
                 await interaction.response.send_message(html_to_markdown(refusal)[:2000], ephemeral=True)
                 return
@@ -1775,11 +1807,16 @@ class GuildLink:
             self._last_command_channel = interaction.channel_id
         if self.on_command is None:
             if not silent:
-                await interaction.edit_original_response(content=STARTING_REPLY)
+                await interaction.edit_original_response(content=tr('bot_starting'))
             return
         self._emit(self.on_command, ctx)
         if silent and self.on_panel_pressed is not None:
             self.on_panel_pressed()
+
+
+def _avatar_hash(member):
+    # Member.avatar 是账号的头像;单独给某个服务器设的是 guild_avatar,不用
+    return getattr(getattr(member, 'avatar', None), 'key', None) or ''
 
 
 def _clip(text, limit):
@@ -1789,16 +1826,20 @@ def _clip(text, limit):
 
 #: 面板按钮:(动作, 图标)。custom_id 是 djbot:np:<动作>,重启后旧面板上的按钮照样能点
 PANEL_BUTTONS = (('toggle', '⏯️'), ('skip', '⏭️'), ('stop', '⏹️'), ('mode', '🔁'))
+#: 队列放完后面板上留的按钮:(动作, 文字)。Autopilot 是功能名,各语言都这么叫
+ENDED_BUTTONS = (('autopilot', 'Autopilot'),)
 
 
 class _PanelView(discord.ui.View):
-    """所有服务器共用一个:按钮回调按 interaction.guild_id 找到那个服务器的 GuildLink。"""
+    """所有服务器共用一个:按钮回调按 interaction.guild_id 找到那个服务器的 GuildLink。
+    ended:队列放完后的那一组(ENDED_BUTTONS)。"""
 
-    def __init__(self, client):
+    def __init__(self, client, ended=False):
         super().__init__(timeout=None)
-        for action, emoji in PANEL_BUTTONS:
-            button = discord.ui.Button(emoji=emoji, style=discord.ButtonStyle.secondary,
-                                       custom_id=f'djbot:np:{action}')
+        for action, face in (ENDED_BUTTONS if ended else PANEL_BUTTONS):
+            look = {'label': face, 'style': discord.ButtonStyle.primary} if ended else \
+                {'emoji': face, 'style': discord.ButtonStyle.secondary}
+            button = discord.ui.Button(custom_id=f'djbot:np:{action}', **look)
             button.callback = self._callback(client, action)
             self.add_item(button)
 
@@ -1818,6 +1859,4 @@ def _annotation(opt):
         return bool
     if opt.kind == 'user':
         return discord.User
-    if opt.kind == 'choice':
-        return Literal[tuple(opt.choices)]
     return str

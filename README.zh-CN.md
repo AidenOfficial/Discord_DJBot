@@ -49,7 +49,8 @@ Discord-DJBot 进入 Discord 服务器的语音频道，播放来自 YouTube、B
 - **边下边播：** 长视频缓冲约 30 秒音频后即开始播放，其余部分在后台继续下载。
 - **跳过非音乐片段：** 自动跳过 [SponsorBlock] 与 [BilibiliSponsorBlock] 社区标注的片段，如片头口播、赞助推广等。
 - 支持队列预下载、响度标准化（`loudnorm`）、平滑的音量调节以及立体声 Opus 输出。
-- 五种播放模式：顺序、循环、单曲循环、随机、自动（从曲库中随机选曲）。
+- 五种播放模式：顺序、循环、单曲循环、随机、Autopilot（从曲库中随机选曲）。
+- **Autopilot**（`/autopilot`，或队列放完后面板上的按钮）一步打开自动播放并开始放歌。**Auto Autopilot** 说一句想听的感觉（“下雨天的 city pop”），由 Claude 挑真实存在的歌，边放边续；有人点的歌永远排在前面。需要 `ANTHROPIC_API_KEY`。
 - 语音连接使用 Discord 强制要求的端到端加密（DAVE）。
 
 ### 斜杠命令
@@ -63,12 +64,14 @@ Discord-DJBot 进入 Discord 服务器的语音频道，播放来自 YouTube、B
 - Web 界面按分类显示服务器的语音频道和其中的成员，可以在里面移动 bot 或设置默认频道。
 - 跟随模式：频道没人时跟随最后离开的人，或始终跟随指定成员。AFK 频道和其他 bot 不计入。
 - 频道持续无人达到设定时长（默认 5 分钟）后自动暂停，有人回来时自动继续；bot 被人踢出语音时也会暂停。
+- 无人满 10 分钟（可调）后离开语音频道，队列保留；之后有人进语音频道，bot 会自动跟过去继续放。
+- 每个服务器可以选择使用所有服务器共用的整个曲库，或只看本服务器加过的歌。
 
 ### Web 界面
 
-- **Now Playing：** 高清专辑封面和正式歌名（去网易云 / iTunes / Deezer 匹配，对不上时用 Shazam 识别）、可拖动的播放进度、显示预计开始时间的准备面板。
-- **队列：** 支持拖拽排序，并可统一搜索 YouTube 与 Bilibili。
-- **曲库：** 支持浏览与分片上传，单文件默认上限 4 GB，可断点续传；视频文件只保留音轨。
+- **正在播放：** 高清专辑封面和正式歌名（去网易云 / iTunes / Deezer 匹配，对不上时用 Shazam 识别）、可拖动的播放进度、准备时的预计开始时间，还能回到上一首。
+- **队列：** 按时间表列出每首歌几点开始、是谁点的（显示 Discord 头像；自动播放挑的歌显示第一次点它的人），支持拖拽排序，并可统一搜索 YouTube 与 Bilibili。
+- **曲库：** 按歌手浏览本地音乐文件和已入库的歌，可搜索，也可按类型和标签筛选；每首歌显示本服务器里第一次是谁点的。
 - **缓存：** 显示存储占用与播放次数，常听的曲目可固定或转存至曲库。
 - **统计：** 最常播放的曲目、点歌最多的用户、最活跃的时段以及最常被跳过的曲目。
 - **Discord Activity：** 同一个面板可以在 Discord 的语音频道里直接打开（见 [Discord Activity](#discord-activity)）。
@@ -247,6 +250,7 @@ Web 界面也可以用 Discord 账号登录（OAuth2，scope 为 `identify guild
 | `/pause` / `/skip` / `/stop` / `/last` | 播放控制 |
 | `/queue` / `/np` / `/remove` / `/shuffle` / `/repeat` / `/clear` | 队列 |
 | `/mode` / `/volume` | 播放模式与音量 |
+| `/autopilot [vibe] [off]` | 打开 Autopilot；带一句 vibe 就是 Auto Autopilot；`off:True` 关掉 |
 | `/join` / `/leave` | 进入你所在的语音频道 / 停止并离开 |
 | `/bind` / `/mylist` / `/fav` | 个人歌单（绑定码在 Web 界面中生成） |
 | `/lyrics` / `/web` / `/help` / `/version` | 其他 |
@@ -331,7 +335,7 @@ npm run build   # 生产构建输出到 webui/dist
 
 ## 致谢
 
-本项目经由 [Mumble-DJBot](https://github.com/AidenOfficial/Mumble-DJBot) 基于 Azlux 及 @TerryGeng、@mertkutay 等贡献者开发的 [botamusique](https://github.com/azlux/botamusique)，并使用了 [discord.py](https://github.com/Rapptz/discord.py)、[yt-dlp]、[spotDL]、[SponsorBlock]、[BilibiliSponsorBlock] 与 [OpenCC](https://github.com/BYVoid/OpenCC)。
+本项目经由 [Mumble-DJBot](https://github.com/AidenOfficial/Mumble-DJBot) 基于 Azlux 及 @TerryGeng、@mertkutay 等贡献者开发的 [botamusique](https://github.com/azlux/botamusique)，并使用了 [discord.py](https://github.com/Rapptz/discord.py)、[yt-dlp]、[spotDL]、[SponsorBlock]、[BilibiliSponsorBlock] 与 [OpenCC](https://github.com/BYVoid/OpenCC)。同时从多个 B 站服务器下载的做法来自 [Bilibili-thread-ripper](https://github.com/MrTangLuyao/Bilibili-thread-ripper)（MIT）。
 
 ## 许可证
 

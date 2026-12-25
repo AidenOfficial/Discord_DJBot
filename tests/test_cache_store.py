@@ -175,6 +175,13 @@ class ManualTest(Base):
     def test_delete_rejects_bad_ids(self):
         self.assertIsNone(cache_store.delete_entry('../../etc/passwd'))
 
+    def test_save_rejects_bad_ids(self):
+        a = self.make('a')
+        for bad in ('../../etc/passwd', '/etc/passwd', a + '\n', a + '/..', '..%2F' + a, a.upper()):
+            self.assertIsNone(cache_store.save_to_library(bad), bad)
+        with self.assertRaises(ValueError):
+            cache_store.set_pinned(a + '\n', True)
+
     def test_save_to_library(self):
         a = self.make('a', title='夜に駆ける / YOASOBI')
         rel = cache_store.save_to_library(a)
@@ -219,6 +226,8 @@ class ApiTest(Base):
         self.assertEqual(data['summary']['count'], 2)
         self.assertEqual(self.client.post('/api/cache/pin', json={'id': b, 'pinned': True}).status_code, 200)
         self.assertEqual(self.client.post('/api/cache/pin', json={'id': 'nope'}).status_code, 400)
+        self.assertEqual(self.client.post('/api/cache/save', json={'id': b + '\n'}).status_code, 400)
+        self.assertEqual(self.client.post('/api/cache/save', json={'id': '../' + b}).status_code, 400)
         rv = self.client.post('/api/cache/cleanup', json={'mode': 'limit'}).get_json()
         self.assertGreater(rv['freed'], 0)
         self.assertFalse(self.exists(a))

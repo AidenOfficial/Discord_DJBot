@@ -87,10 +87,10 @@ class QueueLimitTest(Base):
         with self.assertRaises(mp.QueueFullError):
             playlist.insert(0, Wrapper('d'))
         # 换播放模式 / 读存的队列不受限额影响
-        moved = mp.get_playlist('repeat', playlist)
-        self.assertEqual(len(moved), 3)
-        moved.from_list([Wrapper(str(i)) for i in range(10)], -1)
-        self.assertEqual(len(moved), 10)
+        playlist.switch_mode('repeat')
+        self.assertEqual(len(playlist), 3)
+        playlist.from_list([Wrapper(str(i)) for i in range(10)], -1)
+        self.assertEqual(len(playlist), 10)
 
 
 class VolumeLimitTest(Base):

@@ -1,120 +1,123 @@
 @import "tailwindcss";
+@import "@fortawesome/fontawesome-svg-core/styles.css" layer(base);
+@import "./styles/ui.css";
+@import "./styles/shell.css";
+/* dist 提交在仓库里:不排除的话 Tailwind 会扫描上一次的构建产物,同样的源码在 CI 里得出不同的 CSS */
+@source not "../dist";
+
+/* 数字和西文用 Barlow(路牌字体),时间表上的钟点远看也认得清。中日文用系统字体。
+   许可证在 assets/fonts/OFL.txt */
+@font-face { font-family: Barlow; src: url("./assets/fonts/barlow-500.woff2") format("woff2"); font-weight: 400 500; font-display: swap; }
+@font-face { font-family: Barlow; src: url("./assets/fonts/barlow-600.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: Barlow; src: url("./assets/fonts/barlow-700.woff2") format("woff2"); font-weight: 700 800; font-display: swap; }
 
 /* ==========================================================================
-   Design tokens - the single source of truth for color, radius and shadow.
-   Light is the default; dark kicks in via prefers-color-scheme and can be
-   forced either way with [data-theme] set on <html> by the theme toggle.
+   颜色、圆角、间距只在这里定。浅色是默认;系统是深色、或者 <html> 上写了
+   data-theme="dark" 时用深色(theme-init.js 在首帧之前就写好)。
+
+   对比度(WCAG 2.x):ink、soft、warn、danger 在 bg / panel / raised 上都 >= 4.5:1;
+   track、mark、mid >= 3:1,只画图形(轨道、图表),不写字。
+   --now 只标正在放的那一首,别处不用。
    ========================================================================== */
 
 :root {
-  /* surfaces */
-  --c-bg: #f6f6f8;
-  --c-surface: #ffffff;
-  --c-surface-2: #eeeef2;
-  --c-border: #e2e2e8;
+  --bg: #F1F3F6;
+  --panel: #E1E6ED;
+  --raised: #DFE4EB;
+  --ink: #171C26;
+  --soft: #4C5667;
+  --line: #CDD4DE;
+  --hover: #E1E6ED;
+  --track: #8591A5;
+  --mark: #36425A;
+  --mid: #74819A;
+  --warn: #7C5600;
+  --danger: #B3261E;
+  --none-bg: #CBD3DF;
+  --none-ink: #171C26;
+  --chip: #CBD3DF;
+  --chip-ink: #171C26;
+  --menu: #FFFFFF;
 
-  /* text */
-  --c-text: #17171c;
-  --c-text-muted: #6d6d7a;
-  --c-text-faint: #a3a3b0;
+  --now: #FFD02E;
+  --now-ink: #1A1600;
 
-  /* brand */
-  --c-accent: #6d5ef2;
-  --c-accent-strong: #5646e8;
-  --c-accent-soft: rgba(109, 94, 242, 0.12);
-  --c-on-accent: #ffffff;
+  --cv-r: 4px;
+  --btn-r: 6px;
+  --field-r: 6px;
+  --menu-r: 8px;
+  --pad: 32px;
+  --side: 372px;
 
-  /* feedback */
-  --c-danger: #dc3d51;
-  --c-success: #1fa060;
-
-  /* shape */
-  --radius-s: 8px;
-  --radius-m: 14px;
-  --radius-l: 22px;
-
-  --shadow-1: 0 1px 2px rgba(20, 20, 30, 0.06), 0 2px 8px rgba(20, 20, 30, 0.06);
-  --shadow-2: 0 4px 12px rgba(20, 20, 30, 0.10), 0 12px 32px rgba(20, 20, 30, 0.10);
+  --cjk: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC";
+  --font: Barlow, var(--cjk), system-ui, sans-serif;
 
   color-scheme: light;
 }
+/* 日文界面优先用日文字体显示汉字 */
+:root:lang(ja) {
+  --cjk: "Hiragino Sans", "Yu Gothic UI", "Meiryo", "Noto Sans CJK JP";
+}
+
+@media (max-width: 1199px) { :root { --side: 252px; --pad: 22px; } }
+@media (max-width: 719px) { :root { --pad: 16px; } }
 
 @media (prefers-color-scheme: dark) {
-  :root {
-    --c-bg: #101014;
-    --c-surface: #17171d;
-    --c-surface-2: #1f1f27;
-    --c-border: #2a2a34;
-
-    --c-text: #ececf1;
-    --c-text-muted: #9a9aa8;
-    --c-text-faint: #5c5c6a;
-
-    --c-accent: #8577ff;
-    --c-accent-strong: #9a8eff;
-    --c-accent-soft: rgba(133, 119, 255, 0.16);
-    --c-on-accent: #14121f;
-
-    --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4), 0 2px 8px rgba(0, 0, 0, 0.35);
-    --shadow-2: 0 4px 12px rgba(0, 0, 0, 0.45), 0 12px 32px rgba(0, 0, 0, 0.45);
-
+  :root:not([data-theme="light"]) {
+    --bg: #1C2027;
+    --panel: #14171D;
+    --raised: #2A303A;
+    --ink: #EDF0F5;
+    --soft: #A9B3C2;
+    --line: #343B47;
+    --hover: #2A303A;
+    --track: #66728A;
+    --mark: #C3CDDD;
+    --mid: #7F8CA3;
+    --warn: #F2C14E;
+    --danger: #FF8F80;
+    --none-bg: #3A4250;
+    --none-ink: #EDF0F5;
+    --chip: #3A4250;
+    --chip-ink: #EDF0F5;
+    --menu: #2F3642;
     color-scheme: dark;
   }
 }
 
-:root[data-theme="light"] {
-  --c-bg: #f6f6f8;
-  --c-surface: #ffffff;
-  --c-surface-2: #eeeef2;
-  --c-border: #e2e2e8;
-  --c-text: #17171c;
-  --c-text-muted: #6d6d7a;
-  --c-text-faint: #a3a3b0;
-  --c-accent: #6d5ef2;
-  --c-accent-strong: #5646e8;
-  --c-accent-soft: rgba(109, 94, 242, 0.12);
-  --c-on-accent: #ffffff;
-  --shadow-1: 0 1px 2px rgba(20, 20, 30, 0.06), 0 2px 8px rgba(20, 20, 30, 0.06);
-  --shadow-2: 0 4px 12px rgba(20, 20, 30, 0.10), 0 12px 32px rgba(20, 20, 30, 0.10);
-  color-scheme: light;
-}
-
-:root[data-theme="dark"] {
-  --c-bg: #101014;
-  --c-surface: #17171d;
-  --c-surface-2: #1f1f27;
-  --c-border: #2a2a34;
-  --c-text: #ececf1;
-  --c-text-muted: #9a9aa8;
-  --c-text-faint: #5c5c6a;
-  --c-accent: #8577ff;
-  --c-accent-strong: #9a8eff;
-  --c-accent-soft: rgba(133, 119, 255, 0.16);
-  --c-on-accent: #14121f;
-  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4), 0 2px 8px rgba(0, 0, 0, 0.35);
-  --shadow-2: 0 4px 12px rgba(0, 0, 0, 0.45), 0 12px 32px rgba(0, 0, 0, 0.45);
+/* data-theme-default="dark":iOS 的 Activity 里 prefers-color-scheme 报的是手机的设置,
+   不是 Discord 的主题,theme-init.js 会写上这个;只在没有手动选主题时生效 */
+:root[data-theme="dark"],
+:root[data-theme-default="dark"]:not([data-theme]) {
+  --bg: #1C2027;
+  --panel: #14171D;
+  --raised: #2A303A;
+  --ink: #EDF0F5;
+  --soft: #A9B3C2;
+  --line: #343B47;
+  --hover: #2A303A;
+  --track: #66728A;
+  --mark: #C3CDDD;
+  --mid: #7F8CA3;
+  --warn: #F2C14E;
+  --danger: #FF8F80;
+  --none-bg: #3A4250;
+  --none-ink: #EDF0F5;
+  --chip: #3A4250;
+  --chip-ink: #EDF0F5;
+  --menu: #2F3642;
   color-scheme: dark;
 }
 
-/* Bridge tokens into Tailwind utility names (bg-surface, text-muted, ...) */
 @theme inline {
-  --color-bg: var(--c-bg);
-  --color-surface: var(--c-surface);
-  --color-surface-2: var(--c-surface-2);
-  --color-border-c: var(--c-border);
-  --color-ink: var(--c-text);
-  --color-muted: var(--c-text-muted);
-  --color-faint: var(--c-text-faint);
-  --color-accent: var(--c-accent);
-  --color-accent-strong: var(--c-accent-strong);
-  --color-accent-soft: var(--c-accent-soft);
-  --color-on-accent: var(--c-on-accent);
-  --color-danger: var(--c-danger);
-  --color-success: var(--c-success);
-  --radius-s: var(--radius-s);
-  --radius-m: var(--radius-m);
-  --radius-l: var(--radius-l);
-  --font-sans: "Inter var", system-ui, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-raised: var(--raised);
+  --color-ink: var(--ink);
+  --color-soft: var(--soft);
+  --color-line: var(--line);
+  --color-danger: var(--danger);
+  --font-sans: var(--font);
 }
 
 html, body, #app {
@@ -123,10 +126,17 @@ html, body, #app {
 
 body {
   margin: 0;
-  background: var(--c-bg);
-  color: var(--c-text);
-  font-family: system-ui, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+  overflow: hidden; /* 滚动的是 .main,不是整页 */
+  background: var(--bg);
+  color: var(--ink);
+  font: 400 .9375rem/1.45 var(--font);
   -webkit-font-smoothing: antialiased;
+}
+
+/* Animate theme toggles only. main.ts adds .theme-ready a frame after mount, so
+   the first paint (and Vue's first render of the stored theme) never fades from
+   the default scheme. */
+html.theme-ready body {
   transition: background-color 160ms ease, color 160ms ease;
 }
 
@@ -138,5 +148,136 @@ html.embedded body {
     var(--discord-safe-area-inset-bottom, 0px)
     var(--discord-safe-area-inset-left, 0px);
   box-sizing: border-box;
+}
+
+/* ==========================================================================
+   Global accessibility layer. Everything below is deliberately NOT inside a
+   @layer: unlayered rules beat Tailwind's layered utilities (outline-none,
+   text-xs, animate-pulse ...) regardless of specificity, while :where() keeps
+   specificity at the pseudo-class alone so a component's own scoped
+   :focus-visible style still wins when it needs a different ring.
+   ========================================================================== */
+
+/* Focus ring: ink on every surface; --focus overrides it where the surface is yellow, and
+   --focus-at pulls it inside controls that fill a clipped box. styles/*.css is layered and
+   cannot override the outline itself, so set these two there. */
+:where(a[href], button, input, select, textarea, summary, [role="slider"], [role="button"],
+  [role="tab"], [role="switch"], [role="option"], [tabindex], [contenteditable]):focus-visible {
+  outline: 2px solid var(--focus, var(--ink));
+  outline-offset: var(--focus-at, 2px);
+}
+/* The whole .field shows the ring (ui.css). */
+.field input:focus-visible {
+  outline: none;
+}
+
+/* App.vue gives <main> a temporary tabindex="-1" to park focus while the control that had
+   it is replaced; main is not operable, so no ring around the page. */
+main[tabindex="-1"]:focus {
+  outline: none;
+}
+
+/* Minimum target size (WCAG 2.5.8): every control is at least 24x24 CSS px.
+   In @layer base on purpose, unlike the rules around it: a Tailwind size utility
+   on a control (min-w-0 on a truncating flex button, a fixed h-9 chip) still wins.
+   The 44px touch size (2.5.5) is opted into per control with pointer-coarse:
+   utilities or hit-area pseudo-elements (seek bar, mode buttons, lyrics), not
+   globally: dense row toolbars (queue, playlists) would overflow a 320px screen
+   with seven 44px buttons. */
+@layer base {
+  button { cursor: pointer; }
+  button:disabled { cursor: default; opacity: .45; }
+
+  :where(button, select, textarea, [role="button"],
+    input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="hidden"])) {
+    min-block-size: 24px;
+    min-inline-size: 24px;
+  }
+
+  :where(label:has(> input[type="checkbox"], > input[type="radio"])) {
+    min-block-size: 24px;
+  }
+}
+
+/* 哪里都不显示浏览器自带的滚动条:Windows 上它占宽度,换页翻动时还会挡住内容。
+   滚动本身不变(滚轮、触摸、键盘)。写在这一处,新加的滚动区域也一样 */
+* { scrollbar-width: none; }
+/* Safari 18.2 之前不认识上面那一条 */
+@supports not (scrollbar-width: none) {
+  ::-webkit-scrollbar { display: none; }
+}
+
+/* iOS Safari / WKWebView zooms the page when a focused field is under 16px. Only
+   on touch-first devices, so desktop keeps the compact text-xs / text-sm look. */
+@media (pointer: coarse) {
+  :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"],
+    [type="button"], [type="submit"], [type="reset"]), select, textarea) {
+    font-size: max(1rem, 1em);
+  }
+}
+
+/* Screen-reader-only text. Tailwind's `sr-only` is fine for static text; use
+   `visually-hidden` for anything focusable (skip links): it reappears on focus. */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+/* Native modal <dialog> (ConfirmDialog.vue and any later one): keep scroll
+   gestures over the backdrop or inside the dialog from scrolling the page. */
+dialog:modal {
   overscroll-behavior: contain;
 }
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(10, 10, 16, 0.5);
+}
+
+/* Reduced motion: drop the indefinite pulse (final state = fully opaque) and slow
+   the spinner so it still reads as "loading". Color transitions stay. Prefer
+   `motion-safe:animate-*` in templates; this catches any plain usage. */
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse,
+  .animate-ping,
+  .animate-bounce {
+    animation: none;
+  }
+
+  .animate-spin {
+    animation-duration: 3s;
+  }
+}
+
+/* Windows High Contrast / forced colors: backgrounds and box-shadows are
+   replaced or dropped, so selection drawn with them disappears. Mark the
+   selected/pressed/current item with a system-colored outline instead. This
+   needs the component to expose the state with aria-current / aria-pressed /
+   aria-selected / aria-checked. */
+@media (forced-colors: active) {
+  :where([aria-current]:not([aria-current="false"]), [aria-pressed="true"],
+    [aria-selected="true"], [aria-checked="true"]) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  /* Re-declared after the selection rule so a focused selected item shows the focus ring. */
+  :where(a[href], button, input, select, textarea, summary, [role="slider"], [role="button"],
+    [role="tab"], [role="switch"], [role="option"], [tabindex], [contenteditable]):focus-visible {
+    outline: 2px solid CanvasText;
+    outline-offset: 2px;
+  }
+
+  dialog {
+    border: 1px solid CanvasText;
+  }
+}
+

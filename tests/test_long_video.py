@@ -66,8 +66,7 @@ class FakeYDL:
     def __exit__(self, *a):
         return False
 
-    def _run(self, kind, arg):
-        FakeYDL.calls.append(kind)
+    def _run(self):
         FakeYDL.clients_seen.append(
             (self.opts.get('extractor_args') or {}).get('youtube', {}).get('player_client', [None])[0])
         action = FakeYDL.script.pop(0)
@@ -86,11 +85,15 @@ class FakeYDL:
             return {'requested_downloads': [{'filepath': path + '.m4a'}]}
         raise RuntimeError(action)
 
+    # calls 记每次下载用的信息从哪来:校验时留下的(reuse),还是重新读的页面(extract)
     def process_ie_result(self, info, download=True):
-        return self._run('reuse', info)
+        if not info.pop('just_read', False):
+            FakeYDL.calls.append('reuse')
+        return self._run()
 
     def extract_info(self, url, download=True):
-        return self._run('extract', url)
+        FakeYDL.calls.append('extract')
+        return self._run() if download else {'id': 'x', 'just_read': True}
 
 
 class DownloadTest(Base):
@@ -140,7 +143,7 @@ class DownloadTest(Base):
         return item
 
     def test_youtube_403_retries_with_fallback_client(self):
-        # 个别视频默认客户端的直链固定 403:第二次尝试换 web_embedded
+        # 个别视频默认客户端的直链固定 403:第二次尝试换备用客户端
         item = self.youtube_item()
         self.assertTrue(self.run_download(item, ['HTTP Error 403: Forbidden', 'ok']))
         self.assertEqual(FakeYDL.clients_seen, [None, 'web_embedded'])
@@ -149,7 +152,30 @@ class DownloadTest(Base):
         item = self.youtube_item()
         var.config.set('bot', 'download_attempts', '4')
         self.assertTrue(self.run_download(item, ['403', '403', '403', 'ok']))
-        self.assertEqual(FakeYDL.clients_seen, [None, 'web_embedded', None, 'tv'])
+        self.assertEqual(FakeYDL.clients_seen, [None, 'web_embedded', None, 'mweb'])
+
+    def test_failed_fallback_client_leaves_nothing_to_resume(self):
+        # 备用客户端的流和默认的不同,它留下的半截不能让默认客户端接着续
+        item = self.youtube_item()
+        self.assertTrue(self.run_download(item, ['403', 'partial', 'ok']))
+        self.assertEqual(FakeYDL.clients_seen, [None, 'web_embedded', None])
+        with open(item.path, 'rb') as f:
+            self.assertEqual(f.read(), b'y' * 10)
+
+    def test_416_starts_over_instead_of_resuming_forever(self):
+        # 盘上已经是整首:续传每次都 416,以前 4 次全失败、整首被丢
+        item = self.item()
+        with open(var.tmp_folder + item.id, 'wb') as f:
+            f.write(b'x' * 10)
+        with mock.patch('media.url.time.sleep') as sleep:
+            FakeYDL.script, FakeYDL.calls, FakeYDL.clients_seen = [
+                'HTTP Error 416: Requested range not satisfiable', 'ok'], [], []
+            with mock.patch('media.url.youtube_dl.YoutubeDL', FakeYDL):
+                self.assertTrue(item._download())
+            sleep.assert_not_called()
+        with open(item.path, 'rb') as f:
+            self.assertEqual(f.read(), b'y' * 10)
+
 
     def test_no_client_switch_once_partial_data_exists(self):
         # 换客户端可能换了流,续传会拼坏文件

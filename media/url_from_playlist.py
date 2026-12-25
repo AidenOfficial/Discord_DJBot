@@ -1,7 +1,10 @@
+import html
 import logging
 import yt_dlp as youtube_dl
+from bot.discord_format import chat_text
 from constants import tr_cli as tr
 import variables as var
+from media import song_name
 from media.item import item_builders, item_loaders, item_id_generators
 from media.url import URLItem, url_item_id_generator
 
@@ -53,8 +56,7 @@ def get_playlist_info(url, start_index=0, user="", limit=None):
 
                 for j in range(start_index, min(len(info['entries']),
                                                 start_index + limit)):
-                    # Unknow String if No title into the json
-                    title = info['entries'][j]['title'] if 'title' in info['entries'][j] else "Unknown Title"
+                    title = info['entries'][j]['title'] if 'title' in info['entries'][j] else tr('unknown_title')
                     # Add a base url if the url in the json isn't a full url
                     item_url = info['entries'][j]['url'] if info['entries'][j]['url'][0:4] == 'http' \
                         else entry_url_prefix + info['entries'][j]['url']
@@ -125,16 +127,16 @@ class PlaylistURLItem(URLItem):
             playlist=self.playlist_title
         )
 
-    def format_song_string(self, user):
+    def format_song_string(self, user, guild_id=None):
         return tr("url_from_playlist_item",
-                  title=self.title,
-                  url=self.url,
-                  playlist_url=self.playlist_url,
-                  playlist=self.playlist_title,
-                  user=user)
+                  title=song_name.chat(self, guild_id),
+                  url=html.escape(self.url, quote=True),
+                  playlist_url=html.escape(self.playlist_url or '', quote=True),
+                  playlist=chat_text(self.playlist_title),
+                  user=chat_text(user))
 
-    def format_current_playing(self, user):
-        display = tr("now_playing", item=self.format_song_string(user))
+    def format_current_playing(self, user, guild_id=None):
+        display = tr("now_playing", item=self.format_song_string(user, guild_id))
 
         if self.thumbnail:
             thumbnail_html = '<img width="80" src="data:image/jpge;base64,' + \

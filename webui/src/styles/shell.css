@@ -1,0 +1,311 @@
+/* 外壳和时间表:左边固定的"正在放"、顶上的页签、按时间排的队列、Discord 小窗。
+   宽屏 → 窄(720-1199,Discord 活动窗口多半在这一档)→ 手机(页签在底部,正在放的是一张黄卡片)→ 小窗(高度 ≤ 300)。
+   黄色只标正在放的那一首。motion/ 里的动画按这里的类名取元素;--p 是播放进度(0-1),由 progress.ts 写。 */
+@layer components {
+  .app { display: grid; grid-template: "side head" 64px "side alerts" auto "side main" minmax(0, 1fr) / var(--side) minmax(0, 1fr); height: 100%; }
+  .main { grid-area: main; min-width: 0; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; }
+  /* 没有滚动条(style.css),行又可能正好在底边断开:底下还有内容时最后一条淡出去,滚到底就没了 */
+  :is(.main, .names, .songs, .log) { scroll-padding-bottom: 28px; }
+  :is(.main, .names, .songs, .log)::after { content: ""; position: sticky; bottom: 0; z-index: 1; display: block; height: 28px; margin-top: -28px; background: linear-gradient(transparent, var(--bg)); pointer-events: none; opacity: 0; animation: more-below linear both; animation-timeline: scroll(); animation-range: calc(100% - 28px) 100%; }
+  /* 这两块底下的留白就是它自己:盒子有下内边距的话它贴不到底边 */
+  :is(.names, .songs)::after { margin-top: 0; }
+  @keyframes more-below { from { opacity: 1; } to { opacity: 0; } }
+  /* 换下来的旧页面(turn.ts):淡出跟着旧内容一起走,不留在原地盖住翻进来的 */
+  [inert] :is(.main, .names, .songs, .log)::after { animation: more-below linear both, fade-leaves .17s ease-in both; animation-timeline: scroll(), auto; animation-range: calc(100% - 28px) 100%, normal; }
+  @keyframes fade-leaves { to { translate: 0 100%; } }
+
+  .head { grid-area: head; display: flex; align-items: center; gap: 24px; min-width: 0; padding: 0 var(--pad); border-bottom: 1px solid var(--line); }
+  .tabs { display: flex; align-self: stretch; gap: 2px; margin-inline-start: -14px; }
+  .tabs button { padding: 0 14px; border-block: 3px solid transparent; color: var(--soft); font-size: 1rem; white-space: nowrap; }
+  .tabs button:hover { color: var(--ink); }
+  .tabs .ic { display: none; }
+  .tabs [aria-current] { border-block-end-color: var(--ink); color: var(--ink); font-weight: 600; }
+  .head-end { display: flex; align-items: center; gap: 14px; min-width: 0; margin-inline-start: auto; color: var(--soft); }
+  .ch { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .head-btn { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 200px; height: 40px; color: var(--soft); }
+  .head-btn:hover { color: var(--ink); }
+  .head-btn > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .head-btn .ava { width: 26px; height: 26px; font-size: .8125rem; }
+
+  /* ---- 左边固定的这一栏:在哪一页都能看到、控制正在放的歌 ---- */
+  .side { --side-pad: 28px; grid-area: side; display: flex; flex-direction: column; min-height: 0; padding: var(--side-pad); overflow-y: auto; background: var(--panel); }
+  .side > .cv { width: 100%; }
+  .side .cv-none b { font-size: 1.5rem; }
+  .side h2 { display: -webkit-box; margin-top: 20px; overflow: hidden; font-size: 1.5625rem; font-weight: 700; line-height: 1.25; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow-wrap: anywhere; }
+  /* min-width:手机上它是一格网格,不写的话 32 个字的点歌人会把它撑出屏幕,名字也没有省略号 */
+  .meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; min-width: 0; margin-top: 8px; color: var(--soft); }
+  .meta > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .prog { margin-top: 14px; }
+  .prog-t { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; color: var(--soft); font-size: .875rem; font-variant-numeric: tabular-nums; }
+  .ctl { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; }
+  .ctl button { display: grid; place-items: center; width: 46px; height: 46px; font-size: 1.25rem; }
+  .ctl .c-play { width: 60px; height: 60px; border-radius: 50%; background: var(--ink); color: var(--bg); font-size: 1.4375rem; }
+  .c-vol { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
+  .c-vol label { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; }
+  .c-vol .slider { flex: 1; min-width: 0; }
+  .c-vol output { width: 1.8em; font-variant-numeric: tabular-nums; }
+  .c-vol button { display: grid; place-items: center; flex: none; width: 40px; height: 40px; margin-block: -8px; border-radius: var(--btn-r); color: var(--soft); }
+  .c-vol button:is(:hover, [aria-pressed="true"]) { background: var(--raised); color: var(--ink); }
+  .c-vol .c-more { display: none; }
+
+  /* ---- 切歌时封面要从右边的队列走过来:这时左边这一栏盖在上面、不裁切;歌名从封面底下滑出来 ---- */
+  [data-flying] .side { position: relative; z-index: 2; overflow: visible; }
+  [data-flying] .side :is(.prog, .ctl, .c-vol) { position: relative; z-index: 1; }
+  [data-flying] .side > .cv { z-index: 2; pointer-events: none; }
+  [data-flying] .side > .cv[data-ghost] { z-index: 1; }
+  [data-flying] .side .ttl { position: relative; }
+  [data-flying] .head { position: relative; z-index: 1; }
+  .side > .cv, .side .ttl > h2, .side .meta > * { transform-origin: 0 0; }
+  /* 歌一首首往上走时位置由动画交代,不让浏览器自己再补一次滚动 */
+  .on-now .main { overflow-anchor: none; }
+  /* 等第一份数据(或者刚回来等最新的):内容先不露出来,到了再翻进来。用透明度,焦点不会丢 */
+  .app[data-wait] > * { opacity: 0; }
+
+  /* ---- 时间表 ---- */
+  /* --who:点歌人一栏。宽屏放得下常见的名字(11 个字母、6 个汉字);更长的截成省略号,挂不挂 ∞ 都一样 */
+  .sched { --tcol: 78px; --who: 120px; position: relative; padding: 10px 0 32px; }
+  .slot { position: relative; display: grid; grid-template-columns: 78px auto minmax(0, 1fr) var(--who) 60px auto; align-items: start; gap: 0 18px; min-height: var(--hgt); padding: 8px 20px 8px var(--pad); }
+  .slot > .cv { width: 46px; }
+  .slot > .cv-none { padding: 4px; }
+  .slot > .cv-none b { font-size: .5625rem; line-height: 1.12; -webkit-line-clamp: 4; line-clamp: 4; }
+  .slot::before { content: ""; position: absolute; inset-block: 0; left: calc(var(--pad) + 78px + 8px); width: 2px; background: var(--line); }
+  .slot.long { background: var(--panel); }
+  .slot.long::before { background: var(--track); }
+  .slot time { font-size: 1.5625rem; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 46px; letter-spacing: -.01em; }
+  .slot .mid { display: grid; align-content: center; align-self: start; min-width: 0; min-height: 46px; }
+  .slot-t { display: -webkit-box; overflow: hidden; font-size: 1rem; font-weight: 600; line-height: 1.35; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
+  .slot-s { overflow: hidden; color: var(--soft); font-size: .875rem; text-overflow: ellipsis; white-space: nowrap; }
+  .slot > .who, .slot .len { min-height: 46px; color: var(--soft); font-size: .875rem; }
+  /* 窄一点的窗口里这一栏放不下"∞ Autopilot"(要 6em 左右):只留 ∞,字留给读屏,鼠标停上去有提示 */
+  .slot > .who { container-type: inline-size; }
+  @container (width < 6em) {
+    .who-ap .who-n { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  }
+  .slot .len { font-variant-numeric: tabular-nums; line-height: 46px; text-align: end; }
+  .dots { display: grid; place-items: center; width: 44px; height: 46px; color: var(--soft); }
+  .dots:hover { color: var(--ink); }
+  .slot[draggable="true"] { cursor: grab; }
+  .slot.drag { opacity: .4; }
+  .slot.over { outline: 2px solid var(--ink); outline-offset: -2px; }
+  .slot.child time { color: var(--soft); font-size: 1.125rem; }
+  .slot.cur { --chip: var(--now-ink); --chip-ink: var(--now); --focus: var(--now-ink); margin-block-end: 4px; padding-block: 12px 15px; background: var(--now); color: var(--now-ink); }
+  .slot.cur::before { display: none; }
+  .slot.cur::after, .plate::after { content: ""; position: absolute; inset: auto 0 0; height: 5px; background: var(--now-ink); transform: scaleX(var(--p, 0)); transform-origin: 0 0; }
+  .slot.cur :is(.slot-s, .who, .len, .dots) { color: inherit; }
+  .plate { position: absolute; inset-inline: 0; background: var(--now); transform-origin: 0 0; }
+  .slot[data-bare] { background: none; }
+  .slot[data-bare]::after { display: none; }
+  /* 歌单折成的一行:中间那一块就是展开按钮 */
+  .grp { display: grid; align-content: center; width: 100%; min-height: 46px; text-align: start; }
+  .grp .ic { margin-inline-end: 8px; color: var(--soft); font-size: .75rem; transition: rotate .18s; }
+  .grp[aria-expanded="true"] .ic { rotate: 90deg; }
+  .slot.rest { min-height: 52px; }
+  .slot.rest .btn { grid-column: 2 / 4; justify-self: start; }
+  /* "全部放完"那一行:钟点 | 接下来怎么样(Autopilot 也在这里)| 按钮。点开 Autopilot 的输入框排在下面一层 */
+  .slot.end { grid-template-columns: var(--tcol) minmax(0, 1fr) auto; align-items: center; min-height: 64px; }
+  .slot.end::before { bottom: auto; height: 12px; }
+  .slot.end > :is(time, p) { color: var(--soft); }
+  .slot.end > p, .slot.end .apn { grid-column: 2; min-width: 0; }
+  .face { margin-inline-end: .25em; white-space: nowrap; }
+  .end-acts { display: flex; grid-column: 3; align-items: center; justify-content: end; gap: 6px; }
+  .end-form { grid-column: 2 / -1; margin-top: 10px; }
+  .slot.end:is(.ap, .ap-open) { align-items: start; padding-block: 12px 18px; }
+  .slot.end:is(.ap, .ap-open) > :is(time, p) { line-height: 40px; }
+  .only-s { display: none; }
+  .only-s-ap { margin-inline-end: 4px; font-size: .75rem; }
+
+  /* ---- Autopilot 开着:哪一种、哪句话、谁说的、现在怎么样 ---- */
+  .apn-t { display: flex; align-items: center; gap: 8px; min-height: 40px; font-weight: 600; line-height: 1.3; }
+  .apn-t svg { color: var(--soft); }
+  .apn-v { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .apn-q { min-width: 0; overflow: hidden; font-size: 1rem; text-overflow: ellipsis; white-space: nowrap; }
+  .apn-v .who { flex: none; max-width: 45%; color: var(--soft); font-size: .875rem; }
+  .apn-s { margin-top: 2px; color: var(--soft); font-size: .875rem; text-wrap: pretty; }
+  .apn-s.stuck { color: var(--warn); }
+  .apn-retry { margin-inline-start: 6px; color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+  /* 在挑歌:时间表左边那条线变成虚线,一直往下写,表还没排完 */
+  :is(.slot.end, .none-now)::before { transition: background-color .2s; }
+  :is(.slot.end.picking, .picking .none-now)::before {
+    bottom: 0; height: auto; background: repeating-linear-gradient(to bottom, var(--soft) 0 6px, transparent 6px 12px);
+    animation: ap-write .6s linear infinite;
+  }
+  @keyframes ap-write { to { background-position: 0 12px; } }
+
+  /* ---- 说一句话的输入框 + 现成的几句 + 不带话的 Autopilot ---- */
+  .apf-line { display: flex; gap: 8px; }
+  .apf-field { flex: 1; min-width: 0; min-height: 44px; }
+  .apf-field input { height: 42px; text-overflow: ellipsis; }
+  .apf-field:has(input:disabled) { opacity: .6; }
+  .apf-go { flex: none; min-height: 44px; }
+  .apf-change .apf-go { width: 44px; padding: 0; }
+  .apf-more { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 16px; margin-top: 10px; }
+  .apf-chips { display: flex; flex: 1 1 300px; flex-wrap: wrap; gap: 8px; min-width: 0; }
+  .apf-chips li { max-width: 100%; }
+  .apf-chip { max-width: 100%; min-height: 36px; padding: 0 12px; overflow: hidden; border: 1px solid var(--line); border-radius: var(--btn-r); font-size: .875rem; text-overflow: ellipsis; white-space: nowrap; }
+  .apf-chip:hover { background: var(--hover); }
+  .apf-alt { display: flex; flex-wrap: wrap; gap: 8px; }
+  /* 在最后一行里点开的:"直接 Autopilot"留在刚点的那个按钮正下方 */
+  .apf-row .apf-alt { margin-inline-start: auto; }
+  .apf-note { margin-top: 10px; color: var(--soft); font-size: .875rem; text-wrap: pretty; }
+
+  .none { max-width: 660px; padding: 14vh var(--pad) 0; }
+  .none h1 { margin-bottom: 22px; font-size: 2.5rem; font-weight: 700; line-height: 1.15; }
+  .apf-big .apf-field { min-height: 52px; }
+  .apf-big .apf-field input { height: 50px; font-size: 1.0625rem; }
+  .apf-big .apf-go { min-height: 52px; padding: 0 20px; font-size: 1rem; }
+  .apf-big .apf-more { margin-top: 14px; }
+  .apf-big .apf-chips { flex-basis: 100%; }
+  .none-now { position: relative; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 18px; padding-inline-start: 20px; }
+  .none-now::before { content: ""; position: absolute; inset: 4px auto 4px 0; width: 2px; background: var(--line); }
+  .none-now .apn { min-width: 0; }
+  .none-now .apn-t { font-size: 1.75rem; font-weight: 700; }
+  .none-now .apn-q { font-size: 1.125rem; }
+  .none-now .apn-s { font-size: 1rem; }
+  .slot.vibe .grp-ap { margin-inline-end: 6px; font-size: .75rem; }
+
+  /* 提醒:bot 不在语音里、连不上、某首歌放不了。占自己的位置,不盖住内容 */
+  .alerts { grid-area: alerts; display: grid; gap: 8px; max-height: 40vh; padding: 14px var(--pad) 0; overflow-y: auto; }
+  .alert { display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px 10px 14px; border-radius: var(--btn-r); background: var(--raised); }
+  .alert > :first-child { flex: none; margin-top: .25em; color: var(--danger); }
+  .alerts:not(:has(.alert)) { display: none; }
+  .alert > div { flex: 1; min-width: 0; }
+
+  .toast { position: fixed; bottom: 40px; left: 50%; z-index: 30; max-width: min(92vw, 520px); padding: 10px 16px; overflow: hidden; border-radius: 8px; background: var(--ink); color: var(--bg); text-overflow: ellipsis; white-space: nowrap; pointer-events: none; opacity: 0; translate: -50% 12px; transition: opacity .18s, translate .18s; }
+  .toast.on { opacity: 1; translate: -50% 0; }
+
+  .mini { display: none; }
+
+  @media (min-width: 720px) {
+    .app.idle { grid-template-columns: 0 minmax(0, 1fr); }
+    /* 封面:放得下就和下面的进度条一样宽;窗口矮(Discord 小窗)时由它让出高度,按钮和音量不出窗口,
+       缩小了就在这一栏里居中。高度是弹性的,宽度跟着高度走(正方形),所以不用猜下面那些占多高 */
+    .side > .cv { flex: 0 1 calc(var(--side) - 2 * var(--side-pad)); width: auto; min-height: 72px; align-self: center; }
+  }
+  @media (min-width: 720px) and (max-width: 1199px) {
+    .app { grid-template-rows: 52px auto minmax(0, 1fr); }
+    .head { gap: 12px; }
+    .side { --side-pad: 18px; }
+    .side h2 { margin-top: 14px; font-size: 1.1875rem; -webkit-line-clamp: 2; line-clamp: 2; }
+    .meta { margin-top: 5px; }
+    .prog { margin-top: 8px; }
+    .ctl { margin-top: 4px; }
+    .ctl button { width: 38px; }
+    .ctl .c-play { width: 52px; height: 52px; }
+    .c-vol { gap: 8px; margin-top: 6px; }
+    .tabs { margin-inline-start: -11px; }
+    .tabs button { padding: 0 11px; }
+    /* 歌名一栏 = 窗口宽 - 556px - 点歌人一栏。窄于 900 时只留 70px("Mevius"这样的名字),歌名不至于只剩一百来像素 */
+    .sched { --tcol: 62px; --who: 70px; }
+    .slot { grid-template-columns: 62px auto minmax(0, 1fr) var(--who) 52px auto; gap: 0 14px; padding-inline-end: 8px; }
+    .slot::before { left: calc(var(--pad) + 62px + 6px); }
+    .slot time { font-size: 1.3125rem; }
+  }
+  @media (min-width: 900px) and (max-width: 1199px) {
+    /* 960 的 Discord 活动窗口、1024:点歌人放得下常见名字,歌名还有 290px 上下(900 宽时 230px) */
+    .sched { --who: 112px; }
+  }
+  @media (min-width: 720px) and (max-width: 899px) {
+    .head-end .ch, .head-btn .who-n { display: none; }
+    .head-btn:has(.who) { flex: none; }
+  }
+  @media (max-width: 719px) {
+    .app { grid-template: "alerts" auto "main" minmax(0, 1fr) "side" auto "head" auto / minmax(0, 1fr); }
+    .app.on-now { grid-template: "alerts" auto "side" auto "main" minmax(0, 1fr) "head" auto / minmax(0, 1fr); }
+    /* 播放条翻进来时会伸到列表上面:列表底边的淡出不能盖住它 */
+    .main { isolation: isolate; }
+    .side { z-index: 1; }
+    .head { height: calc(58px + env(safe-area-inset-bottom, 0px)); padding: 0 2px env(safe-area-inset-bottom, 0px); border: 0; border-top: 1px solid var(--line); background: var(--panel); }
+    .head-end { display: none; }
+    .tabs { width: 100%; margin: 0; }
+    .tabs button { display: grid; flex: 1; align-content: center; justify-items: center; gap: 4px; min-width: 0; padding: 0; border-block: 0; border-block-start: 3px solid transparent; font-size: .75rem; }
+    .tabs .ic { display: block; font-size: 1.1875rem; }
+    .tabs [aria-current] { border-block-start-color: var(--ink); }
+    .side { --chip: var(--now-ink); --chip-ink: var(--now); --focus: var(--now-ink); position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0 12px; padding: 8px 8px 8px 12px; overflow: visible; background: var(--now); color: var(--now-ink); }
+    .side::after { content: ""; position: absolute; inset: 0 0 auto; height: 3px; background: var(--now-ink); transform: scaleX(var(--p, 0)); transform-origin: 0 0; }
+    .side > .cv { width: 44px; }
+    .side > .cv-none { padding: 4px; }
+    .side .cv-none b { font-size: .5625rem; }
+    .side h2 { margin: 0; font-size: .9375rem; -webkit-line-clamp: 1; line-clamp: 1; }
+    .side .meta { margin: 0; color: inherit; font-size: .8125rem; }
+    .side :is(.meta, .prog, .c-vol) { display: none; }
+    .side .ttl { display: grid; gap: 1px; min-width: 0; }
+    .ctl { margin: 0; }
+    .ctl :is(.c-prev, .c-mode, .c-fav) { display: none; }
+    .ctl button { width: 44px; height: 44px; }
+    .ctl .c-play { width: 44px; height: 44px; background: none; color: inherit; }
+    .on-now .side { --ink: var(--now-ink); --soft: var(--now-ink); --track: #8A6F10; --raised: rgb(26 22 0 / .12); grid-template-columns: 92px minmax(0, 1fr); gap: 0 16px; padding: 16px var(--pad) 10px; }
+    .on-now .side::after { display: none; }
+    .on-now .side > .cv { width: 92px; }
+    .on-now .side .cv-none b { font-size: .8125rem; }
+    .on-now .side h2 { font-size: 1.375rem; -webkit-line-clamp: 2; line-clamp: 2; }
+    .on-now .side .meta { display: flex; justify-content: flex-start; margin-top: 6px; font-size: .9375rem; }
+    .on-now .side .prog { display: block; grid-column: 1 / -1; margin-top: 8px; }
+    .on-now .side .prog-t { margin-top: -2px; }
+    .on-now .ctl { grid-column: 1 / -1; margin-top: 2px; }
+    .on-now .ctl :is(.c-prev, .c-mode, .c-fav) { display: grid; }
+    .on-now .ctl button { width: 48px; height: 48px; }
+    .on-now .ctl .c-play { width: 56px; height: 56px; background: var(--now-ink); color: var(--now); }
+    .on-now .side .c-vol { display: flex; grid-column: 1 / -1; margin-top: 2px; }
+    .c-vol button { width: 44px; height: 44px; }
+    .c-vol .c-more { display: grid; }
+    .sched { padding-top: 6px; }
+    .slot { grid-template-columns: 56px auto minmax(0, 1fr) auto; gap: 0 12px; padding: 7px 4px 7px var(--pad); }
+    .slot.cur, .slot > .who, .slot > .len { display: none; }
+    .slot time { font-size: 1.25rem; }
+    .slot::before { left: calc(var(--pad) + 56px + 5px); }
+    .slot-t { font-size: .9375rem; -webkit-line-clamp: 1; line-clamp: 1; }
+    .only-s { display: inline; }
+    .sched { --tcol: 56px; }
+    /* 手机上一行放不下话和三个按钮:按钮排到下一层,"⋯"靠右 */
+    .slot.end { grid-template-columns: var(--tcol) minmax(0, 1fr); padding-inline-end: 8px; }
+    .slot.end > p { font-size: .875rem; }
+    .end-acts { grid-column: 2; justify-content: start; gap: 8px; margin-top: 6px; }
+    .end-acts .dots { margin-inline-start: auto; }
+    .end-acts .btn { gap: 6px; padding: 0 12px; }
+    .slot.end:is(.ap, .ap-open) > :is(time, p) { line-height: 44px; }
+    .apn-t { min-height: 44px; }
+    .apf-more { gap: 10px; }
+    .apf-chips { flex-basis: 100%; }
+    /* 手指刚点的"Autopilot"在左边:不带话的那一个就放在输入框正下方 */
+    .apf-row .apf-alt { order: -1; margin-inline-start: 0; }
+    .apf-chip { min-height: 44px; }
+    .none { padding-top: 12vh; }
+    .none h1 { font-size: 2rem; }
+    .none-now { flex-direction: column; gap: 10px; }
+    .none-now .apn-t { font-size: 1.375rem; }
+    .alerts { padding: 10px 12px; }
+    .toast { bottom: 134px; }
+  }
+
+  /* ---- 在 Discord 里缩成小窗:只剩正在放的歌。小窗点不了,所以没有按钮 ---- */
+  @media (max-height: 300px) {
+    .app, .app.on-now { display: block; }
+    .app > :not(.mini), .toast { display: none; }
+    .mini { position: relative; display: flex; height: 100%; background: var(--now); color: var(--now-ink); }
+    .idle .mini { background: var(--panel); color: var(--ink); }
+    .mini > .cv { height: 100%; max-width: 55%; border-radius: 0; }
+    .mini .cv-none b { font-size: 1rem; }
+    .mini-b { display: flex; flex: 1; flex-direction: column; min-width: 0; padding: 12px; }
+    .mini-t { display: -webkit-box; overflow: hidden; font-size: 1.25rem; font-weight: 600; line-height: 1.2; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow-wrap: anywhere; }
+    .mini-s { margin-top: 4px; overflow: hidden; font-size: .875rem; text-overflow: ellipsis; white-space: nowrap; }
+    .mini-l { display: -webkit-box; margin-top: auto; padding-top: 6px; overflow: hidden; font-size: 1.0625rem; font-weight: 600; line-height: 1.25; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
+    .mini.sings .mini-t { font-size: 1rem; -webkit-line-clamp: 2; line-clamp: 2; }
+    .mini.sings .mini-s { font-size: .75rem; }
+    .mini-p { flex: none; height: 4px; margin-top: auto; overflow: hidden; background: #8A6F10; }
+    .mini.sings .mini-p { margin-top: 8px; }
+    .mini-p::after { content: ""; display: block; height: 100%; background: var(--now-ink); transform: scaleX(var(--p, 0)); transform-origin: 0 0; }
+  }
+  @media (forced-colors: active) {
+    .slot.cur { outline: 2px solid Highlight; outline-offset: -2px; }
+    :is(.slot.cur, .plate, .side, .mini-p)::after { forced-color-adjust: none; background: Highlight; }
+  }
+  @media (pointer: coarse) {
+    .apf-chip { min-height: 44px; }
+    /* 键盘弹出来时底下多留一截,输入框才能滚到键盘上面(AutopilotForm.vue) */
+    .main:has(.apf input:focus) { padding-bottom: 50dvh; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .grp .ic, .toast { transition: none; }
+    :is(.slot.end.picking, .picking .none-now)::before { animation: none; }
+  }
+}
