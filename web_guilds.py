@@ -47,7 +47,7 @@ def _guild_info(guild_id, acc):
         try:
             info = hub.guild_info(guild_id)
         except Exception:
-            log.debug("web: guild_info(%s) failed", guild_id, exc_info=True)
+            log.debug("web: guild_info(%s) failed", _for_log(guild_id), exc_info=True)
     if not info:
         info = acc.names.get(guild_id)
     if not info and hub is None:
@@ -189,7 +189,8 @@ def create_blueprint(requires_auth):
             changed['library_scope'] = scope
         if not changed:
             abort(400)
-        log.info("web: %s changed settings of guild %s: %s", current_user_name(), _for_log(gid), _for_log(changed))
+        log.info("web: %s changed settings of guild %s: %s", _for_log(current_user_name()), _for_log(gid),
+                 _for_log(changed))
         return jsonify(_settings_payload())
 
     @api.route('/guild/bans', methods=['GET'])
@@ -211,8 +212,8 @@ def create_blueprint(requires_auth):
         gid = web_context.guild_id()
         ident = current_identity()
         _store().add_rule(gid, kind, value, created_by=ident.key or current_user_name(), note=note)
-        log.info("web: %s added %s %s in guild %s", current_user_name(), _for_log(kind), _for_log(value),
-                 _for_log(gid))
+        log.info("web: %s added %s %s in guild %s", _for_log(current_user_name()), _for_log(kind),
+                 _for_log(value), _for_log(gid))
         return jsonify(_bans_payload())
 
     @api.route('/guild/bans', methods=['DELETE'])
@@ -229,8 +230,8 @@ def create_blueprint(requires_auth):
         gid = web_context.guild_id()
         if not _store().remove_rule(gid, kind, value):
             abort(404)
-        log.info("web: %s removed %s %s in guild %s", current_user_name(), _for_log(kind), _for_log(value),
-                 _for_log(gid))
+        log.info("web: %s removed %s %s in guild %s", _for_log(current_user_name()), _for_log(kind),
+                 _for_log(value), _for_log(gid))
         return jsonify(_bans_payload())
 
     return api

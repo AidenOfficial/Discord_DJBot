@@ -257,7 +257,7 @@ def create_blueprint(requires_auth):
         if len(wrappers) > 1:
             tag_group(wrappers, payload.get('name'), 'artist')
         enqueue(wrappers, 'append')
-        log.info("web: %s queued %d library item(s) of %r", current_user_name(), len(wrappers),
+        log.info("web: %s queued %d library item(s) of %r", _for_log(current_user_name()), len(wrappers),
                  _for_log(payload.get('name') or ''))
         return jsonify({'queued': len(wrappers)})
 

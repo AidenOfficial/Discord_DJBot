@@ -127,7 +127,8 @@ def resolve_identity(auth_user=None):
         try:
             email = _access_jwt_email(token)
         except Exception as e:
-            log.warning("web: rejected Cloudflare Access JWT from %s: %s", request.remote_addr, e)
+            # PyJWT 的报错会带上令牌头里的 kid,那时候还没验过签名,是对方随便写的
+            log.warning("web: rejected Cloudflare Access JWT from %s: %s", _for_log(request.remote_addr), _for_log(e))
             abort(403)
         source = 'cloudflare-jwt'
     elif not activity:
@@ -819,7 +820,7 @@ def wrapper_from_entry(entry, user):
         if entry_type == 'file' and ref:
             return get_cached_wrapper_from_scrap(type='file', path=ref, user=user)
     except Exception:
-        log.warning("web: could not rebuild playlist entry %s", entry.get('title'), exc_info=True)
+        log.warning("web: could not rebuild playlist entry %s", _for_log(entry.get('title')), exc_info=True)
     return None
 
 
@@ -1121,7 +1122,7 @@ def create_blueprint(requires_auth):
         if not var.user_db.set_public(owner, playlist_id, public):
             abort(404)
         playlist = var.user_db.get_playlist(owner, playlist_id)
-        log.info("web: %s made playlist %r %s", current_user_name(), _for_log(playlist['name']),
+        log.info("web: %s made playlist %r %s", _for_log(current_user_name()), _for_log(playlist['name']),
                  'public' if public else 'private')
         return jsonify(playlist)
 
@@ -1137,7 +1138,7 @@ def create_blueprint(requires_auth):
         except ValueError:
             return jsonify({'error': 'too_many_playlists'}), 409
         var.user_db.add_items(owner, new_id, source['items'])
-        log.info("web: %s copied playlist %r (%s)", current_user_name(), _for_log(source['name']),
+        log.info("web: %s copied playlist %r (%s)", _for_log(current_user_name()), _for_log(source['name']),
                  _for_log(playlist_id))
         return jsonify(var.user_db.get_playlist(owner, new_id))
 
@@ -1222,7 +1223,7 @@ def create_blueprint(requires_auth):
             tag_group(wrappers, playlist['name'], 'playlist', playlist_id)
         enqueue(wrappers, mode)
         log.info("web: %s queued %d item(s) from playlist %r%s (%s)",
-                 user, len(wrappers), _for_log(playlist['name']),
+                 _for_log(user), len(wrappers), _for_log(playlist['name']),
                  '' if playlist['mine'] else _for_log(f" by {playlist.get('owner_name')}"), _for_log(mode))
         status = web_api.status_payload()
         status['queued'] = len(wrappers)

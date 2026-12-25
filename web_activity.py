@@ -31,10 +31,10 @@ import requests
 from flask import Blueprint, Response, abort, current_app, g, has_request_context, jsonify, request
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
-import util
 import variables as var
 import web_auth_discord
 import web_security
+from util import for_log as _for_log
 from web_security import rate_limited
 
 log = logging.getLogger("bot")
@@ -327,10 +327,6 @@ def channel_kind(guild_id, channel_id):
     if isinstance(channel, (discord.VoiceChannel, discord.StageChannel)):
         return 'voice'
     return 'text'
-
-
-def _for_log(value):
-    return util.for_log(value)
 
 
 def _snowflake(value):

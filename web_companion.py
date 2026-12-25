@@ -41,6 +41,7 @@ from bot.discord_users import Requester
 from constants import tr_web
 from media import track_match
 from media.cache import get_cached_wrapper_from_scrap
+from util import for_log as _for_log
 
 log = logging.getLogger("bot")
 
@@ -60,10 +61,6 @@ _codes = {}  # sha256(码) -> {'u', 'user', 'device', 'port', 'expires'}
 
 def _hash(value):
     return hashlib.sha256(value.encode('utf-8')).hexdigest()
-
-
-def _for_log(value):
-    return web_activity._for_log(value)
 
 
 def _clean_text(value, limit=MAX_TEXT):
