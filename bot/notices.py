@@ -28,30 +28,37 @@ _ids = itertools.count(int(time.time() * 1000))
 _lock = threading.Lock()
 
 
-def _slash_requester(session, wrapper):
-    """用斜杠命令点了这首的人;在面板里点的、Autopilot 挑的是 None。放不了的歌会把同一首的每一条都移出队列,
-    所以这一条不是命令点的时,也看看队列里别的几条是不是。"""
-    def by_command(entry):
-        user = getattr(entry, 'user', None)
-        return user if user and not is_autoplay(user) and not getattr(user, 'from_panel', False) else None
+def _same_song(session, wrapper):
+    """这一条和队列里同一首的其他几条。"""
+    others = [w for w in list(getattr(session, 'playlist', None) or ())
+              if w is not wrapper and getattr(w, 'id', None) == getattr(wrapper, 'id', '')]
+    return [wrapper] + others
 
-    return by_command(wrapper) or next(
-        (user for user in (by_command(other) for other in list(getattr(session, 'playlist', None) or ())
-                           if other.id == wrapper.id) if user), None)
+
+def _slash_requester(entries):
+    """用斜杠命令点了这首的人;都是在面板里点的、Autopilot 挑的就是 None。"""
+    for entry in entries:
+        user = getattr(entry, 'user', None)
+        if user and not is_autoplay(user) and not getattr(user, 'from_panel', False):
+            return user
+    return None
 
 
 def report(session, wrapper, error):
-    """wrapper 这次点歌放不了了。校验线程、下载线程和播放循环可能先后发现同一件事,只说一次。"""
+    """wrapper 这次点歌放不了了。校验线程、下载线程和播放循环可能先后发现同一件事,只说一次;
+    放不了的歌会把同一首的每一条都移出队列,所以也替那几条一起说了。"""
     with _lock:
         if session is None or wrapper.__dict__.get('_failure_told'):
             return
-        wrapper._failure_told = True
+        entries = _same_song(session, wrapper)
+        for entry in entries:
+            entry._failure_told = True
     title = _title(wrapper, getattr(session, 'guild_id', None))
     log.warning("bot: cannot play %s: %s %s", util.for_log(title), error.reason, util.for_log(error.msg or ''))
     notice = {'id': next(_ids), 'title': title, 'reason': error.reason, 'params': error.params}
     board = session.__dict__.setdefault('_notices', deque(maxlen=KEEP_COUNT))
     board.append((time.time(), notice))
-    user = _slash_requester(session, wrapper)
+    user = _slash_requester(entries)
     if user:
         session.send_channel_msg(error.msg or _message(title, user, error))
 

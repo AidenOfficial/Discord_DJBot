@@ -107,6 +107,16 @@ class FailureTest(QuietBase):
             self.assertIn('requested by Bob', message)
         self.assertEqual([], self.fail(('A', PANEL), ('A', AUTO), ('B', SLASH)))
 
+    def test_both_entries_of_a_song_reported_is_told_once(self):
+        """面板和命令各点了一条,两条先后都被发现放不了:频道里、面板上都只说一次。"""
+        for users in ((PANEL, SLASH), (SLASH, PANEL)):
+            s = self.session(*(('A', user) for user in users))
+            for entry in list(s.playlist):
+                notices.report(s, entry, SongError(reason='network'))
+            self.assertEqual(1, len(s.messages))
+            self.assertIn('requested by Alice', s.messages[0])
+            self.assertEqual(1, len(notices.recent(s)))
+
     def test_an_autopilot_pick_first_requested_with_a_command_is_quiet(self):
         s = self.session(('A', AUTO))
         s.playlist[0].first_asked = ('Alice', '42', 100)
