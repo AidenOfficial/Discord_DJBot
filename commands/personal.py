@@ -16,6 +16,7 @@ import web_users
 from bot.discord_format import chat_text
 from media import song_name
 from media.cache import tag_group
+from util import for_log
 
 from ._shared import log
 
@@ -78,7 +79,7 @@ def cmd_bind(bot, user, text, command, parameter):
             var.user_db.set_alias(identity, web_users._validate_alias_text(name))
         except Exception:
             pass
-    log.info("cmd: %s (%s) bound to web identity %s", name, key, identity)
+    log.info("cmd: %s (%s) bound to web identity %s", for_log(name), for_log(key), for_log(identity))
     bot.send_msg(tr('bind_success', account=identity.replace('user:', '')), text)
 
 

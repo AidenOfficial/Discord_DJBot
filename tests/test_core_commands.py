@@ -190,6 +190,16 @@ class CoreTest(CoreBase):
         self.assertEqual(self.calls, [])
         self.assertEqual(b.link.replies, [constants.tr_cli('cannot_join_voice')])
 
+    def test_received_command_is_logged_on_one_line(self):
+        ctx = self.ctx('queue', 'song\r\nINFO: bot: forged')
+        ctx.name = 'Eve\nINFO: bot: forged'
+        self.bot._handle_command(ctx)
+        said = [c.args[0] for c in self.bot.log.info.call_args_list if 'received /queue' in c.args[0]]
+        self.assertEqual(len(said), 1)
+        self.assertIn('song  INFO: bot: forged', said[0])
+        self.assertNotIn('\n', said[0])
+        self.assertEqual(self.calls[-1][2], 'song\r\nINFO: bot: forged')  # 命令收到的参数不变
+
     def test_handler_error_is_reported(self):
         self.bot._handle_command(self.ctx('skip'))
         self.assertIn('kaboom', self.bot.link.replies[-1])

@@ -11,6 +11,7 @@ from constants import tr_cli as tr
 from media import lyrics, same_song, song_name, sponsorblock
 from media.cache import ItemNotCachedError, discard_everywhere
 from media.item import BlockedHereError, DownloadStopped, SongError, ValidationFailedError, validating_for
+from util import for_log
 
 from . import downloads, notices
 from .discord_format import plain_text
@@ -320,7 +321,7 @@ class PlayerMixin(SessionQueue):
             command += ['-af', f"loudnorm=I={target}:TP=-1.5:LRA=11"]
 
         command += ['-ac', str(channels), '-f', 's16le', '-ar', '48000', '-']
-        self.log.debug("bot: execute ffmpeg command: " + " ".join(command))
+        self.log.debug("bot: execute ffmpeg command: " + for_log(" ".join(command)))
 
         # Always capture stderr through a pipe and drain it in a dedicated
         # thread. ffmpeg (especially with loudnorm) can be very chatty; if its
@@ -345,7 +346,7 @@ class PlayerMixin(SessionQueue):
                 self._ffmpeg_stderr_lines.append(line)
                 self.last_ffmpeg_err = "\n".join(self._ffmpeg_stderr_lines)
                 if self.redirect_ffmpeg_log:
-                    self.log.debug("ffmpeg: " + line)
+                    self.log.debug("ffmpeg: " + for_log(line))
         except Exception:
             pass
         finally:

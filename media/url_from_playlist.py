@@ -122,11 +122,11 @@ class PlaylistURLItem(URLItem):
         return tmp_dict
 
     def format_debug_string(self):
-        return "[url] {title} ({url}) from playlist {playlist}".format(
+        return util.for_log("[url] {title} ({url}) from playlist {playlist}".format(
             title=self.title,
             url=self.url,
             playlist=self.playlist_title
-        )
+        ))
 
     def format_song_string(self, user, guild_id=None):
         return tr("url_from_playlist_item",

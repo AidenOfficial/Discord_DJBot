@@ -189,7 +189,7 @@ class URLItem(BaseItem):
                     not (var.store is not None and var.store.has_rule('url_whitelist', self.url)) and \
                     self.duration > max_duration:
                 log.info(
-                    "url: " + self.url + " has a duration of " + str(self.duration / 60) + " min -- too long")
+                    "url: " + util.for_log(self.url) + " has a duration of " + str(self.duration / 60) + " min -- too long")
                 raise ValidationFailedError(reason='too_long', duration=format_time(self.duration),
                                             max=format_time(max_duration))
             else:
@@ -260,7 +260,7 @@ class URLItem(BaseItem):
     INFO_REUSE_SECONDS = 1800  # 信息里的音频直链会过期(B 站约 2 小时,YouTube 约 6 小时),留足余量
 
     def _get_info_from_url(self):
-        self.log.info("url: fetching metadata of url %s " % self.url)
+        self.log.info("url: fetching metadata of url %s " % util.for_log(self.url))
         self._set_stage('fetching_info')
         ydl_opts = {
             'noplaylist': True,
@@ -291,13 +291,13 @@ class URLItem(BaseItem):
                     error = str(e)
                     continue
                 except Exception:
-                    self.log.warning("url: metadata extraction crashed for %s", self.url, exc_info=True)
+                    self.log.warning("url: metadata extraction crashed for %s", util.for_log(self.url), exc_info=True)
                     continue
                 if not info:
                     continue
                 if info.get('_type') in ('playlist', 'multi_video'):
                     self._set_stage('failed')
-                    self.log.info("url: %s is a playlist, refusing it as a single item", self.url)
+                    self.log.info("url: %s is a playlist, refusing it as a single item", util.for_log(self.url))
                     raise ValidationFailedError(reason='collection')
                 # 直播/首映/部分 B 站条目没有时长或标题,yt-dlp 给 None;
                 # 以前直接拿 None 去和 max_duration 比较,TypeError 打死线程。
@@ -323,7 +323,7 @@ class URLItem(BaseItem):
             # 断网或视频没了,但音频在、歌单里也存着标题:照样能放。要登录的(年龄限制等)和新歌一样不放。
             # 放在标 failed 之前判断:播放循环看到 failed 就把它移出队列了
             if self.title and reason != 'login' and os.path.exists(self.path):
-                self.log.warning("url: could not read %s (%s), using the cached audio", self.url, reason)
+                self.log.warning("url: could not read %s (%s), using the cached audio", util.for_log(self.url), reason)
                 self.duration = int(util.get_media_duration(self.path)) or self.duration
                 self.keywords = self.title
                 return True
@@ -405,7 +405,7 @@ class URLItem(BaseItem):
         except OSError:
             streaming = marked = False
 
-        self.log.info("bot: downloading url (%s) %s " % (self.title, self.url))
+        self.log.info("bot: downloading url (%s) %s " % (util.for_log(self.title), util.for_log(self.url)))
         # 封面不用 yt-dlp 的 writethumbnail 在下载前同步抓取(会推迟音频开始下载),
         # 由 media/artwork.py 在后台线程准备
         ydl_opts = {
@@ -527,7 +527,8 @@ class URLItem(BaseItem):
                 self.failure = None
                 self._set_stage('ready')
                 self.log.info(
-                    "bot: finished downloading url (%s) %s, saved to %s." % (self.title, self.url, self.path))
+                    "bot: finished downloading url (%s) %s, saved to %s."
+                    % (util.for_log(self.title), util.for_log(self.url), self.path))
                 self.downloading = False
                 if not self.thumbnail:
                     self._read_thumbnail_from_file(base_path + ".jpg")
@@ -698,10 +699,10 @@ class URLItem(BaseItem):
         return dict
 
     def format_debug_string(self):
-        return "[url] {title} ({url})".format(
+        return util.for_log("[url] {title} ({url})".format(
             title=self.title,
             url=self.url
-        )
+        ))
 
     def format_song_string(self, user, guild_id=None):
         if self.ready in ['validated', 'yes']:

@@ -224,7 +224,7 @@ def list_spotify(url):
         title, tracks = list_spotify_embed(url)
     except Exception as e:
         embed_error = e
-        log.info("import: spotify embed failed for %s: %s", url, e)
+        log.info("import: spotify embed failed for %s: %s", util.for_log(url), util.for_log(e))
     if tracks and (len(tracks) < SPOTIFY_EMBED_LIMIT or not has_creds):
         return title, tracks[:_max_items()], len(tracks) >= SPOTIFY_EMBED_LIMIT
     if has_creds:
@@ -418,7 +418,7 @@ def find_on_youtube(track, search=search_youtube):
         try:
             candidates = search(query)
         except Exception as e:
-            log.info("import: youtube search failed for %r: %s", query, e)
+            log.info("import: youtube search failed for %r: %s", query, util.for_log(e))
             candidates = []
         if any(score_candidate(track, c) is not None for c in candidates):
             break
@@ -476,7 +476,7 @@ def run_import(job_id, owner, url, playlist_id, name, search=search_youtube):
         else:
             raise ValueError('unsupported source')
     except Exception as e:
-        log.warning("import: listing %s failed: %s", url, e)
+        log.warning("import: listing %s failed: %s", util.for_log(url), util.for_log(e))
         error = 'spotify_not_configured' if 'not configured' in str(e) else 'list_failed'
         job.update(status='error', error=error, detail=str(e)[-300:])
         return
@@ -517,4 +517,4 @@ def run_import(job_id, owner, url, playlist_id, name, search=search_youtube):
         job.update(status='error', error='playlist_not_found')
         return
     job.update(status='done', playlist_id=playlist_id, added=added, unmatched=unmatched)
-    log.info("import: %s imported %d/%d from %s (%s)", owner, added, len(tracks), url, source)
+    log.info("import: %s imported %d/%d from %s (%s)", util.for_log(owner), added, len(tracks), util.for_log(url), source)

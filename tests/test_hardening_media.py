@@ -182,6 +182,25 @@ def test_playlist_url_is_rejected(config, ydl, kind):
     assert item._info is None
 
 
+# ---- 日志里的歌名 -----------------------------------------------------------------
+
+def test_no_item_type_puts_a_line_break_in_the_log(config, monkeypatch):
+    # 点歌、播放、删除的日志都打 format_debug_string();标题是上传者 / 电台 / 音乐文件标签随便填的
+    import media.cache  # noqa: F401  (登记所有条目类型)
+    from media.item import item_builders
+    monkeypatch.setattr(var, 'music_folder', '/nowhere/', raising=False)
+    forged = 'song\r\n[2026-01-01 00:00:00 INFO] forged'
+    fields = {'url': 'https://example.com/a\nb', 'path': 'a\nb.mp3', 'name': forged, 'title': forged,
+              'playlist_url': 'https://example.com/list', 'playlist_title': forged}
+    kinds = {k: build for k, build in item_builders.items() if k != 'base'}  # base 只是示例,没有标题
+    assert set(kinds) == {'file', 'livestream', 'radio', 'url', 'url_from_playlist'}
+    for kind, build in kinds.items():
+        item = build(**fields)
+        item.title = forged
+        said = item.format_debug_string()
+        assert 'forged' in said and '\n' not in said and '\r' not in said, kind
+
+
 # ---- media/artwork.py -----------------------------------------------------------
 
 class FakeResponse:

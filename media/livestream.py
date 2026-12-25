@@ -113,7 +113,7 @@ class LiveStreamItem(BaseItem):
         return True
 
     def _fetch_info(self):
-        self.log.info("live: fetching metadata of stream %s" % self.url)
+        self.log.info("live: fetching metadata of stream %s" % util.for_log(self.url))
         try:
             with youtube_dl.YoutubeDL(_base_ydl_opts()) as ydl:
                 return ydl.extract_info(self.url, download=False)
@@ -145,7 +145,7 @@ class LiveStreamItem(BaseItem):
         return d
 
     def format_debug_string(self):
-        return "[livestream] {title} ({url})".format(title=self.title, url=self.url)
+        return util.for_log("[livestream] {title} ({url})".format(title=self.title, url=self.url))
 
     def format_song_string(self, user, guild_id=None):
         return tr("livestream_item", url=html.escape(self.url, quote=True),
