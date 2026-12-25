@@ -11,7 +11,7 @@ from media import lyrics, sponsorblock
 from media.cache import ItemNotCachedError, discard_everywhere
 from media.item import BlockedHereError, ValidationFailedError, PreparationFailedError, validating_for
 
-from . import downloads
+from . import downloads, library_scope
 from .session_queue import SessionQueue
 
 
@@ -234,7 +234,7 @@ class PlayerMixin(SessionQueue):
         self._quiet_relaunch = False
         if start_from == 0 and not quiet:
             try:
-                lyrics.ensure(music_wrapper.item(), urgent=True)  # 没打开 lyrics_lookup 时什么都不做
+                lyrics.ensure(music_wrapper.item(), urgent=True)  # 关掉了 lyrics_lookup 时什么都不做
             except Exception:
                 self.log.debug("bot: could not queue lyrics", exc_info=True)
 
@@ -250,6 +250,7 @@ class PlayerMixin(SessionQueue):
                     item.id, item.format_title(), getattr(item, 'type', ''),
                     getattr(music_wrapper, 'user', '') or '',
                     getattr(item, 'duration', 0) or 0, guild_id=self.guild_id or None)
+                library_scope.note(item.id, self.guild_id)
             except Exception:
                 self.log.debug("bot: could not record play history", exc_info=True)
 

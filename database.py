@@ -175,6 +175,13 @@ class Condition:
 
         return self
 
+    def and_from_guild(self, guild_id):
+        """只要这个服务器加过的条目(music_origin 表)。前面的条件整体加括号,里面的 OR 不会把它带偏。"""
+        clause = "id IN (SELECT item_id FROM music_origin WHERE guild_id=?)"
+        self._sql = f"({self._sql}) AND {clause}" if self._sql else clause
+        self.filler.append(str(guild_id))
+        return self
+
     def limit(self, limit):
         self._limit = limit
 
@@ -336,10 +343,14 @@ class MusicDatabase:
         conn.close()
         return list(map(lambda i: i[0], results))
 
-    def query_all_paths(self):
+    def query_all_paths(self, guild_id=None):
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
-        results = cursor.execute("SELECT path FROM music WHERE id != 'info' AND type = 'file'").fetchall()
+        condition = Condition().and_equal('type', 'file')
+        if guild_id:
+            condition.and_from_guild(guild_id)
+        results = cursor.execute("SELECT path FROM music WHERE id != 'info' AND %s" % condition.sql(),
+                                 condition.filler).fetchall()
         conn.close()
         paths = []
         for result in results:
@@ -348,10 +359,14 @@ class MusicDatabase:
 
         return paths
 
-    def query_all_tags(self):
+    def query_all_tags(self, guild_id=None):
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
-        results = cursor.execute("SELECT tags FROM music WHERE id != 'info'").fetchall()
+        condition = Condition()
+        if guild_id:
+            condition.and_from_guild(guild_id)
+        results = cursor.execute("SELECT tags FROM music WHERE id != 'info' AND %s" % condition.sql(),
+                                 condition.filler).fetchall()
         tags = []
         for result in results:
             for tag in result[0].strip(",").split(","):
@@ -402,21 +417,62 @@ class MusicDatabase:
         else:
             return None
 
-    def query_music_by_keywords(self, keywords, _conn=None):
+    def query_music_by_keywords(self, keywords, _conn=None, guild_id=None):
         condition = Condition()
 
         for keyword in keywords:
             condition.and_like("title", f"%{keyword}%", case_sensitive=False)
+        if guild_id:
+            condition.and_from_guild(guild_id)
 
         return self.query_music(condition, _conn)
 
-    def query_music_by_tags(self, tags, _conn=None):
+    def query_music_by_tags(self, tags, _conn=None, guild_id=None):
         condition = Condition()
 
         for tag in tags:
             condition.and_like("tags", f"%{tag},%", case_sensitive=False)
+        if guild_id:
+            condition.and_from_guild(guild_id)
 
         return self.query_music(condition, _conn)
+
+    # ---- 条目来自哪个服务器(曲库按服务器分开时用) --------------------------------
+
+    @staticmethod
+    def ensure_origin_table(conn):
+        """music_origin:(item_id, guild_id) 表示这首在这个服务器加过(进过队列、放过、上传、存进曲库)。
+        返回是不是这次才建的。"""
+        existed = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='music_origin'").fetchone()
+        conn.execute("CREATE TABLE IF NOT EXISTS music_origin ("
+                     "item_id TEXT NOT NULL, "
+                     "guild_id TEXT NOT NULL, "
+                     "added_at REAL, "
+                     "PRIMARY KEY (item_id, guild_id))")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_music_origin_guild ON music_origin (guild_id)")
+        return existed is None
+
+    def add_origin(self, item_id, guild_id, added_at=None):
+        if not item_id or not guild_id:
+            return
+        conn = sqlite3.connect(self.db_path, timeout=10)
+        try:
+            with conn:
+                self.ensure_origin_table(conn)
+                conn.execute("INSERT OR IGNORE INTO music_origin (item_id, guild_id, added_at) VALUES (?, ?, ?)",
+                             (str(item_id), str(guild_id), added_at if added_at is not None else time.time()))
+        finally:
+            conn.close()
+
+    def has_origin(self, item_id, guild_id):
+        conn = sqlite3.connect(self.db_path, timeout=10)
+        try:
+            self.ensure_origin_table(conn)
+            row = conn.execute("SELECT 1 FROM music_origin WHERE item_id=? AND guild_id=?",
+                               (str(item_id), str(guild_id))).fetchone()
+        finally:
+            conn.close()
+        return row is not None
 
     def manage_special_tags(self):
         conn = sqlite3.connect(self.db_path)
@@ -569,10 +625,7 @@ class DatabaseMigration:
             if ver:
                 current_version = int(ver[0])
 
-            if current_version == MUSIC_DB_VERSION:
-                conn.close()
-                return
-            else:
+            if current_version != MUSIC_DB_VERSION:
                 log.info(f"database: migrating from music table version {current_version} to {MUSIC_DB_VERSION}...")
                 while current_version < MUSIC_DB_VERSION:
                     log.debug(f"database: migrate step {current_version}/{MUSIC_DB_VERSION - 1}")
@@ -586,8 +639,21 @@ class DatabaseMigration:
             log.info(f"database: no music table found. Creating music table version {MUSIC_DB_VERSION}.")
             self.create_music_table_version_4(conn)
 
+        self.origin_table_migrate(conn)
         conn.commit()
         conn.close()
+
+    def origin_table_migrate(self, conn):
+        """建 music_origin;第一次建时按播放记录补上以前各服务器放过的歌(没记服务器的旧记录不算)。"""
+        if not MusicDatabase.ensure_origin_table(conn) or not self.has_table('play_history', conn):
+            return
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(play_history)")}
+        if 'guild_id' not in columns:
+            return
+        conn.execute("INSERT OR IGNORE INTO music_origin (item_id, guild_id, added_at) "
+                     "SELECT item_id, guild_id, MIN(played_at) FROM play_history "
+                     "WHERE guild_id IS NOT NULL AND guild_id != '' GROUP BY item_id, guild_id")
+        log.info("database: library origins filled in from the play history.")
 
     def has_table(self, table, conn):
         cursor = conn.cursor()

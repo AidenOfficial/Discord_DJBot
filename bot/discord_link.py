@@ -417,6 +417,8 @@ class DiscordClient:
         self.on_session_needed: Optional[Callable[[int], Optional[str]]] = None
         #: bot 被拉进 / 移出服务器(在事件循环里调用,要马上返回)
         self.on_guild_joined: Optional[Callable[[int], None]] = None
+        #: 没有会话的服务器里有真人进了语音频道(Hub 据此唤醒"没人时自己走了"的会话);在事件循环里调用
+        self.on_voice_joined: Optional[Callable[[int], None]] = None
         self.on_guild_removed: Optional[Callable[[int], None]] = None
 
     # ---- 生命周期 ----------------------------------------------------------
@@ -758,8 +760,15 @@ class DiscordClient:
             return
         # 没有会话的服务器:别人进出语音不建会话;只有 bot 自己出现在语音里(重启前留下的状态等)才建
         me = self.client.user
-        if me is not None and member.id == me.id and getattr(after, 'channel', None) is not None:
+        joined = getattr(after, 'channel', None)
+        if me is not None and member.id == me.id and joined is not None:
             self._need_session(member.guild.id)
+        elif joined is not None and joined != getattr(before, 'channel', None)                 and not getattr(member, 'bot', False) and self.on_voice_joined is not None:
+            # 真人进了语音:要不要唤醒会话(之前没人时自己走了,现在回去)由 Hub 决定
+            try:
+                self.on_voice_joined(member.guild.id)
+            except Exception:
+                log.exception("discord: voice join hook failed for %s", member.guild.id)
 
     def _need_session(self, guild_id):
         hook = self.on_session_needed
