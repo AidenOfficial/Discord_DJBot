@@ -268,7 +268,7 @@ class PlayerMixin(SessionQueue):
         # 开着"正在播放"面板时不再另发一条文字公告(面板本身就是)
         panel = getattr(getattr(self, 'now_playing', None), 'panel_enabled', False)
         if var.config.getboolean('bot', 'announce_current_music') and not quiet and not panel:
-            self.send_channel_msg(music_wrapper.format_current_playing(self.guild_id))
+            notices.tell_channel(self, music_wrapper, music_wrapper.format_current_playing(self.guild_id))
         try:
             # 账号状态所有服务器都看得到:只用自动认出的名字,不用哪个服务器改的(song_name.automatic)
             name = song_name.automatic(music_wrapper.item())
@@ -444,8 +444,10 @@ class PlayerMixin(SessionQueue):
         """告诉频道正在下载。发消息要等 Discord 回应,不能拖住切歌;连着切歌时只说停下来的那首。"""
         time.sleep(1)
         try:
-            if self.is_waiting_for(wrapper.id):
-                self.send_channel_msg(tr('download_in_progress', item=song_name.chat(wrapper, self.guild_id)))
+            waited = self._waited_entry(wrapper.id)
+            if waited:
+                notices.tell_channel(self, waited,
+                                     tr('download_in_progress', item=song_name.chat(waited, self.guild_id)))
         except ItemNotCachedError:
             pass  # 已经切走、移出缓存了
 
@@ -607,10 +609,15 @@ class PlayerMixin(SessionQueue):
 
     def is_waiting_for(self, item_id):
         """bot 正在等这首歌准备好(还没出声)。"""
+        return self._waited_entry(item_id) is not None
+
+    def _waited_entry(self, item_id):
+        """正在等这首时,等的是队列里的哪一条;没在等是 None。同一首排了几条时只下载一次,
+        下载是别的那条开始的也有可能,要不要在频道里说得看等着的这条是怎么点的。"""
         if self.is_pause or not self.wait_for_ready or len(self.playlist) == 0:
-            return False
+            return None
         current = self.playlist.current_item()
-        return bool(current) and current.id == item_id
+        return current if current and current.id == item_id else None
 
     def prep_status(self, wrapper):
         """当前曲的准备进度:阶段、已等待秒数、下载速度、缓冲进度、预计几秒后开始播放。"""
@@ -698,10 +705,13 @@ class PlayerMixin(SessionQueue):
 
             now = time.time()
             # 只在 bot 真的在等这首时才播报:后台预下载、边下边播已经在放的,都不刷屏
-            waiting = self.is_waiting_for(wrapper.id)
+            waiting = self._waited_entry(wrapper.id)
+            if waiting:
+                wrapper = waiting
             if waiting and not announced_wait and now - start >= wait_notice_after:
                 title = song_name.chat(item, self.guild_id) or '...'
-                self.send_channel_msg(tr('download_waiting', item=title, detail=self._prep_detail(wrapper)))
+                notices.tell_channel(self, wrapper,
+                                     tr('download_waiting', item=title, detail=self._prep_detail(wrapper)))
                 announced_wait = True
                 last_msg_time = now
             if waiting and now - start >= grace and getattr(item, 'downloading', False):
@@ -710,13 +720,13 @@ class PlayerMixin(SessionQueue):
                 if progress <= 0.0:
                     # 已经说过"在等什么、还要多久"就不再重复"开始下载"
                     if not announced_unknown and not announced_wait and now - last_msg_time >= min_gap:
-                        self.send_channel_msg(tr('download_progress_start', item=title))
+                        notices.tell_channel(self, wrapper, tr('download_progress_start', item=title))
                         announced_unknown = True
                         reported_any = True
                         last_msg_time = now
                 elif progress + 1e-6 >= next_milestone and now - last_msg_time >= min_gap:
-                    self.send_channel_msg(tr('download_progress', item=title,
-                                             percent=int(progress * 100)))
+                    notices.tell_channel(self, wrapper, tr('download_progress', item=title,
+                                                           percent=int(progress * 100)))
                     reported_any = True
                     last_msg_time = now
                     while next_milestone <= progress:
@@ -730,7 +740,7 @@ class PlayerMixin(SessionQueue):
                 finished = False
             if finished:
                 title = song_name.chat(item, self.guild_id) or '...'
-                self.send_channel_msg(tr('download_finished', item=title))
+                notices.tell_channel(self, wrapper, tr('download_finished', item=title))
 
     # =======================
     #          Loop

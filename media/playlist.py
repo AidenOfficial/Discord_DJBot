@@ -387,6 +387,8 @@ class BasePlaylist(list):
                 record = {'id': music.id, 'user': music.user}
                 if music.user_id:
                     record['user_id'] = music.user_id
+                if getattr(music.user, 'from_panel', False):
+                    record['from_panel'] = True
                 if getattr(music, 'group', None):
                     record['group'] = music.group
                 entries.append(record)
@@ -401,7 +403,8 @@ class BasePlaylist(list):
             groups = {}  # 同一组的条目共用一个 dict,和入队时一样
             saved_index = current_index
             for position, item in enumerate(items):
-                music_wrapper = get_cached_wrapper_by_id(item['id'], Requester(item['user'], item.get('user_id')))
+                user = Requester(item['user'], item.get('user_id'), item.get('from_panel', False))
+                music_wrapper = get_cached_wrapper_by_id(item['id'], user)
                 if not music_wrapper:
                     if position < saved_index:
                         current_index -= 1  # 前面有歌已经不在曲库里了:指针还要指着原来那首

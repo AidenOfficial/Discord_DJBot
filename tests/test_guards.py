@@ -193,7 +193,7 @@ NAME_ATTRS = {'title', 'track', 'artist', 'album', 'playlist_title', 'format_tit
 #: what makes a name safe for Discord (bot/discord_format.py, media/song_name.chat)
 SAFE_CALLS = {'chat_text', 'embed_text', 'plain_text', 'chat'}
 #: calls whose arguments end up on Discord
-SINKS = {'send_msg', 'send_channel_msg', 'set_voice_status', 'update_activity', 'set_presence'}
+SINKS = {'send_msg', 'send_channel_msg', 'tell_channel', 'set_voice_status', 'update_activity', 'set_presence'}
 DISCORD_DIRS = ('bot/', 'commands/', 'media/')
 # Existing places that put a name into a Discord-bound string without the helper. May only go down.
 DISCORD_BASELINE = {}
@@ -262,6 +262,28 @@ def test_discord_guard_sees_the_patterns_it_is_for():
                      "log.info(f'title {item.title}')\n")
     assert sorted(set(discord_hits(bad))) == [1, 2, 3, 4]
     assert list(discord_hits(good)) == []
+
+
+# =====================================================================
+#  Discord: messages about a queued song only through notices.tell_channel
+# =====================================================================
+
+# The bot's own channel messages that are not about one queued song: file -> count.
+CHANNEL_BASELINE = {'bot/core.py': 1,       # auto_paused
+                    'bot/notices.py': 1}    # tell_channel itself
+
+
+def test_messages_about_a_song_go_through_tell_channel():
+    """commands/ is left out: it answers somebody who just used a slash command or a button in Discord."""
+    found = {}
+    for rel, path in python_files():
+        if rel.startswith(('bot/', 'media/')) or rel.startswith('web_'):
+            lines = [n.lineno for n in ast.walk(parse(path))
+                     if isinstance(n, ast.Call) and _call_name(n) == 'send_channel_msg']
+            if lines:
+                found[rel] = lines
+    ratchet(found, CHANNEL_BASELINE, "A text message is sent to the channel without asking who requested the song",
+            "Use bot.notices.tell_channel(session, wrapper, msg): songs requested in the panel stay quiet.")
 
 
 # =====================================================================
