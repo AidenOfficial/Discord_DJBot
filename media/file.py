@@ -10,7 +10,7 @@ import util
 import variables as var
 from bot.discord_format import chat_text
 from media import song_name
-from media.item import BaseItem, item_builders, item_loaders, item_id_generators, ValidationFailedError
+from media.item import BaseItem, asked_by, item_builders, item_loaders, item_id_generators, ValidationFailedError
 from constants import tr_cli as tr
 
 '''
@@ -192,16 +192,16 @@ class FileItem(BaseItem):
             path=self.path
         )
 
-    def format_song_string(self, user, guild_id=None):
+    def format_song_string(self, user, guild_id=None, autoplay=False):
         shown = song_name.shown(self, guild_id)
         return tr("file_item",
                   title=chat_text(shown.title),
                   artist=chat_text(shown.artist) or '??',
-                  user=chat_text(user)
+                  by=asked_by(user, autoplay)
                   )
 
-    def format_current_playing(self, user, guild_id=None):
-        display = tr("now_playing", item=self.format_song_string(user, guild_id))
+    def format_current_playing(self, user, guild_id=None, autoplay=False):
+        display = tr("now_playing", item=self.format_song_string(user, guild_id, autoplay))
         if self.thumbnail:
             thumbnail_html = '<img width="80" src="data:image/jpge;base64,' + \
                              self.thumbnail + '"/>'

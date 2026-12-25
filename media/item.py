@@ -2,6 +2,10 @@ import contextlib
 import contextvars
 import logging
 
+from bot.discord_format import chat_text
+from bot.library_scope import is_autoplay
+from constants import tr_cli as tr
+
 item_builders = {}
 item_loaders = {}
 item_id_generators = {}
@@ -35,6 +39,17 @@ def dicts_to_items(music_dicts):
 def dict_to_item(music_dict):
     type = music_dict['type']
     return item_loaders[type](music_dict)
+
+
+def asked_by(user, autoplay=False):
+    """聊天里歌名后面"谁点的"那几个字(已转义)。autoplay:这首是自动播放自己挑的,
+    user 是第一次点它的人,没有记录就还是 'AutoPlay'(CachedItemWrapper.shown_user)。"""
+    if not autoplay:
+        return tr('by_user', user=chat_text(user))
+    if is_autoplay(user):
+        return tr('by_autopilot')
+    return tr('by_autopilot_first', user=chat_text(user))
+
 
 class SongError(Exception):
     """这首歌放不了。reason 是 media.failure.REASONS 里的代码(params 填进那句话里),
@@ -140,11 +155,12 @@ class BaseItem:
             self.tags = []
             self.version += 1
 
-    def format_song_string(self, user, guild_id=None):
-        """One chat line about this song for server guild_id (its shown name, media/song_name.py)."""
+    def format_song_string(self, user, guild_id=None, autoplay=False):
+        """One chat line about this song for server guild_id (its shown name, media/song_name.py).
+        user and autoplay: who it came from, see asked_by()."""
         return self.id
 
-    def format_current_playing(self, user, guild_id=None):
+    def format_current_playing(self, user, guild_id=None, autoplay=False):
         return self.id
 
     def format_title(self):
