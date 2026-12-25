@@ -279,7 +279,7 @@ def cmd_autopilot(bot, user, text, command, parameter):
     elif error:
         bot.send_msg(tr('autopilot_empty_library'), text, button=True)
     elif vibe is not None:
-        bot.send_msg(tr('autopilot_vibe_on', user=chat_text(user), vibe=chat_text(autopilot.clean_vibe(vibe))), text)
+        bot.send_msg(tr('autopilot_vibe_on', vibe=chat_text(autopilot.clean_vibe(vibe))), text)
     else:
         bot.send_msg(tr('autopilot_on'), text)
 
@@ -294,6 +294,6 @@ def cmd_mode(bot, user, text, command, parameter):
     else:
         bot.switch_mode(mode)
         log.info(f"command: playback mode changed to {mode}.")
-        bot.send_msg(tr("change_mode", mode=mode_label(mode), user=user), text)
+        bot.send_msg(tr("change_mode", mode=mode_label(mode)), text)
 
 
