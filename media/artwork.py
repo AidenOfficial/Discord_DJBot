@@ -626,7 +626,7 @@ def _fetch_image(url):
     if not util.is_public_url(url):
         raise ValueError(f"artwork url is not public: {url[:200]}")
     headers = dict(_HEADERS)
-    if 'hdslb.com' in url or 'bilibili' in url:
+    if util.host_is(util.host_of(url), 'hdslb.com', 'bilibili.com', 'bilibili.tv'):
         headers['Referer'] = 'https://www.bilibili.com/'
     with requests.get(url, headers=headers, timeout=10, stream=True) as r:
         r.raise_for_status()

@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, urlparse
 
 import requests
 
+import util
 import variables as var
 
 log = logging.getLogger("bot")
@@ -63,11 +64,12 @@ def video_ref(url):
     """(service, video_id, part) 或 None。part 是 B 站分 P 序号(没有则 None)。"""
     if not url:
         return None
-    host = (urlparse(url).hostname or '').lower()
-    if host.endswith('youtube.com') or host.endswith('youtu.be') or host.endswith('youtube-nocookie.com'):
+    # 认错网站不只是多跳一段:same_song 用这里的结果判断"是同一个视频",冒名的网站会顶替真的那首
+    host = util.host_of(url)
+    if util.host_is(host, 'youtube.com', 'youtu.be', 'youtube-nocookie.com'):
         m = _YT_RE.search(url)
         return ('youtube', m.group(1), None) if m else None
-    if host.endswith('bilibili.com'):
+    if util.host_is(host, 'bilibili.com'):
         part = parse_qs(urlparse(url).query).get('p', [None])[0]
         m = _BV_RE.search(url)
         if m:

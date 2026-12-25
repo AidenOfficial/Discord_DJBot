@@ -45,6 +45,20 @@ def for_log(value):
     return str(value).translate(_LOG_BREAKS).replace('\n', ' ')
 
 
+def host_of(url):
+    """链接的主机名(小写);没有 http(s):// 开头、解析不了的是空串。"""
+    try:
+        return (urlparse(url).hostname or '').lower()
+    except ValueError:
+        return ''
+
+
+def host_is(host, *domains):
+    """host 是 domains 之一或它们的子域名。判断链接是哪个网站一律走这里:在整条链接里找域名会认错
+    evil.example/?u=youtube.com,只用 endswith 会认错 evilyoutube.com。"""
+    return any(host == d or host.endswith('.' + d) for d in domains)
+
+
 def path_inside(base, name):
     """base 目录下名为 name 的路径;规整后跑出 base(../、绝对路径等)就返回 None。
     name 来自请求或数据库时,拼路径一律走这里,不要直接 os.path.join。"""

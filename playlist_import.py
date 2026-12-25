@@ -23,6 +23,7 @@ import requests
 
 import util
 import variables as var
+from util import host_is as _host_is, host_of as _host
 
 log = logging.getLogger("bot")
 
@@ -40,18 +41,6 @@ _jobs_lock = threading.Lock()
 
 
 # ---- 来源识别 ------------------------------------------------------------------
-
-def _host_is(host, *domains):
-    """host 是 domains 之一或它们的子域名。只用 endswith 的话 evilyoutube.com 也算 youtube.com"""
-    return any(host == d or host.endswith('.' + d) for d in domains)
-
-
-def _host(url):
-    try:
-        return (urlparse(url).hostname or '').lower()
-    except ValueError:
-        return ''
-
 
 def detect_source(url):
     try:
