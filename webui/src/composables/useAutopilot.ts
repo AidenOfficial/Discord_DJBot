@@ -5,7 +5,7 @@ import { ApiError, postAutopilot, type Autopilot, type AutopilotBody, type Curre
 import { selectedGuild } from '../guild'
 import { t } from '../i18n'
 import { useMe } from './useMe'
-import { AUTOPLAY } from './useNow'
+import type { Asker } from './useNow'
 import { queue, status, useStatus } from './useStatus'
 import { toast } from './useToast'
 
@@ -19,14 +19,16 @@ export const libraryEmpty = ref(false)
 
 export const autopilot = computed<Autopilot>(() => guess.value ?? status.value?.autopilot ?? OFF)
 
-/** 点歌人一栏写谁。Auto Autopilot 照一句话挑的歌写说那句话的人(auto:头像上挂 ∞),
- *  说不出是谁(那句话已经换掉了)就是 Autopilot 自己 */
-export function whoAsked(it: CurrentItem & { group?: QueueItem['group'] }) {
+/** 点歌人一栏写谁。Autopilot 自己挑的都带 auto(头像上挂 ∞),有人点的不带:
+ *  照一句话挑的写说那句话的人;别的写第一次点它的人(firstAt);都说不出来就没有名字,写 Autopilot 自己 */
+export function whoAsked(it: CurrentItem & { group?: QueueItem['group'] }): Asker {
   const v = autopilot.value.vibe
-  if (it.requester === AUTOPLAY && it.group?.kind === 'vibe' && v?.by && v.prompt === it.group.name) {
+  if (!it.autoplay) return { name: it.requester, avatar: it.requester_avatar, firstAt: null, auto: false }
+  if (it.group?.kind === 'vibe' && v?.by && v.prompt === it.group.name) {
     return { name: v.by, avatar: v.by_avatar, firstAt: null, auto: true }
   }
-  return { name: it.requester, avatar: it.requester_avatar, firstAt: it.first_asked_at, auto: false }
+  if (it.first_asked_at === null) return { name: '', avatar: null, firstAt: null, auto: true }
+  return { name: it.requester, avatar: it.requester_avatar, firstAt: it.first_asked_at, auto: true }
 }
 
 watch(selectedGuild, () => {

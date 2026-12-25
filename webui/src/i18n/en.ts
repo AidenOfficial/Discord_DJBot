@@ -126,6 +126,7 @@ export const en = {
   'queue.auto': 'Autopilot',
   'queue.autoPick': 'Autopilot picked this one',
   'queue.autoFor': 'Autopilot picked this from what {name} said',
+  'queue.autoFirst': 'Autopilot picked this one. {name} asked for it first, {date}',
   'queue.downloading': 'downloading {pct}%',
   'queue.removed': 'Took it out: {title}',
   'queue.actions': 'Queue actions',

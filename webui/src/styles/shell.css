@@ -88,7 +88,7 @@
   .slot.drag { opacity: .4; }
   .slot.over { outline: 2px solid var(--ink); outline-offset: -2px; }
   .slot.child time { color: var(--soft); font-size: 1.125rem; }
-  .slot.cur { --chip: var(--now-ink); --chip-ink: var(--now); --focus: var(--now-ink); margin-block-end: 4px; padding-block: 12px 15px; background: var(--now); color: var(--now-ink); }
+  .slot.cur { --chip: var(--now-ink); --chip-ink: var(--now); --auto: var(--now-ink); --auto-ink: var(--now); --focus: var(--now-ink); margin-block-end: 4px; padding-block: 12px 15px; background: var(--now); color: var(--now-ink); }
   .slot.cur::before { display: none; }
   .slot.cur::after, .plate::after { content: ""; position: absolute; inset: auto 0 0; height: 5px; background: var(--now-ink); transform: scaleX(var(--p, 0)); transform-origin: 0 0; }
   .slot.cur :is(.slot-s, .who, .len, .dots) { color: inherit; }
@@ -220,7 +220,7 @@
     .tabs button { display: grid; flex: 1; align-content: center; justify-items: center; gap: 4px; min-width: 0; padding: 0; border-block: 0; border-block-start: 3px solid transparent; font-size: .75rem; }
     .tabs .ic { display: block; font-size: 1.1875rem; }
     .tabs [aria-current] { border-block-start-color: var(--ink); }
-    .side { --chip: var(--now-ink); --chip-ink: var(--now); --focus: var(--now-ink); position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0 12px; padding: 8px 8px 8px 12px; overflow: visible; background: var(--now); color: var(--now-ink); }
+    .side { --chip: var(--now-ink); --chip-ink: var(--now); --auto: var(--now-ink); --auto-ink: var(--now); --focus: var(--now-ink); position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0 12px; padding: 8px 8px 8px 12px; overflow: visible; background: var(--now); color: var(--now-ink); }
     .side::after { content: ""; position: absolute; inset: 0 0 auto; height: 3px; background: var(--now-ink); transform: scaleX(var(--p, 0)); transform-origin: 0 0; }
     .side > .cv { width: 44px; }
     .side > .cv-none { padding: 4px; }

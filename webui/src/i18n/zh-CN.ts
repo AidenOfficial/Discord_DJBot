@@ -115,6 +115,7 @@ export const zhCN: Record<Key, Msg> = {
   'queue.auto': 'Autopilot',
   'queue.autoPick': 'Autopilot 挑的',
   'queue.autoFor': 'Autopilot 照 {name} 说的那句挑的',
+  'queue.autoFirst': 'Autopilot 挑的，最早是 {name} 点的，{date}',
   'queue.downloading': '正在下载 {pct}%',
   'queue.removed': '拿掉了：{title}',
   'queue.actions': '队列操作',
