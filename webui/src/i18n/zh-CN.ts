@@ -462,7 +462,7 @@ export const zhCN: Record<Key, Msg> = {
   'set.manageOnly': "这些只有服务器管理员能改，挪 bot 不受影响。",
   'adm.loadFailed': "服务器设置没读出来。",
   'adm.announce': "公告频道",
-  'adm.announceHint': "bot 发“正在播放”面板和其他消息的地方。自动 = 最近一次有人发命令的频道。",
+  'adm.announceHint': "“正在播放”面板放在这里；用命令点的歌放不了，也在这里说一声。自动 = 最近一次有人发命令的频道。",
   'adm.announceAuto': "自动",
   'adm.announcePlaceholder': "文字频道 ID",
   'adm.announceSaved': "公告频道存好了",
