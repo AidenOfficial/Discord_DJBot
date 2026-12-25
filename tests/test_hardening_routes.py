@@ -1,5 +1,5 @@
 # coding=utf-8
-"""公开部署前的路由加固:上传权限 / 配额、曲库网址条目、歌词偏移、频道权限、搜索并发与超时。
+"""公开部署前的路由加固:曲库网址条目、歌词偏移、频道权限、搜索并发与超时。
 web_context 的权限函数直接替换掉,不走真的登录流程。"""
 import asyncio
 import configparser
@@ -18,7 +18,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import variables as var  # noqa: E402
 import web_context  # noqa: E402
-import web_upload  # noqa: E402
 from web_users import Identity  # noqa: E402
 
 GUILD = '111'
@@ -36,130 +35,8 @@ def as_user(monkeypatch, discord_id=None, owner=False, manage=False, hub=HUB, ke
     ident = Identity(key=key or (f'discord:{discord_id}' if discord_id else None), source='discord')
     import web_channels
     import web_users
-    for module in (web_upload, web_channels, web_users):
+    for module in (web_channels, web_users):
         monkeypatch.setattr(module, 'current_identity', lambda: ident)
-
-
-# =====================================================================
-#  上传
-# =====================================================================
-
-@pytest.fixture
-def upload_env(monkeypatch, tmp_path):
-    from database import DatabaseMigration, MusicDatabase, SettingsDatabase
-    monkeypatch.setattr(var, 'tmp_folder', str(tmp_path / 'cache') + os.sep)
-    monkeypatch.setattr(var, 'music_folder', str(tmp_path / 'music') + os.sep)
-    os.makedirs(var.tmp_folder)
-    os.makedirs(var.music_folder)
-    config = configparser.ConfigParser(interpolation=None)
-    config.read_dict({'webinterface': {'upload_enabled': 'True', 'max_upload_file_size': '50M',
-                                       'upload_extract_audio': 'True', 'uploaders': '77, 78'}})
-    monkeypatch.setattr(var, 'config', config)
-    db = SettingsDatabase(str(tmp_path / 's.db'))
-    music_db = MusicDatabase(str(tmp_path / 'm.db'))
-    DatabaseMigration(db, music_db).migrate()
-    monkeypatch.setattr(var, 'db', db)
-    monkeypatch.setattr(var, 'music_db', music_db)
-    app = Flask(__name__)
-    app.config['MAX_CONTENT_LENGTH'] = 1024 * 1024  # 部署时全局只放 1 MiB
-    app.register_blueprint(web_upload.create_blueprint(lambda f: f))
-    return app.test_client()
-
-
-def init(client, size=10, name='a.mp3'):
-    return client.post('/api/upload/init', json={'filename': name, 'size': size})
-
-
-def test_upload_forbidden_for_plain_members_in_hub_mode(monkeypatch, upload_env):
-    as_user(monkeypatch, discord_id='42')
-    rv = init(upload_env)
-    assert rv.status_code == 403
-    assert rv.get_json() == {'error': 'upload_forbidden'}
-    # 别人的 upload_id 也不能续传 / 完成 / 取消
-    as_user(monkeypatch, discord_id='77')
-    uid = init(upload_env).get_json()['upload_id']
-    as_user(monkeypatch, discord_id='42')
-    assert upload_env.put(f'/api/upload/{uid}?offset=0', data=b'x').get_json() == {'error': 'upload_forbidden'}
-    assert upload_env.post(f'/api/upload/{uid}/finish').status_code == 403
-    assert upload_env.delete(f'/api/upload/{uid}').status_code == 403
-
-
-def test_owner_and_listed_uploaders_may_upload(monkeypatch, upload_env):
-    as_user(monkeypatch, discord_id=OWNER, owner=True)
-    assert init(upload_env).status_code == 200
-    as_user(monkeypatch, discord_id='78')
-    assert init(upload_env).status_code == 200
-    # 没关联 Discord 的身份不在名单里
-    as_user(monkeypatch, discord_id=None, key='user:bob')
-    assert init(upload_env).status_code == 403
-
-
-def test_legacy_single_guild_mode_keeps_uploads_open(monkeypatch, upload_env):
-    as_user(monkeypatch, discord_id=None, hub=None)
-    assert init(upload_env).status_code == 200
-
-
-def test_open_uploads_capped_per_identity(monkeypatch, upload_env):
-    as_user(monkeypatch, discord_id='77')
-    assert init(upload_env).status_code == 200
-    assert init(upload_env).status_code == 200
-    rv = init(upload_env)
-    assert rv.status_code == 429
-    assert rv.get_json()['error'] == 'too_many_uploads'
-    as_user(monkeypatch, discord_id='78')
-    assert init(upload_env).status_code == 200
-
-
-def test_init_reserves_space_for_uploads_in_flight(monkeypatch, upload_env):
-    Usage = namedtuple('Usage', 'total used free')
-    monkeypatch.setattr(web_upload.shutil, 'disk_usage',
-                        lambda path: Usage(0, 0, web_upload.DISK_RESERVE + 100))
-    monkeypatch.setattr(web_upload, 'CHUNK_SIZE', 30)
-    as_user(monkeypatch, discord_id='77')
-    uid = init(upload_env, size=60).get_json()['upload_id']
-    as_user(monkeypatch, discord_id='78')
-    # 第一个还有 60 字节没传:60 + 60 > 100
-    rv = init(upload_env, size=60)
-    assert rv.status_code == 507
-    assert rv.get_json()['error'] == 'no_space'
-    as_user(monkeypatch, discord_id='77')
-    assert upload_env.put(f'/api/upload/{uid}?offset=0', data=b'a' * 30).status_code == 200
-    assert upload_env.put(f'/api/upload/{uid}?offset=30', data=b'b' * 25).status_code == 200
-    as_user(monkeypatch, discord_id='78')
-    assert init(upload_env, size=60).status_code == 200  # 剩 5 字节没传:60 + 5 <= 100
-    assert init(upload_env, size=50).status_code == 507  # 50 + 5 + 60 > 100
-
-
-def test_chunk_put_allows_chunk_size_despite_small_global_limit(monkeypatch, upload_env):
-    monkeypatch.setattr(web_upload, 'CHUNK_SIZE', 2 * 1024 * 1024)
-    as_user(monkeypatch, discord_id='77')
-    size = 3 * 1024 * 1024
-    uid = init(upload_env, size=size).get_json()['upload_id']
-    chunk = b'x' * (2 * 1024 * 1024)
-    rv = upload_env.put(f'/api/upload/{uid}?offset=0', data=chunk,
-                        content_type='application/octet-stream')
-    assert rv.status_code == 200, rv.get_data(as_text=True)
-    assert rv.get_json()['received'] == len(chunk)
-    # 超过 CHUNK_SIZE + 64 KiB 的请求体看 Content-Length 就拒掉
-    too_big = b'y' * (web_upload.CHUNK_SIZE + web_upload.CHUNK_SLACK + 1)
-    assert upload_env.put(f'/api/upload/{uid}?offset={len(chunk)}', data=too_big).status_code == 413
-
-
-def test_library_info_upload_flag_follows_permission(monkeypatch, upload_env):
-    import web_library
-
-    class Lock:
-        def locked(self):
-            return False
-
-    monkeypatch.setattr(var, 'cache', types.SimpleNamespace(dir_lock=Lock()))
-    app = Flask(__name__)
-    app.register_blueprint(web_library.create_blueprint(lambda f: f))
-    client = app.test_client()
-    as_user(monkeypatch, discord_id='42')
-    assert client.get('/api/library/info').get_json()['upload_enabled'] is False
-    as_user(monkeypatch, discord_id='77')
-    assert client.get('/api/library/info').get_json()['upload_enabled'] is True
 
 
 # =====================================================================

@@ -1,100 +1,75 @@
 <script setup lang="ts">
+// 设置:我的(账号、语言、深浅色)、频道(bot 待在哪、没人时怎么办)、服务器(管理员)。
 import { computed, ref, watch } from 'vue'
 import {
   fetchChannels, joinChannel, leaveChannel, saveChannelSettings, type ChannelNode, type ChannelOverview,
   type FollowMode,
 } from '../api'
-import ChannelTreeNode from './ChannelTreeNode.vue'
-import GuildAdminPanel from './GuildAdminPanel.vue'
-import LogsPanel from './LogsPanel.vue'
+import { announce } from '../composables/useAnnounce'
 import { useGuilds } from '../composables/useGuilds'
-import { useMe } from '../composables/useMe'
+import { usePolling } from '../composables/usePolling'
+import { settingsTab, type SettingsTab } from '../composables/useSettingsTab'
+import { toast } from '../composables/useToast'
 import { selectedGuild } from '../guild'
 import { t, tParts } from '../i18n'
 import type { Key } from '../i18n/en'
-import { announce } from '../composables/useAnnounce'
-import { usePolling } from '../composables/usePolling'
-import { getItem, setItem } from '../storage'
+import { swap } from '../motion/turn'
+import AccountPanel from './AccountPanel.vue'
+import ChannelTreeNode from './ChannelTreeNode.vue'
+import GuildAdminPanel from './GuildAdminPanel.vue'
 
-const { me } = useMe()
 const { canManage } = useGuilds()
-type Tab = 'channel' | 'server' | 'logs'
-const tab = ref<Tab>('channel')
-const savedTab = getItem('settingsTab')
-if (savedTab === 'logs' || savedTab === 'server') tab.value = savedTab
-function setTab(next: Tab) {
-  tab.value = next
-  setItem('settingsTab', next)
-}
-// 服务器管理只给能管理当前服务器的人,日志只给能看日志的人
-const tabs = computed<Tab[]>(() => [
-  'channel',
-  ...(canManage.value ? ['server' as const] : []),
-  ...(me.value?.can_view_logs ? ['logs' as const] : []),
-])
-const activeTab = computed<Tab>(() => (tabs.value.includes(tab.value) ? tab.value : 'channel'))
-const TAB_LABEL: Record<Tab, Key> = { channel: 'set.tabChannel', server: 'set.tabServer', logs: 'logs.tab' }
+// 服务器管理只给能管理当前服务器的人
+const tabs = computed<SettingsTab[]>(() => ['me', 'channel', ...(canManage.value ? ['server' as const] : [])])
+const activeTab = computed<SettingsTab>(() => (tabs.value.includes(settingsTab.value) ? settingsTab.value : 'channel'))
+const TAB_LABEL: Record<SettingsTab, Key> = { me: 'set.tabMe', channel: 'set.tabChannel', server: 'set.tabServer' }
+// 顶栏的头像也能换到"我的",所以看的是哪一组变了,不是哪个按钮点了。这时页面上还是旧的一组
+const pageEl = ref<HTMLElement | null>(null)
+watch(activeTab, () => { void swap(pageEl.value, () => {}) })
 
 const data = ref<ChannelOverview | null>(null)
 const error = ref('')
 const busy = ref(false)
-const toast = ref('')
-const toastOk = ref(true)
-// Auto-saving controls stay enabled while a save is in flight (disabling the focused
-// control drops keyboard focus to <body>), so saves can overlap: only the latest
-// response is applied, and a poll that raced a save is dropped.
+// 改了就存的控件在保存时不禁用(禁用会丢焦点),所以保存可能重叠:只认最后一次的结果,
+// 和保存撞在一起的轮询结果丢掉。
 let applySeq = 0
 const inFlight = new Set<number>()
-
-let toastTimer: ReturnType<typeof setTimeout> | undefined
-/** Failures stay until the next message or until dismissed; successes fade after 3 s. */
-function say(msg: string, ok = true) {
-  toast.value = msg
-  toastOk.value = ok
-  clearTimeout(toastTimer)
-  if (ok) toastTimer = setTimeout(() => (toast.value = ''), 3000)
-  announce(msg, { assertive: !ok })
-}
-function dismissToast() {
-  clearTimeout(toastTimer)
-  toast.value = ''
-}
 
 async function reload(background = false) {
   const guild = selectedGuild.value
   const seqAtStart = applySeq
   try {
     const fresh = await fetchChannels({ background })
-    if (guild !== selectedGuild.value) return  // 途中换了服务器
+    if (guild !== selectedGuild.value) return // 途中换了服务器
     if (inFlight.size || seqAtStart !== applySeq) return
     data.value = fresh
     error.value = ''
   } catch {
     if (guild !== selectedGuild.value) return
-    // Polling repeats every few seconds: announce only when the error first appears
+    // 几秒轮询一次:刚出错时念一遍就够
     if (!error.value) announce(t('set.readFailed'), { assertive: true })
     error.value = t('set.readFailed')
   }
 }
 
 watch(selectedGuild, () => {
-  // saves still on their way belong to the previous server
+  // 还在路上的保存是上一个服务器的
   applySeq++
   inFlight.clear()
   busy.value = false
   data.value = null
   error.value = ''
-  reload()
+  void reload()
 })
 
 /** 不能改这个服务器的频道设置(只能移动 / 离开) */
 const locked = computed(() => data.value?.can_edit_settings === false)
 
-// 频道里的人随时在变,定时刷新;只在"频道"子标签打开、页面可见时轮询(低优先级)
+// 频道里的人随时在变:只在"频道"这一组打开、页面可见时轮询
 const poller = usePolling(() => reload(true), 4000)
 watch(activeTab, (next) => {
   if (next === 'channel') {
-    reload()
+    void reload()
     poller.start()
   } else {
     poller.stop()
@@ -125,25 +100,31 @@ async function apply(promise: Promise<ChannelOverview>, msg: string) {
   try {
     const fresh = await promise
     if (mySeq === applySeq) data.value = fresh
-    else if (!inFlight.has(mySeq)) return // the server changed meanwhile
-    say(msg)
+    else if (!inFlight.has(mySeq)) return // 途中换了服务器
+    toast(msg)
   } catch {
     if (!inFlight.has(mySeq)) return
-    say(t('common.saveFailed'), false)
-    if (mySeq === applySeq) reload() // put the controls back to what the server has
+    toast(t('common.saveFailed'), { error: true })
+    if (mySeq === applySeq) {
+      inFlight.delete(mySeq)
+      void reload() // 控件退回服务器上的值
+    }
   } finally {
     inFlight.delete(mySeq)
     busy.value = inFlight.size > 0
   }
 }
+type Patch = Parameters<typeof saveChannelSettings>[0]
+const save = (body: Patch, msg = t('common.saved')) => void apply(saveChannelSettings(body), msg)
+const checked = (e: Event) => (e.target as HTMLInputElement).checked
 
 function setFollow(mode: FollowMode) {
-  const body: Parameters<typeof saveChannelSettings>[0] = { follow: mode }
+  const body: Patch = { follow: mode }
   // 切到"跟随某人"时,默认选第一个在线的人
   if (mode === 'user' && !data.value?.settings.follow_user && data.value?.online_users.length) {
     body.follow_user = data.value.online_users[0]
   }
-  apply(saveChannelSettings(body), t('set.followSaved'))
+  save(body, t('set.followSaved'))
 }
 
 // 跟随对象离线时也保留在下拉里,免得一刷新就被换掉
@@ -154,20 +135,19 @@ const followChoices = computed(() => {
   return list
 })
 
-function onIdleMinutes(e: Event) {
+function minutesOf(e: Event) {
   const input = e.target as HTMLInputElement
   const minutes = Math.max(0, Math.min(1440, Math.round(Number(input.value) || 0)))
   input.value = String(minutes)
-  apply(saveChannelSettings({ idle_pause_minutes: minutes }),
-    minutes ? t('set.idleSaved', { n: minutes }) : t('set.idleOff'))
+  return minutes
 }
-
+function onIdleMinutes(e: Event) {
+  const n = minutesOf(e)
+  save({ idle_pause_minutes: n }, n ? t('set.idleSaved', { n }) : t('set.idleOff'))
+}
 function onLeaveMinutes(e: Event) {
-  const input = e.target as HTMLInputElement
-  const minutes = Math.max(0, Math.min(1440, Math.round(Number(input.value) || 0)))
-  input.value = String(minutes)
-  apply(saveChannelSettings({ idle_leave_minutes: minutes }),
-    minutes ? t('set.leaveSaved', { n: minutes }) : t('set.leaveOff'))
+  const n = minutesOf(e)
+  save({ idle_leave_minutes: n }, n ? t('set.leaveSaved', { n }) : t('set.leaveOff'))
 }
 
 const MODES: { key: FollowMode; label: Key; hint: Key }[] = [
@@ -176,213 +156,120 @@ const MODES: { key: FollowMode; label: Key; hint: Key }[] = [
   { key: 'user', label: 'set.userLabel', hint: 'set.userHint' },
 ]
 const modeHint = computed(() => {
-  const m = MODES.find((m) => m.key === data.value?.settings.follow)
+  const m = MODES.find((x) => x.key === data.value?.settings.follow)
   return m ? t(m.hint) : ''
 })
 </script>
 
 <template>
-  <section class="mx-auto w-full max-w-3xl px-4 py-8">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <h1 class="text-xl font-semibold">{{ t('set.title') }}</h1>
-      <div v-if="tabs.length > 1" role="group" :aria-label="t('set.sections')" class="flex gap-1 rounded-full p-1" :style="{ background: 'var(--c-surface-2)' }">
-        <button
-          v-for="tb in tabs"
-          :key="tb"
-          type="button"
-          :aria-pressed="tb === activeTab"
-          class="cursor-pointer rounded-full border-0 px-3.5 py-1 text-xs font-medium"
-          :style="tb === activeTab
-            ? { background: 'var(--c-surface)', color: 'var(--c-text)', boxShadow: 'var(--shadow-1)' }
-            : { background: 'transparent', color: 'var(--c-text-muted)' }"
-          @click="setTab(tb)"
-        >{{ t(TAB_LABEL[tb]) }}</button>
-      </div>
+  <section ref="pageEl" class="page p-set">
+    <h1 data-stay>{{ t('set.title') }}</h1>
+    <div data-stay class="seg" role="group" :aria-label="t('set.sections')">
+      <button v-for="tb in tabs" :key="tb" type="button" :aria-pressed="tb === activeTab" @click="settingsTab = tb">{{ t(TAB_LABEL[tb]) }}</button>
     </div>
 
-    <LogsPanel v-if="activeTab === 'logs'" class="mt-5" />
+    <AccountPanel v-if="activeTab === 'me'" />
     <GuildAdminPanel v-else-if="activeTab === 'server'" />
-
     <template v-else>
-    <p v-if="locked" class="mt-3 rounded-lg px-3 py-2 text-xs" :style="{ background: 'var(--c-surface-2)', color: 'var(--c-text-muted)' }"><Icon icon="lock" class="mr-1.5" aria-hidden="true" />{{ t('set.manageOnly') }}</p>
-    <p v-if="error" class="mt-3 rounded-lg px-3 py-2 text-sm" :style="{ background: 'var(--c-accent-soft)', color: 'var(--c-danger)' }"><Icon icon="triangle-exclamation" class="mr-1.5" aria-hidden="true" />{{ error }}</p>
+      <p v-if="locked" class="hint note"><Icon icon="lock" /> {{ t('set.manageOnly') }}</p>
+      <p v-if="error" class="oops note">{{ error }}</p>
+      <p v-else-if="!data" class="hint note">{{ t('common.loading') }}</p>
 
-    <template v-if="data">
-      <!-- 跟随 -->
-      <div class="mt-5 rounded-2xl p-5" :style="{ background: 'var(--c-surface)', boxShadow: 'var(--shadow-1)' }">
-        <h2 class="text-sm font-semibold uppercase tracking-wider" :style="{ color: 'var(--c-text-muted)' }">{{ t('set.channel') }}</h2>
-        <p class="mt-2 text-sm">
-          <template v-for="(p, i) in tParts('set.nowIn', { cur: currentName || t('set.notInVoice'), def: defaultName || t('set.noDefault') })" :key="i"><b
-            v-if="p.param">{{ p.text }}</b><template v-else>{{ p.text }}</template></template>
-        </p>
-        <div class="mt-2 flex flex-wrap gap-2">
-          <button
-            v-if="data.current_channel_id"
-            class="cursor-pointer rounded-full border-0 px-3 py-1 text-xs"
-            :style="{ background: 'var(--c-surface-2)', color: 'var(--c-text)' }"
-            :disabled="busy"
-            :title="t('set.leaveTitle')"
-            @click="apply(leaveChannel(), t('set.left'))"
-          ><Icon icon="right-from-bracket" class="mr-1" />{{ t('set.leave') }}</button>
-          <button
-            v-if="data.settings.default_path.length"
-            class="cursor-pointer rounded-full border-0 px-3 py-1 text-xs"
-            :style="{ background: 'var(--c-surface-2)', color: 'var(--c-text)' }"
-            :disabled="busy || locked"
-            :title="t('set.clearDefaultTitle')"
-            @click="apply(saveChannelSettings({ default_channel_id: null }), t('set.defaultCleared'))"
-          ><Icon icon="xmark" class="mr-1" />{{ t('set.clearDefault') }}</button>
+      <template v-if="data">
+        <div class="block">
+          <h2>{{ t('set.where') }}</h2>
+          <p>
+            <template v-for="(p, i) in tParts('set.nowIn', { cur: currentName || t('set.notInVoice'), def: defaultName || t('set.noDefault') })" :key="i"><b v-if="p.param">{{ p.text }}</b><template v-else>{{ p.text }}</template></template>
+          </p>
+          <div v-if="data.current_channel_id || data.settings.default_path.length" class="acts near">
+            <button v-if="data.current_channel_id" type="button" class="btn" :disabled="busy" :title="t('set.leaveTitle')" @click="apply(leaveChannel(), t('set.left'))">
+              <Icon icon="right-from-bracket" />{{ t('set.leave') }}
+            </button>
+            <button v-if="data.settings.default_path.length" type="button" class="btn" :disabled="busy || locked" :title="t('set.clearDefaultTitle')" @click="save({ default_channel_id: null }, t('set.defaultCleared'))">
+              {{ t('set.clearDefault') }}
+            </button>
+          </div>
+          <div class="head2">
+            <h3>{{ t('set.channels') }}</h3>
+            <span class="hint">{{ t('set.online', { n: data.online_users.length }) }}</span>
+          </div>
+          <ul v-if="data.tree" role="list">
+            <ChannelTreeNode
+              :node="data.tree"
+              :current-id="data.current_channel_id"
+              :default-id="data.settings.default_channel_id"
+              :busy="busy"
+              :can-set-default="!locked"
+              @move="(id: string) => apply(joinChannel(id), t(data?.settings.follow === 'off' ? 'set.moving' : 'set.movingFollow'))"
+              @set-default="(id: string) => save({ default_channel_id: id }, t('set.defaultSaved'))"
+            />
+          </ul>
+          <p v-else class="hint">{{ t('set.notConnected') }}</p>
         </div>
 
-        <div
-          role="group"
-          :aria-label="t('set.followMode')"
-          aria-describedby="follow-mode-hint"
-          class="mt-4 grid grid-cols-3 gap-1 rounded-2xl p-1 sm:inline-grid sm:rounded-full"
-          :style="{ background: 'var(--c-surface-2)' }"
-        >
-          <button
-            v-for="m in MODES"
-            :key="m.key"
-            type="button"
-            :aria-pressed="data.settings.follow === m.key"
-            class="cursor-pointer rounded-xl border-0 px-2 py-1.5 text-xs font-medium sm:rounded-full sm:px-3.5"
-            :style="data.settings.follow === m.key
-              ? { background: 'var(--c-accent)', color: 'var(--c-on-accent)' }
-              : { background: 'transparent', color: 'var(--c-text-muted)' }"
-            :disabled="locked"
-            @click="data.settings.follow !== m.key && setFollow(m.key)"
-          ><Icon v-if="data.settings.follow === m.key" icon="check" class="mr-1" aria-hidden="true" />{{ t(m.label) }}</button>
-        </div>
-        <p id="follow-mode-hint" class="mt-2 text-xs" :style="{ color: 'var(--c-text-muted)' }">{{ modeHint }}</p>
-
-        <div v-if="data.settings.follow === 'user'" class="mt-3 flex items-center gap-2 text-sm">
-          <label for="follow-user" :style="{ color: 'var(--c-text-muted)' }">{{ t('set.follow') }}</label>
-          <select
-            id="follow-user"
-            :value="data.settings.follow_user"
-            class="rounded-full border px-3 py-1.5 text-sm"
-            :style="{ background: 'var(--c-bg)', borderColor: 'var(--c-border)', color: 'var(--c-text)' }"
-            :disabled="locked"
-            @change="apply(saveChannelSettings({ follow_user: ($event.target as HTMLSelectElement).value }), t('common.saved'))"
-          >
-            <option v-if="!followChoices.length" value="">{{ t('set.nobody') }}</option>
-            <option v-for="n in followChoices" :key="n" :value="n">
-              {{ n }}{{ data.online_users.includes(n) ? '' : t('set.offline') }}
-            </option>
-          </select>
+        <div class="block">
+          <h2>{{ t('set.followMode') }}</h2>
+          <div class="seg" role="group" :aria-label="t('set.followMode')" aria-describedby="follow-mode-hint">
+            <button
+              v-for="m in MODES"
+              :key="m.key"
+              type="button"
+              :aria-pressed="data.settings.follow === m.key"
+              :disabled="locked"
+              @click="data.settings.follow !== m.key && setFollow(m.key)"
+            >{{ t(m.label) }}</button>
+          </div>
+          <p id="follow-mode-hint" class="hint near">{{ modeHint }}</p>
+          <label v-if="data.settings.follow === 'user'" class="set">
+            <span>{{ t('set.follow') }}</span>
+            <select class="inp" :value="data.settings.follow_user" :disabled="locked" @change="save({ follow_user: ($event.target as HTMLSelectElement).value })">
+              <option v-if="!followChoices.length" value="">{{ t('set.nobody') }}</option>
+              <option v-for="n in followChoices" :key="n" :value="n">{{ n }}{{ data.online_users.includes(n) ? '' : t('set.offline') }}</option>
+            </select>
+          </label>
+          <label v-if="data.settings.follow !== 'off'" class="set">
+            <span>{{ t('set.returnHome') }}</span>
+            <input type="checkbox" role="switch" class="switch" :checked="data.settings.return_home" :disabled="locked" @change="save({ return_home: checked($event) })">
+          </label>
         </div>
 
-        <label v-if="data.settings.follow !== 'off'" class="mt-3 flex cursor-pointer items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            :checked="data.settings.return_home"
-            :disabled="locked"
-            class="h-4 w-4"
-            :style="{ accentColor: 'var(--c-accent)' }"
-            @change="apply(saveChannelSettings({ return_home: ($event.target as HTMLInputElement).checked }), t('common.saved'))"
-          />
-          {{ t('set.returnHome') }}
-        </label>
-
-        <p v-if="toast" class="mt-3 flex items-start gap-1.5 text-xs" :style="{ color: toastOk ? 'var(--c-success)' : 'var(--c-danger)' }">
-          <Icon :icon="toastOk ? 'check' : 'triangle-exclamation'" class="mt-0.5" aria-hidden="true" />
-          <span class="min-w-0 flex-1">{{ toast }}</span>
-          <button
-            v-if="!toastOk"
-            type="button"
-            class="cursor-pointer rounded border-0 bg-transparent px-1 text-xs"
-            :style="{ color: 'var(--c-text-muted)' }"
-            :aria-label="t('common.dismiss')"
-            @click="dismissToast"
-          ><Icon icon="xmark" aria-hidden="true" /></button>
-        </p>
-      </div>
-
-      <!-- 没人时自动暂停 -->
-      <div class="mt-5 rounded-2xl p-5" :style="{ background: 'var(--c-surface)', boxShadow: 'var(--shadow-1)' }">
-        <h2 class="text-sm font-semibold uppercase tracking-wider" :style="{ color: 'var(--c-text-muted)' }">{{ t('set.idleTitle') }}</h2>
-        <div class="mt-3 flex flex-wrap items-center gap-2 text-sm">
-          <label for="idle-minutes">{{ t('set.idleLabel') }}</label>
-          <input
-            id="idle-minutes"
-            type="number"
-            min="0"
-            max="1440"
-            :value="data.settings.idle_pause_minutes"
-            :disabled="locked"
-            aria-describedby="idle-hint"
-            class="w-20 rounded-lg border px-2 py-1 text-sm tabular-nums"
-            :style="{ background: 'var(--c-bg)', borderColor: 'var(--c-border)', color: 'var(--c-text)' }"
-            @change="onIdleMinutes"
-          />
-          <span>{{ t('set.minutes') }}</span>
+        <div class="block">
+          <h2>{{ t('set.idleTitle') }}</h2>
+          <label class="set">
+            <span>{{ t('set.idleLabel') }}<small class="hint">{{ t('set.idleHint') }}</small></span>
+            <input type="number" class="inp num" min="0" max="1440" :value="data.settings.idle_pause_minutes" :disabled="locked" @change="onIdleMinutes">
+          </label>
+          <label class="set">
+            <span>{{ t('set.leaveLabel') }}<small class="hint">{{ t('set.leaveHint') }}</small></span>
+            <input type="number" class="inp num" min="0" max="1440" :value="data.settings.idle_leave_minutes" :disabled="locked" @change="onLeaveMinutes">
+          </label>
+          <label class="set">
+            <span>{{ t('set.idleResume') }}</span>
+            <input
+              type="checkbox"
+              role="switch"
+              class="switch"
+              :checked="data.settings.idle_resume"
+              :disabled="locked || (!data.settings.idle_pause_minutes && !data.settings.idle_leave_minutes)"
+              @change="save({ idle_resume: checked($event) })"
+            >
+          </label>
+          <label class="set">
+            <span>{{ t('set.autoRejoin') }}</span>
+            <input type="checkbox" role="switch" class="switch" :checked="data.settings.auto_rejoin" :disabled="locked || !data.settings.idle_leave_minutes" @change="save({ auto_rejoin: checked($event) })">
+          </label>
         </div>
-        <p id="idle-hint" class="mt-1 text-xs" :style="{ color: 'var(--c-text-muted)' }">
-          {{ t('set.idleHint') }}
-        </p>
-        <label class="mt-3 flex cursor-pointer items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            :checked="data.settings.idle_resume"
-            :disabled="locked || (data.settings.idle_pause_minutes === 0 && data.settings.idle_leave_minutes === 0)"
-            class="h-4 w-4"
-            :style="{ accentColor: 'var(--c-accent)' }"
-            @change="apply(saveChannelSettings({ idle_resume: ($event.target as HTMLInputElement).checked }), t('common.saved'))"
-          />
-          {{ t('set.idleResume') }}
-        </label>
-        <div class="mt-4 flex flex-wrap items-center gap-2 text-sm">
-          <label for="leave-minutes">{{ t('set.leaveLabel') }}</label>
-          <input
-            id="leave-minutes"
-            type="number"
-            min="0"
-            max="1440"
-            :value="data.settings.idle_leave_minutes"
-            :disabled="locked"
-            aria-describedby="leave-hint"
-            class="w-20 rounded-lg border px-2 py-1 text-sm tabular-nums"
-            :style="{ background: 'var(--c-bg)', borderColor: 'var(--c-border)', color: 'var(--c-text)' }"
-            @change="onLeaveMinutes"
-          />
-          <span>{{ t('set.leaveMinutes') }}</span>
-        </div>
-        <p id="leave-hint" class="mt-1 text-xs" :style="{ color: 'var(--c-text-muted)' }">
-          {{ t('set.leaveHint') }}
-        </p>
-        <label class="mt-3 flex cursor-pointer items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            :checked="data.settings.auto_rejoin"
-            :disabled="locked || data.settings.idle_leave_minutes === 0"
-            class="h-4 w-4"
-            :style="{ accentColor: 'var(--c-accent)' }"
-            @change="apply(saveChannelSettings({ auto_rejoin: ($event.target as HTMLInputElement).checked }), t('common.saved'))"
-          />
-          {{ t('set.autoRejoin') }}
-        </label>
-      </div>
-
-      <!-- 频道树 -->
-      <div class="mt-5 rounded-2xl p-3 sm:p-4" :style="{ background: 'var(--c-surface)', boxShadow: 'var(--shadow-1)' }">
-        <div class="flex items-center justify-between px-2 pb-2">
-          <h2 class="text-sm font-semibold uppercase tracking-wider" :style="{ color: 'var(--c-text-muted)' }">{{ t('set.channels') }}</h2>
-          <span class="text-[11px]" :style="{ color: 'var(--c-text-faint)' }">{{ t('set.online', { n: data.online_users.length }) }}</span>
-        </div>
-        <ul v-if="data.tree" role="list">
-          <ChannelTreeNode
-            :node="data.tree"
-            :current-id="data.current_channel_id"
-            :default-id="data.settings.default_channel_id"
-            :busy="busy"
-            @move="(id: string) => apply(joinChannel(id), t(data?.settings.follow === 'off' ? 'set.moving' : 'set.movingFollow'))"
-            @set-default="(id: string) => locked ? say(t('set.manageOnly'), false) : apply(saveChannelSettings({ default_channel_id: id }), t('set.defaultSaved'))"
-          />
-        </ul>
-        <p v-else class="px-2 py-4 text-sm" :style="{ color: 'var(--c-text-muted)' }">{{ t('set.notConnected') }}</p>
-      </div>
-    </template>
+      </template>
     </template>
   </section>
 </template>
+
+<style scoped>
+.p-set { max-width: 820px; }
+.note { margin-top: 16px; }
+.near { margin-top: 10px; }
+.p-set :deep(.set small) { display: block; max-width: 56ch; }
+.p-set :deep(.set > span) { min-width: 0; padding-block: 8px; }
+.p-set :deep(h3) { font-size: .9375rem; font-weight: 600; }
+.head2 { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-top: 20px; }
+</style>

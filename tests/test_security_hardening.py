@@ -170,12 +170,15 @@ def test_rate_limited_routes_are_wired():
     import web_api
     import web_auth_discord
     import web_library
+    import web_song_name
     import web_users
-    sources = {m.__name__: inspect.getsource(m) for m in (web_api, web_users, web_library, web_auth_discord)}
+    sources = {m.__name__: inspect.getsource(m)
+               for m in (web_api, web_users, web_library, web_auth_discord, web_song_name)}
     assert "@rate_limited('search')" in sources['web_api']
     assert "@rate_limited('enqueue')" in sources['web_api']
     assert "@rate_limited('import')" in sources['web_users']
     assert "@rate_limited('enqueue')" in sources['web_library']
+    assert "@rate_limited('song_name')" in sources['web_song_name']
     assert sources['web_auth_discord'].count("@rate_limited('discord_auth')") == 2
 
 
@@ -541,7 +544,7 @@ def test_web_interface_uses_waitress(config, monkeypatch):
     try:
         startup.start_web_interface('0.0.0.0', 8181)
         assert served['host'] == '0.0.0.0' and served['port'] == 8181
-        assert served['max_request_body_size'] == 33 * 1024 * 1024  # 分片上传每片 32 MiB
+        assert served['max_request_body_size'] == 2 * 1024 * 1024
         assert served['trusted_proxy'] is None
         # is_web_proxified 照旧装上 ReverseProxied
         assert isinstance(interface.web.wsgi_app, interface.ReverseProxied)
@@ -579,10 +582,15 @@ def test_waitress_in_requirements():
 #  5. 文档
 # =====================================================================
 
-def test_webui_doc_covers_access_for_admin_paths():
+def test_webui_doc_keeps_access_off_the_admin_paths():
+    # 页面在后台请求这些接口,走不完 Access 的登录:文档不能再教人给它们套 Access
     doc = open(os.path.join(ROOT, 'deploy', 'WEBUI.md'), encoding='utf-8').read()
-    for needle in ('/api/logs', '/api/cache', 'api/logs/client', 'Bypass', 'access_email_header ='):
-        assert needle in doc
+    assert 'access_email_header =' in doc
+    section = doc.split('## 管理接口', 1)[1].split('\n## ', 1)[0]
+    for needle in ('**不要**', '/api/logs', '/api/cache', '/api/logs/client', '[bot] admin'):
+        assert needle in section
+    for gone in ('Bypass', 'Add an application', 'Access 只套'):
+        assert gone not in doc
 
 
 def test_default_config_lists_new_options(config):

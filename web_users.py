@@ -26,9 +26,12 @@ from flask import Blueprint, abort, g, jsonify, make_response, request
 
 import util
 import variables as var
+import web_activity
 import web_context
+from bot import discord_users
 from bot.limits import limits_for
-from web_security import rate_limited
+from util import for_log as _for_log
+from web_security import json_body as _payload, rate_limited
 
 log = logging.getLogger("bot")
 
@@ -152,7 +155,7 @@ def resolve_identity(auth_user=None):
         try:
             ident.alias = var.user_db.touch(ident.key, ident.email)
         except Exception:
-            log.debug("web: could not load alias for %s", ident.key, exc_info=True)
+            log.debug("web: could not load alias for %s", _for_log(ident.key), exc_info=True)
     return ident
 
 
@@ -164,7 +167,7 @@ def _discord_login_fields(ident):
     return {
         'discord_id': ident.discord_id,
         'discord_username': user.get('username') if user else None,
-        'discord_avatar': web_auth_discord.avatar_url(user) if user else None,
+        'discord_avatar': for_client(discord_users.avatar_url(user)),
         'discord_login_available': web_auth_discord.configured(),
     }
 
@@ -175,18 +178,21 @@ def current_identity():
 
 
 def current_user_name():
-    """点歌人名字:有别名用别名,否则邮箱前缀 / Web 用户名 / 'Guest'。"""
-    return current_identity().display_name
+    """点歌人名字:有别名用别名,否则邮箱前缀 / Web 用户名 / 'Guest'。
+    带着他的 Discord 账号(用 Discord 登录的,或者别的登录方式但 /bind 过的),入队时一起记下。"""
+    ident = current_identity()
+    return discord_users.Requester(ident.display_name, web_context.linked_discord_id(ident))
 
 
 REQUESTER_NAMES_TTL = 5
 _requester_names_lock = threading.Lock()
-_requester_names = {'db': None, 'at': 0.0, 'names': {}}
+_requester_names = {'db': None, 'at': 0.0, 'names': {}, 'by_id': {}}
 
 
 def requester_display_name(user):
     """队列里显示的点歌人。网页点歌入队时记的已经是显示名,原样返回;
     聊天点歌记的是 Discord 名:绑定了 Web 身份就换成 Web 显示名,没绑定原样显示。
+    知道账号 id 就按 id 找绑定,只有以前存的队列才按名字(重名时会认错人)。
     状态接口轮询得很勤,绑定表短暂缓存一下。"""
     if not user:
         return ''
@@ -198,12 +204,39 @@ def requester_display_name(user):
         cache = _requester_names
         if cache['db'] is not db or now - cache['at'] > REQUESTER_NAMES_TTL:
             try:
-                names = db.requester_display_names()
+                names, by_id = db.requester_display_names(), db.linked_display_names()
             except Exception:
                 log.debug("web: could not load requester names", exc_info=True)
-                names = cache['names'] if cache['db'] is db else {}
-            cache.update(db=db, at=now, names=names)
-        return cache['names'].get(user, user)
+                names, by_id = (cache['names'], cache['by_id']) if cache['db'] is db else ({}, {})
+            cache.update(db=db, at=now, names=names, by_id=by_id)
+        discord_id = getattr(user, 'discord_id', None)
+        return cache['by_id'].get(discord_id, user) if discord_id else cache['names'].get(user, user)
+
+
+# =====================================================================
+#  头像
+# =====================================================================
+
+def for_client(image_url):
+    """要发给前端的外部图片地址。Activity 只能显示登记过的,登记表在内存里、有上限、重启就空,
+    所以每次发出去都登记。"""
+    if image_url:
+        web_activity.remember_images([image_url])
+    return image_url
+
+
+def requester_avatar(user):
+    """点歌人的头像地址;不知道是哪个账号 → None。"""
+    return for_client(discord_users.avatar_of(getattr(user, 'discord_id', None)))
+
+
+def avatar_by_names(names, accounts):
+    """播放记录里只有名字:这些名字合起来只对得上一个 Discord 账号时给他的头像,否则 None(不猜)。
+    accounts:UserDatabase.accounts_by_name() 的结果。"""
+    if discord_users.NOBODY.intersection(names):
+        return None
+    found = set().union(*(accounts.get(name, ()) for name in names))
+    return for_client(discord_users.avatar_of(found.pop())) if len(found) == 1 else None
 
 
 # =====================================================================
@@ -264,6 +297,17 @@ class UserDatabase:
                 "code TEXT PRIMARY KEY,"
                 "identity TEXT NOT NULL,"
                 "expires_at REAL NOT NULL)")
+            # 见过的 Discord 账号(bot/discord_users.py):头像,以及用过的显示名(每个服务器的昵称可以不同)
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS discord_user ("
+                "user_id TEXT PRIMARY KEY,"
+                "avatar TEXT NOT NULL DEFAULT '',"
+                "seen_at REAL NOT NULL)")
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS discord_user_name ("
+                "user_id TEXT NOT NULL,"
+                "name TEXT NOT NULL,"
+                "PRIMARY KEY (user_id, name))")
 
     def _conn(self):
         conn = sqlite3.connect(self.db_path, timeout=10)
@@ -388,17 +432,64 @@ class UserDatabase:
         with self._conn() as conn:
             return conn.execute("DELETE FROM discord_link WHERE discord_key=?", (discord_key,)).rowcount > 0
 
+    def _linked_names(self):
+        """[(discord_key, Discord 名, Web 显示名)],没有 Web 显示名的不算。"""
+        with self._conn() as conn:
+            rows = conn.execute("SELECT l.discord_key, l.discord_name, u.alias, u.email FROM discord_link l "
+                                "LEFT JOIN web_user u ON u.identity = l.identity").fetchall()
+        named = ((r['discord_key'], r['discord_name'],
+                  r['alias'] or (r['email'].split('@', 1)[0] if r['email'] else None)) for r in rows)
+        return [row for row in named if row[2]]
+
     def requester_display_names(self):
         """{Discord 名: Web 显示名}:统计页把同一个人在聊天和 Web 上的点歌合并。"""
+        return {name: display for _key, name, display in self._linked_names() if name}
+
+    def linked_display_names(self):
+        """{Discord 账号 id: Web 显示名}。"""
+        return {key.split(':', 1)[1]: display for key, _name, display in self._linked_names()
+                if key.startswith('discord:')}
+
+    # ---- 见过的 Discord 账号(bot/discord_users.py) --------------------------------
+
+    def save_discord_user(self, user_id, name, avatar, seen_at):
         with self._conn() as conn:
-            rows = conn.execute("SELECT l.discord_name, u.alias, u.email FROM discord_link l "
-                                "LEFT JOIN web_user u ON u.identity = l.identity").fetchall()
-        names = {}
-        for r in rows:
-            display = r['alias'] or (r['email'].split('@', 1)[0] if r['email'] else None)
-            if r['discord_name'] and display:
-                names[r['discord_name']] = display
-        return names
+            conn.execute("INSERT OR REPLACE INTO discord_user (user_id, avatar, seen_at) VALUES (?, ?, ?)",
+                         (user_id, avatar, seen_at))
+            if name:
+                conn.execute("INSERT OR IGNORE INTO discord_user_name (user_id, name) VALUES (?, ?)",
+                             (user_id, name))
+
+    def discord_users(self):
+        with self._conn() as conn:
+            return conn.execute("SELECT user_id, avatar, seen_at FROM discord_user").fetchall()
+
+    def discord_user_names(self):
+        """[(账号 id, 用过的显示名)]。"""
+        with self._conn() as conn:
+            return [tuple(r) for r in conn.execute("SELECT user_id, name FROM discord_user_name")]
+
+    def accounts_by_name(self):
+        """{点歌时可能用的名字: {谁}}。谁是 Discord 账号 id;没关联 Discord 的 Web 用户是他的身份键,
+        也要算进来:名字一样就说不准是哪一个。"""
+        with self._conn() as conn:
+            linked = conn.execute("SELECT discord_key, identity, discord_name FROM discord_link").fetchall()
+            users = conn.execute("SELECT identity, alias, email FROM web_user").fetchall()
+        accounts = {}
+
+        def add(name, who):
+            if name:
+                accounts.setdefault(name, set()).add(who.removeprefix('discord:'))
+
+        for user_id, name in self.discord_user_names():
+            add(name, user_id)
+        owner = {}
+        for r in linked:
+            owner[r['identity']] = r['discord_key']
+            add(r['discord_name'], r['discord_key'])
+        for r in users:
+            add(owner_display_name(r['identity'], r['alias'], r['email']), owner.get(r['identity'], r['identity']))
+        return accounts
 
     # ---- 歌单 ---------------------------------------------------------------
 
@@ -758,10 +849,6 @@ def _validate_name(name):
     return name
 
 
-def _payload():
-    return request.get_json(silent=True) or request.form or {}
-
-
 def _owner():
     ident = current_identity()
     if not ident.key or var.user_db is None:
@@ -853,8 +940,6 @@ def enqueue(wrappers, mode):
         for item in items:
             var.cache[item.id] = item
         web_context.playlist().extend(wrappers)
-        # 不走 resume():current_index 为 -1 时它会先 next() 一次,
-        # 主循环再 next() 一次,第一首就被跳过了
         web_context.session().is_pause = False
     elif mode == 'next':
         index = web_context.playlist().current_index + 1
@@ -877,8 +962,10 @@ def create_blueprint(requires_auth):
         data['jwt_verified'] = data['source'] == 'cloudflare-jwt'
         data['discord'] = var.user_db.discord_link_for(ident.key) if ident.key and var.user_db else None
         data.update(_discord_login_fields(ident))
+        import web_cache
         import web_logs
         data['can_view_logs'] = web_logs.can_view()
+        data['can_manage_cache'] = web_cache.can_manage()
         return data
 
     @api.route('/me', methods=['GET'])
@@ -919,7 +1006,7 @@ def create_blueprint(requires_auth):
         except AliasTakenError:
             return jsonify({'error': 'alias_taken'}), 409
         ident.alias = alias or None
-        log.info("web: %s set alias to %r", ident.key, alias)
+        log.info("web: %s set alias to %r", _for_log(ident.key), _for_log(alias or ''))
         return jsonify(_me_payload(ident))
 
     @api.route('/playlists', methods=['GET'])
@@ -1034,7 +1121,7 @@ def create_blueprint(requires_auth):
         if not var.user_db.set_public(owner, playlist_id, public):
             abort(404)
         playlist = var.user_db.get_playlist(owner, playlist_id)
-        log.info("web: %s made playlist %r %s", current_user_name(), playlist['name'],
+        log.info("web: %s made playlist %r %s", current_user_name(), _for_log(playlist['name']),
                  'public' if public else 'private')
         return jsonify(playlist)
 
@@ -1050,7 +1137,8 @@ def create_blueprint(requires_auth):
         except ValueError:
             return jsonify({'error': 'too_many_playlists'}), 409
         var.user_db.add_items(owner, new_id, source['items'])
-        log.info("web: %s copied playlist %r (%d)", current_user_name(), source['name'], playlist_id)
+        log.info("web: %s copied playlist %r (%s)", current_user_name(), _for_log(source['name']),
+                 _for_log(playlist_id))
         return jsonify(var.user_db.get_playlist(owner, new_id))
 
     @api.route('/playlists/<int:playlist_id>', methods=['DELETE'])
@@ -1134,8 +1222,8 @@ def create_blueprint(requires_auth):
             tag_group(wrappers, playlist['name'], 'playlist', playlist_id)
         enqueue(wrappers, mode)
         log.info("web: %s queued %d item(s) from playlist %r%s (%s)",
-                 user, len(wrappers), playlist['name'],
-                 '' if playlist['mine'] else f" by {playlist.get('owner_name')}", mode)
+                 user, len(wrappers), _for_log(playlist['name']),
+                 '' if playlist['mine'] else _for_log(f" by {playlist.get('owner_name')}"), _for_log(mode))
         status = web_api.status_payload()
         status['queued'] = len(wrappers)
         status['skipped'] = len(entries) - len(wrappers)

@@ -7,7 +7,9 @@ import logging
 
 import variables as var
 from bot import library_scope
-from database import Condition
+from constants import tr_cli as tr
+from database import RECENT_TAG, Condition
+from media import song_name
 
 log = logging.getLogger("bot")
 
@@ -29,12 +31,12 @@ def _queue(bot, ctx, current):
     current_index = playlist.current_index
     for i, wrapper in enumerate(list(playlist)):
         try:
-            title = wrapper.format_title()
+            title = song_name.shown(wrapper, bot.guild_id).label or wrapper.format_title()
         except Exception:
             continue
         if not _matches(current, title, str(i + 1)):
             continue
-        marker = '▶ ' if i == current_index else ''
+        marker = f"{tr('np_status_playing')} · " if i == current_index else ''
         out.append((f"{i + 1}. {marker}{title}", i + 1))
         if len(out) >= LIMIT:
             break
@@ -76,9 +78,11 @@ def _tag(bot, ctx, current):
     prefix = f"{head}," if head else ''
     out = []
     for tag in sorted(var.music_db.query_all_tags(library_scope.scoped_guild(bot.guild_id))):
-        if _matches(last, tag):
+        # 自动打的"最近加的"照样能选,只是显示成译名
+        name = tr('tag_recent_added') if tag == RECENT_TAG else tag
+        if _matches(last, tag, name):
             value = f"{prefix}{tag}"
-            out.append((value, value))
+            out.append((f"{prefix}{name}", value))
         if len(out) >= LIMIT:
             break
     return out

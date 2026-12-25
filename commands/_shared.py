@@ -61,13 +61,13 @@ def send_multi_lines_in_channel(bot, lines, linebreak="<br />"):
 
 def send_item_added_message(bot, wrapper, index, text):
     if index == bot.playlist.current_index + 1:
-        bot.send_msg(tr('file_added', item=wrapper.format_song_string()) +
+        bot.send_msg(tr('file_added', item=wrapper.format_song_string(bot.guild_id)) +
                      tr('position_in_the_queue', position=tr('next_to_play')), text)
     elif index == len(bot.playlist) - 1:
-        bot.send_msg(tr('file_added', item=wrapper.format_song_string()) +
+        bot.send_msg(tr('file_added', item=wrapper.format_song_string(bot.guild_id)) +
                      tr('position_in_the_queue', position=tr('last_song_on_the_queue')), text)
     else:
-        bot.send_msg(tr('file_added', item=wrapper.format_song_string()) +
+        bot.send_msg(tr('file_added', item=wrapper.format_song_string(bot.guild_id)) +
                      tr('position_in_the_queue', position=f"{index + 1}/{len(bot.playlist)}."), text)
 
 

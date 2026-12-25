@@ -1,158 +1,123 @@
 @import "tailwindcss";
+@import "@fortawesome/fontawesome-svg-core/styles.css" layer(base);
+@import "./styles/ui.css";
+@import "./styles/shell.css";
 /* dist 提交在仓库里:不排除的话 Tailwind 会扫描上一次的构建产物,同样的源码在 CI 里得出不同的 CSS */
 @source not "../dist";
 
-/* ==========================================================================
-   Design tokens - the single source of truth for color, radius and shadow.
-   Light is the default; dark kicks in via prefers-color-scheme and can be
-   forced either way with [data-theme] set on <html> by the theme toggle
-   (and before mount by public/assets/theme-init.js).
+/* 数字和西文用 Barlow(路牌字体),时间表上的钟点远看也认得清。中日文用系统字体。
+   许可证在 assets/fonts/OFL.txt */
+@font-face { font-family: Barlow; src: url("./assets/fonts/barlow-500.woff2") format("woff2"); font-weight: 400 500; font-display: swap; }
+@font-face { font-family: Barlow; src: url("./assets/fonts/barlow-600.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: Barlow; src: url("./assets/fonts/barlow-700.woff2") format("woff2"); font-weight: 700 800; font-display: swap; }
 
-   Contrast (WCAG 2.x, measured against --c-bg, --c-surface, --c-surface-2
-   and --c-accent-soft over bg/surface):
-   - text, text-muted, text-faint, accent, danger, success, warning are all
-     >= 4.5:1 in both schemes, so any of them can color small text.
-   - --c-decor is NOT text: only decorative or disabled glyphs (drag grip,
-     chevrons, placeholder art). It is ~2.5:1 on purpose.
-   - --c-accent is >= 3:1 everywhere, so it doubles as the focus ring color.
+/* ==========================================================================
+   颜色、圆角、间距只在这里定。浅色是默认;系统是深色、或者 <html> 上写了
+   data-theme="dark" 时用深色(theme-init.js 在首帧之前就写好)。
+
+   对比度(WCAG 2.x):ink、soft、warn、danger 在 bg / panel / raised 上都 >= 4.5:1;
+   track、mark、mid >= 3:1,只画图形(轨道、图表),不写字。
+   --now 只标正在放的那一首,别处不用。
    ========================================================================== */
 
 :root {
-  /* surfaces */
-  --c-bg: #f6f6f8;
-  --c-surface: #ffffff;
-  --c-surface-2: #eeeef2;
-  --c-border: #e2e2e8;
+  --bg: #F1F3F6;
+  --panel: #E1E6ED;
+  --raised: #DFE4EB;
+  --ink: #171C26;
+  --soft: #4C5667;
+  --line: #CDD4DE;
+  --hover: #E1E6ED;
+  --track: #8591A5;
+  --mark: #36425A;
+  --mid: #74819A;
+  --warn: #7C5600;
+  --danger: #B3261E;
+  --none-bg: #CBD3DF;
+  --none-ink: #171C26;
+  --chip: #CBD3DF;
+  --chip-ink: #171C26;
+  --menu: #FFFFFF;
 
-  /* text */
-  --c-text: #17171c;
-  --c-text-muted: #5b5b66;
-  --c-text-faint: #656571;
-  --c-decor: #a3a3b0;
+  --now: #FFD02E;
+  --now-ink: #1A1600;
 
-  /* brand */
-  --c-accent: #5848ec;
-  --c-accent-strong: #4838d8;
-  --c-accent-soft: rgba(109, 94, 242, 0.12);
-  --c-on-accent: #ffffff;
+  --cv-r: 4px;
+  --btn-r: 6px;
+  --field-r: 6px;
+  --menu-r: 8px;
+  --pad: 32px;
+  --side: 372px;
 
-  /* feedback */
-  --c-danger: #c0283f;
-  --c-on-danger: #ffffff;
-  --c-success: #127a48;
-  --c-warning: #9a5700;
-
-  /* shape */
-  --radius-s: 8px;
-  --radius-m: 14px;
-  --radius-l: 22px;
-
-  --shadow-1: 0 1px 2px rgba(20, 20, 30, 0.06), 0 2px 8px rgba(20, 20, 30, 0.06);
-  --shadow-2: 0 4px 12px rgba(20, 20, 30, 0.10), 0 12px 32px rgba(20, 20, 30, 0.10);
+  --cjk: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC";
+  --font: Barlow, var(--cjk), system-ui, sans-serif;
 
   color-scheme: light;
 }
+/* 日文界面优先用日文字体显示汉字 */
+:root:lang(ja) {
+  --cjk: "Hiragino Sans", "Yu Gothic UI", "Meiryo", "Noto Sans CJK JP";
+}
+
+@media (max-width: 1199px) { :root { --side: 252px; --pad: 22px; } }
+@media (max-width: 719px) { :root { --pad: 16px; } }
 
 @media (prefers-color-scheme: dark) {
-  :root {
-    --c-bg: #101014;
-    --c-surface: #17171d;
-    --c-surface-2: #1f1f27;
-    --c-border: #2a2a34;
-
-    --c-text: #ececf1;
-    --c-text-muted: #9a9aa8;
-    --c-text-faint: #878791;
-    --c-decor: #5c5c6a;
-
-    --c-accent: #8d80ff;
-    --c-accent-strong: #9a8eff;
-    --c-accent-soft: rgba(133, 119, 255, 0.16);
-    --c-on-accent: #14121f;
-
-    --c-danger: #ef6b7a;
-
-    --c-on-danger: #14121f;
-    --c-success: #2aa568;
-    --c-warning: #d48806;
-
-    --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4), 0 2px 8px rgba(0, 0, 0, 0.35);
-    --shadow-2: 0 4px 12px rgba(0, 0, 0, 0.45), 0 12px 32px rgba(0, 0, 0, 0.45);
-
+  :root:not([data-theme="light"]) {
+    --bg: #1C2027;
+    --panel: #14171D;
+    --raised: #2A303A;
+    --ink: #EDF0F5;
+    --soft: #A9B3C2;
+    --line: #343B47;
+    --hover: #2A303A;
+    --track: #66728A;
+    --mark: #C3CDDD;
+    --mid: #7F8CA3;
+    --warn: #F2C14E;
+    --danger: #FF8F80;
+    --none-bg: #3A4250;
+    --none-ink: #EDF0F5;
+    --chip: #3A4250;
+    --chip-ink: #EDF0F5;
+    --menu: #2F3642;
     color-scheme: dark;
   }
 }
 
-:root[data-theme="light"] {
-  --c-bg: #f6f6f8;
-  --c-surface: #ffffff;
-  --c-surface-2: #eeeef2;
-  --c-border: #e2e2e8;
-  --c-text: #17171c;
-  --c-text-muted: #5b5b66;
-  --c-text-faint: #656571;
-  --c-decor: #a3a3b0;
-  --c-accent: #5848ec;
-  --c-accent-strong: #4838d8;
-  --c-accent-soft: rgba(109, 94, 242, 0.12);
-  --c-on-accent: #ffffff;
-  --c-danger: #c0283f;
-  --c-on-danger: #ffffff;
-  --c-success: #127a48;
-  --c-warning: #9a5700;
-  --shadow-1: 0 1px 2px rgba(20, 20, 30, 0.06), 0 2px 8px rgba(20, 20, 30, 0.06);
-  --shadow-2: 0 4px 12px rgba(20, 20, 30, 0.10), 0 12px 32px rgba(20, 20, 30, 0.10);
-  color-scheme: light;
-}
-
-/* data-theme-default="dark": set by theme-init.js inside the Discord Activity on
-   WebKit (iOS), where prefers-color-scheme reports the phone setting rather than
-   Discord's theme. It only applies while nothing is pinned. */
+/* data-theme-default="dark":iOS 的 Activity 里 prefers-color-scheme 报的是手机的设置,
+   不是 Discord 的主题,theme-init.js 会写上这个;只在没有手动选主题时生效 */
 :root[data-theme="dark"],
 :root[data-theme-default="dark"]:not([data-theme]) {
-  --c-bg: #101014;
-  --c-surface: #17171d;
-  --c-surface-2: #1f1f27;
-  --c-border: #2a2a34;
-  --c-text: #ececf1;
-  --c-text-muted: #9a9aa8;
-  --c-text-faint: #878791;
-  --c-decor: #5c5c6a;
-  --c-accent: #8d80ff;
-  --c-accent-strong: #9a8eff;
-  --c-accent-soft: rgba(133, 119, 255, 0.16);
-  --c-on-accent: #14121f;
-  --c-danger: #ef6b7a;
-  --c-on-danger: #14121f;
-  --c-success: #2aa568;
-  --c-warning: #d48806;
-  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4), 0 2px 8px rgba(0, 0, 0, 0.35);
-  --shadow-2: 0 4px 12px rgba(0, 0, 0, 0.45), 0 12px 32px rgba(0, 0, 0, 0.45);
+  --bg: #1C2027;
+  --panel: #14171D;
+  --raised: #2A303A;
+  --ink: #EDF0F5;
+  --soft: #A9B3C2;
+  --line: #343B47;
+  --hover: #2A303A;
+  --track: #66728A;
+  --mark: #C3CDDD;
+  --mid: #7F8CA3;
+  --warn: #F2C14E;
+  --danger: #FF8F80;
+  --none-bg: #3A4250;
+  --none-ink: #EDF0F5;
+  --chip: #3A4250;
+  --chip-ink: #EDF0F5;
+  --menu: #2F3642;
   color-scheme: dark;
 }
 
-/* Bridge tokens into Tailwind utility names (bg-surface, text-muted, ...) */
 @theme inline {
-  --color-bg: var(--c-bg);
-  --color-surface: var(--c-surface);
-  --color-surface-2: var(--c-surface-2);
-  --color-border-c: var(--c-border);
-  --color-ink: var(--c-text);
-  --color-muted: var(--c-text-muted);
-  --color-faint: var(--c-text-faint);
-  --color-decor: var(--c-decor);
-  --color-accent: var(--c-accent);
-  --color-accent-strong: var(--c-accent-strong);
-  --color-accent-soft: var(--c-accent-soft);
-  --color-on-accent: var(--c-on-accent);
-  --color-danger: var(--c-danger);
-  --color-on-danger: var(--c-on-danger);
-  --color-success: var(--c-success);
-  --color-warning: var(--c-warning);
-  --radius-s: var(--radius-s);
-  --radius-m: var(--radius-m);
-  --radius-l: var(--radius-l);
-  --font-sans: "Inter var", system-ui, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-raised: var(--raised);
+  --color-ink: var(--ink);
+  --color-soft: var(--soft);
+  --color-line: var(--line);
+  --color-danger: var(--danger);
+  --font-sans: var(--font);
 }
 
 html, body, #app {
@@ -161,9 +126,10 @@ html, body, #app {
 
 body {
   margin: 0;
-  background: var(--c-bg);
-  color: var(--c-text);
-  font-family: system-ui, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+  overflow: hidden; /* 滚动的是 .main,不是整页 */
+  background: var(--bg);
+  color: var(--ink);
+  font: 400 .9375rem/1.45 var(--font);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -184,30 +150,6 @@ html.embedded body {
   box-sizing: border-box;
 }
 
-/* 真正滚动的是视口,视口只读根元素的 overscroll-behavior(不像 overflow 会从 body 传过去) */
-html.embedded {
-  overscroll-behavior: none;
-
-  /* Metro 版面(src/metro/)的令牌:只有 Activity 里用。系统字体,不加载网络字体
-     (Activity 的 iframe 只能访问自己的域名)。日文界面优先用日文字体显示汉字。 */
-  --m-cjk: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC";
-  --m-font: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, var(--m-cjk), sans-serif;
-  --m-font-display: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, var(--m-cjk), sans-serif;
-  /* 平铺磁贴的底色:和背景拉开一点距离。text-muted 在上面两种配色都 >= 4.5:1(text-faint 不够,磁贴上不用) */
-  --m-tile: color-mix(in oklab, var(--c-text) 8%, var(--c-bg));
-  --m-tile-hover: color-mix(in oklab, var(--c-text) 13%, var(--c-bg));
-  /* 进度 / 音量的轨道:进度条没有滑块,轨道就是控件的边界,和磁贴、背景都要 >= 3:1(WCAG 1.4.11);
-     播放进度(--c-text)和轨道之间也仍 >= 3:1 */
-  --m-track: color-mix(in oklab, var(--c-text) 50%, transparent);
-  --m-gap: 0.5rem;
-  /* 左右边距:手机 16px,窄 ~26px,宽 40px(iframe 里视口就是 Activity 的框) */
-  --m-pad: clamp(1rem, 4vw, 2.5rem);
-}
-
-html.embedded:lang(ja) {
-  --m-cjk: "Hiragino Sans", "Yu Gothic UI", "Meiryo", "Noto Sans CJK JP";
-}
-
 /* ==========================================================================
    Global accessibility layer. Everything below is deliberately NOT inside a
    @layer: unlayered rules beat Tailwind's layered utilities (outline-none,
@@ -216,11 +158,17 @@ html.embedded:lang(ja) {
    :focus-visible style still wins when it needs a different ring.
    ========================================================================== */
 
-/* Focus ring: --c-accent is >= 3:1 against every surface in both schemes. */
+/* Focus ring: ink on every surface; --focus overrides it where the surface is yellow, and
+   --focus-at pulls it inside controls that fill a clipped box. styles/*.css is layered and
+   cannot override the outline itself, so set these two there. */
 :where(a[href], button, input, select, textarea, summary, [role="slider"], [role="button"],
   [role="tab"], [role="switch"], [role="option"], [tabindex], [contenteditable]):focus-visible {
-  outline: 2px solid var(--c-accent);
-  outline-offset: 2px;
+  outline: 2px solid var(--focus, var(--ink));
+  outline-offset: var(--focus-at, 2px);
+}
+/* The whole .field shows the ring (ui.css). */
+.field input:focus-visible {
+  outline: none;
 }
 
 /* App.vue gives <main> a temporary tabindex="-1" to park focus while the control that had
@@ -237,6 +185,9 @@ main[tabindex="-1"]:focus {
    globally: dense row toolbars (queue, playlists) would overflow a 320px screen
    with seven 44px buttons. */
 @layer base {
+  button { cursor: pointer; }
+  button:disabled { cursor: default; opacity: .45; }
+
   :where(button, select, textarea, [role="button"],
     input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="hidden"])) {
     min-block-size: 24px;
@@ -246,6 +197,14 @@ main[tabindex="-1"]:focus {
   :where(label:has(> input[type="checkbox"], > input[type="radio"])) {
     min-block-size: 24px;
   }
+}
+
+/* 哪里都不显示浏览器自带的滚动条:Windows 上它占宽度,换页翻动时还会挡住内容。
+   滚动本身不变(滚轮、触摸、键盘)。写在这一处,新加的滚动区域也一样 */
+* { scrollbar-width: none; }
+/* Safari 18.2 之前不认识上面那一条 */
+@supports not (scrollbar-width: none) {
+  ::-webkit-scrollbar { display: none; }
 }
 
 /* iOS Safari / WKWebView zooms the page when a focused field is under 16px. Only
@@ -321,3 +280,4 @@ dialog::backdrop {
     border: 1px solid CanvasText;
   }
 }
+

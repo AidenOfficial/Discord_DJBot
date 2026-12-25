@@ -214,12 +214,32 @@ class _RootTap(logging.Handler):
         self.buffer.handle(record)
 
 
+class _ReconnectFilter(logging.Filter):
+    """discord.py 断线后自己重连,却记成 ERROR(带 traceback),日志页的错误数虚高。
+    只把"正在重试"的这几句降成 WARNING,它的其他 ERROR 照旧。"""
+
+    MESSAGES = {
+        'discord.shard': ('Attempting a reconnect for shard ID ', 'Failed to connect for shard_id: '),
+        'discord.client': ('Attempting a reconnect in ',),
+        'discord.voice_state': ('Disconnected from voice... Reconnecting in ',
+                                'Failed to connect to voice... Retrying in '),
+    }
+
+    def filter(self, record):
+        if record.levelno == logging.ERROR and str(record.msg).startswith(self.MESSAGES.get(record.name, ())):
+            record.levelno, record.levelname = logging.WARNING, logging.getLevelName(logging.WARNING)
+        return True
+
+
 buffer = LogBuffer()
 
 
 def install(bot_logger):
     """启动时调用一次(在配置好 bot logger 之后)。"""
     bot_logger.addHandler(buffer)
+    for name in _ReconnectFilter.MESSAGES:
+        # 挂在记录它们的 logger 上(挂在 root 上收不到子 logger 的记录):日志页和 docker logs 都跟着变
+        logging.getLogger(name).addFilter(_ReconnectFilter())
     root = logging.getLogger()
     if not root.handlers:
         # root 原本没有 handler 时,第三方 WARNING+ 走的是 logging.lastResort(stderr);

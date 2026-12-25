@@ -123,7 +123,7 @@ def test_session_cookie_flags(config):
 def test_request_body_limits(interface):
     from bot import startup
     assert interface.web.config['MAX_CONTENT_LENGTH'] == 1024 * 1024
-    assert startup.web_server_options()['max_request_body_size'] == 33 * 1024 * 1024
+    assert startup.web_server_options()['max_request_body_size'] == 2 * 1024 * 1024
 
 
 def test_oversized_api_body_rejected(interface):
@@ -168,7 +168,7 @@ def csrf(interface, path='/api/queue', method='POST', headers=None, **kwargs):
 def test_csrf_allows_spa_requests(interface):
     same = {'Origin': 'http://bot.local', 'Sec-Fetch-Site': 'same-origin'}
     assert csrf(interface, headers=same, json={'a': 1}) is None
-    assert csrf(interface, headers=same) is None                      # 没有请求体(/auth/logout、上传 finish)
+    assert csrf(interface, headers=same) is None                      # 没有请求体(/auth/logout)
     assert csrf(interface, method='PUT', headers=same, data=b'x', content_type='application/octet-stream') is None
     assert csrf(interface, json={'a': 1}) is None                     # 不带 Origin / Sec-Fetch 的客户端(curl)
     assert csrf(interface, method='GET', headers={'Origin': 'https://evil.example'}) is None

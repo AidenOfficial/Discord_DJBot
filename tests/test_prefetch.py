@@ -15,13 +15,17 @@ from media.playlist import OneshotPlaylist, RepeatPlaylist, RandomPlaylist  # no
 class FakeWrapper:
     _n = 0
 
-    def __init__(self, ready=False):
+    def __init__(self, ready=False, failed=False):
         FakeWrapper._n += 1
         self.id = "item%03d" % FakeWrapper._n
         self._ready = ready
+        self._failed = failed
 
     def is_ready(self):
         return self._ready
+
+    def is_failed(self):
+        return self._failed
 
 
 class Prefetcher(PlayerMixin):
@@ -114,6 +118,16 @@ class PrefetchTestCase(unittest.TestCase):
         player = Prefetcher()
         player._prefetch_upcoming()
         self.assertEqual([], player.started)
+
+    def test_failed_prefetch_is_not_repeated_on_every_song_change(self):
+        w = [FakeWrapper(ready=True), FakeWrapper(failed=True), FakeWrapper(failed=True), FakeWrapper()]
+        var.playlist = make_playlist(RandomPlaylist, w, current_index=0)
+        player = Prefetcher()
+        player.async_download_next()
+        self.assertEqual([w[3].id], player.started)
+        w[1].format_title = lambda: 'x'
+        player.start_download(w[1])                  # 轮到它了:真正再试一次
+        self.assertEqual([w[3].id, w[1].id], player.started)
 
     def test_window_slides_with_playback(self):
         w = [FakeWrapper(ready=True) for _ in range(3)] + \

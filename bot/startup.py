@@ -52,8 +52,8 @@ def _log_field(value, limit):
     return text if len(text) <= limit else text[:limit] + '...'
 
 
-# 上传按 32 MiB 分片(web_upload),别的请求体都是小 JSON
-MAX_REQUEST_BODY = 33 * 1024 * 1024
+# 请求体都是小 JSON,Flask 那层只放 1 MiB(interface.py);这里略大一点,让超限的请求拿到 Flask 的 JSON 413
+MAX_REQUEST_BODY = 2 * 1024 * 1024
 SESSION_LIFETIME = datetime.timedelta(days=7)
 
 
@@ -260,6 +260,9 @@ def main():
     # Web 用户(Access 邮箱 → 别名)与个人歌单。放 settings 库:它总在磁盘上,
     # 而 save_music_library=False 时 music_db 是 :memory:。
     var.user_db = UserDatabase(var.settings_db_path)
+    # 很久没用的 Discord 网页登录(Cookie 早过期了)不留着 token;Web 界面关着时也要清
+    import web_auth_discord
+    web_auth_discord.purge_saved()
 
     var.music_folder = util.solve_filepath(var.config.get('bot', 'music_folder'))
     if not var.music_folder.endswith(os.sep):
@@ -332,6 +335,12 @@ def main():
     # 歌词(lyrics_lookup 打开时才会排进任务)
     from media import lyrics
     lyrics.start()
+    # 曲库按歌手分类(后台慢慢补,不影响播放)
+    from media import artists
+    artists.start()
+    # 以前认过的歌补上可信度(同一首歌去重要用,只读存着的字段)
+    from media import same_song
+    same_song.start()
 
     # ============================
     #   Crash safety / watchdog

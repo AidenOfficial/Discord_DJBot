@@ -1,4 +1,5 @@
 # coding=utf-8
+import contextlib
 import math
 import struct
 import subprocess as sp
@@ -7,12 +8,18 @@ import time
 
 import variables as var
 from constants import tr_cli as tr
-from media import lyrics, sponsorblock
+from media import lyrics, same_song, song_name, sponsorblock
 from media.cache import ItemNotCachedError, discard_everywhere
-from media.item import BlockedHereError, ValidationFailedError, PreparationFailedError, validating_for
+from media.item import BlockedHereError, DownloadStopped, SongError, ValidationFailedError, validating_for
 
-from . import downloads, library_scope
+from . import downloads, notices
+from .discord_format import plain_text
 from .session_queue import SessionQueue
+
+#: 服务器设置:'1' = 有人手动暂停着,重启后也不自己放
+PAUSED_KEY = 'paused'
+#: bot 的"正在听"两行各自的长度上限(Discord)
+PRESENCE_MAX = 128
 
 
 class PlayerMixin(SessionQueue):
@@ -67,6 +74,8 @@ class PlayerMixin(SessionQueue):
             self._live_retries = 0  # mid-play drop, not a dead stream
         self._live_retries += 1
         if self._live_retries > self.LIVESTREAM_MAX_RETRIES:
+            self._stream_dead = True  # ffmpeg 可能是正常退出的,主循环靠它知道这不是播完了
+            self._live_retry_id = None  # 有人重新点这个台时从头数
             return False
 
         self.log.info("bot: live stream dropped (ffmpeg exit %s after %.0fs), "
@@ -250,20 +259,22 @@ class PlayerMixin(SessionQueue):
                     item.id, item.format_title(), getattr(item, 'type', ''),
                     getattr(music_wrapper, 'user', '') or '',
                     getattr(item, 'duration', 0) or 0, guild_id=self.guild_id or None)
-                library_scope.note(item.id, self.guild_id)
+                music_wrapper.note_origin(self.guild_id)
             except Exception:
                 self.log.debug("bot: could not record play history", exc_info=True)
+            same_song.on_launch(self, music_wrapper)
 
         # 开着"正在播放"面板时不再另发一条文字公告(面板本身就是)
         panel = getattr(getattr(self, 'now_playing', None), 'panel_enabled', False)
         if var.config.getboolean('bot', 'announce_current_music') and not quiet and not panel:
-            self.send_channel_msg(music_wrapper.format_current_playing())
+            self.send_channel_msg(music_wrapper.format_current_playing(self.guild_id))
         try:
-            item = music_wrapper.item()
-            self.update_activity(getattr(item, 'track', '') or music_wrapper.format_title(),
-                                 getattr(item, 'artist', '') or '')
+            # 账号状态所有服务器都看得到:只用自动认出的名字,不用哪个服务器改的(song_name.automatic)
+            name = song_name.automatic(music_wrapper.item())
+            self.update_activity(plain_text(name.title or music_wrapper.format_title(), PRESENCE_MAX),
+                                 plain_text(name.artist, PRESENCE_MAX))
         except Exception:
-            self.update_activity(music_wrapper.format_title())
+            self.update_activity(plain_text(music_wrapper.format_title(), PRESENCE_MAX))
 
         if var.config.getboolean('debug', 'ffmpeg'):
             ffmpeg_debug = "debug"
@@ -353,16 +364,26 @@ class PlayerMixin(SessionQueue):
             # the validation has to be done here.
             next = self.playlist.next_item()
             try:
-                if not next.is_ready():
+                if self._needs_prefetch(next):
                     self.async_download(next)
 
                 break
             except ValidationFailedError as e:
-                self.send_channel_msg(e.msg)
+                notices.report(self, next, e)
                 self.playlist.remove_by_id(next.id)
-                discard_everywhere(next.id, done=self.playlist)
+                discard_everywhere(next.id, done=self.playlist, error=e)
+            except ItemNotCachedError:
+                # 在别处被删掉了。不能让异常冒出去:主循环会以为是正在放的这首出错,把它停掉
+                notices.report(self, next, SongError(reason='removed'))
+                self.playlist.remove_by_id(next.id)
 
         self._prefetch_upcoming()
+
+    @staticmethod
+    def _needs_prefetch(wrapper):
+        """预下载失败过的不再预下载:一次就是整套重试(放不了的 B 站视频一轮半分多钟),而每次切歌、
+        继续播放、拖进度、加歌都会走到这里。轮到它时 start_download 会再真正试一次。"""
+        return not wrapper.is_ready() and not wrapper.is_failed()
 
     def _prefetch_upcoming(self):
         """Pre-download items beyond the immediate next one so queue
@@ -377,13 +398,16 @@ class PlayerMixin(SessionQueue):
             if downloads.active_count() >= self.PREFETCH_MAX_CONCURRENT:
                 break
             try:
-                if not wrapper.is_ready():
+                if self._needs_prefetch(wrapper):
                     self.async_download(wrapper)
             except ValidationFailedError as e:
                 # same cleanup path async_download_next uses
-                self.send_channel_msg(e.msg)
+                notices.report(self, wrapper, e)
                 self.playlist.remove_by_id(wrapper.id)
-                discard_everywhere(wrapper.id, done=self.playlist)
+                discard_everywhere(wrapper.id, done=self.playlist, error=e)
+            except ItemNotCachedError:
+                notices.report(self, wrapper, SongError(reason='removed'))
+                self.playlist.remove_by_id(wrapper.id)
 
     def async_download(self, item):
         # Guard against the same item being downloaded twice concurrently,
@@ -412,8 +436,17 @@ class PlayerMixin(SessionQueue):
         if not item.is_ready():
             self.log.info("bot: current music isn't ready, start downloading.")
             self.async_download(item)
-            self.send_channel_msg(
-                tr('download_in_progress', item=item.format_title()))
+            threading.Thread(target=self._announce_download, args=(item,), name="Announce-" + item.id[:7],
+                             daemon=True).start()
+
+    def _announce_download(self, wrapper):
+        """告诉频道正在下载。发消息要等 Discord 回应,不能拖住切歌;连着切歌时只说停下来的那首。"""
+        time.sleep(1)
+        try:
+            if self.is_waiting_for(wrapper.id):
+                self.send_channel_msg(tr('download_in_progress', item=song_name.chat(wrapper, self.guild_id)))
+        except ItemNotCachedError:
+            pass  # 已经切走、移出缓存了
 
     # 等待分支最多替同一首补发几次下载;再不行就当它失败,免得无限重来
     MAX_DOWNLOAD_KICKS = 3
@@ -435,10 +468,10 @@ class PlayerMixin(SessionQueue):
         if getattr(self, '_kick_id', None) != wrapper.id:
             self._kick_id, self._kick_count = wrapper.id, 0
         if self._kick_count >= self.MAX_DOWNLOAD_KICKS:
-            # 补发了几次还是没就绪(也没报失败):交给 is_failed 分支移出队列
+            # 补发了几次还是没就绪(也没报失败):交给 is_failed 分支说明原因、移出队列
             self.log.warning("bot: %s still not ready after %d download attempts, giving up",
                              wrapper.id[:7], self._kick_count)
-            self.send_channel_msg(tr('unable_download', item=self._safe_title(wrapper)))
+            item.failure = SongError(reason='network')
             item.ready = 'failed'
             return
         self._kick_count += 1
@@ -505,49 +538,61 @@ class PlayerMixin(SessionQueue):
                 self._sponsorblock_prefetch(item)
                 if item.is_ready():
                     return True
+            except ItemNotCachedError:
+                # 校验期间队列被清空 / 这首被删掉了:没人要了,不用下载,也不算失败
+                self.log.info("bot: %s was removed while it was being checked, not downloading it", item.id[:7])
+                return False
             except BlockedHereError as e:
                 # 本服务器封禁的链接:只从这个队列拿掉,别的服务器还能放
-                self.send_channel_msg(e.msg)
+                notices.report(self, item, e)
                 self.drop_from_queue(item.id)
                 return False
             except ValidationFailedError as e:
-                self.send_channel_msg(e.msg)
+                notices.report(self, item, e)
                 self.drop_from_queue(item.id)
-                discard_everywhere(item.id, done=self.playlist)
+                discard_everywhere(item.id, done=self.playlist, error=e)
                 return False
             except Exception:
                 # yt-dlp / 网站返回的意外数据(时长为 None 等)只算这一首失败,
                 # 不能让下载线程带着异常死掉。
                 self.log.exception("bot: unexpected error while validating %s", item.id)
-                self.send_channel_msg(tr('unable_download', item=self._safe_title(item)))
+                notices.report(self, item, SongError(reason='error'))
                 self.drop_from_queue(item.id)
                 return False
 
+            # 下载失败只把原因记在条目上:排在后面的轮到时还会再试一次,
+            # 真要移出队列时由播放循环(is_failed 分支)说明,每个排着它的服务器各说各的
             try:
                 item.prepare()
                 if item.version > ver:
-                    self.playlist.version += 1
+                    self.playlist.touch()
                 return True
-            except PreparationFailedError as e:
-                self.send_channel_msg(e.msg)
+            except ItemNotCachedError:
+                return False  # 同上:开始下载前被删掉了
+            except DownloadStopped:
+                # 下载时被认成了曲库里另一个视频的同一首,队列已经换过去了:不是失败,不告诉谁
+                return False
+            except SongError as e:
+                self._mark_failed(item, e)
                 return False
             except Exception:
                 self.log.exception("bot: unexpected error while downloading %s", item.id)
-                self.send_channel_msg(tr('unable_download', item=self._safe_title(item)))
-                try:
-                    item.item().ready = 'failed'
-                except Exception:
-                    pass
+                self._mark_failed(item, SongError(reason='error'))
                 return False
         finally:
             downloads.end(item.id)
+            # 下载期间(哪怕下载已经下完、只是线程还没结束)并掉的 D,并的时候清不掉;
+            # 现在结束了,没人要的文件、封面和曲库记录马上清。不管是叫停的还是下完的
+            same_song.download_ended(item.id)
 
     @staticmethod
-    def _safe_title(wrapper):
+    def _mark_failed(wrapper, error):
         try:
-            return wrapper.format_title()
-        except Exception:
-            return getattr(wrapper, 'id', '?')
+            item = wrapper.item()
+        except ItemNotCachedError:
+            return
+        item.failure = error
+        item.ready = 'failed'
 
     def _download_progress_reporter(self, wrapper):
         try:
@@ -575,7 +620,8 @@ class PlayerMixin(SessionQueue):
         now = time.time()
         stage = getattr(item, 'stage', None)
         if stage is None:  # 本地文件 / 电台:没有下载阶段
-            stage = 'ready' if wrapper.is_ready() else 'starting'
+            # 不再经过 wrapper 去查缓存:这期间被切走的话会抛错,网页的状态里就没有当前曲了
+            stage = 'ready' if item.is_ready() else 'starting'
         if stage in ('ready',) and self.wait_for_ready:
             stage = 'launching'  # 文件已就绪,马上开始解码
         duration = getattr(item, 'duration', 0) or 0
@@ -646,18 +692,20 @@ class PlayerMixin(SessionQueue):
                     break
             except Exception:
                 break
+            if getattr(item, '_abort_reason', None) == same_song.MERGED and not getattr(item, 'downloading', False):
+                break  # 下载被叫停了(并进了同一首的另一个视频):既不会就绪也不算失败,不会再有进度
 
             now = time.time()
             # 只在 bot 真的在等这首时才播报:后台预下载、边下边播已经在放的,都不刷屏
             waiting = self.is_waiting_for(wrapper.id)
             if waiting and not announced_wait and now - start >= wait_notice_after:
-                title = getattr(item, 'title', '') or getattr(item, 'url', '') or '...'
+                title = song_name.chat(item, self.guild_id) or '...'
                 self.send_channel_msg(tr('download_waiting', item=title, detail=self._prep_detail(wrapper)))
                 announced_wait = True
                 last_msg_time = now
             if waiting and now - start >= grace and getattr(item, 'downloading', False):
                 progress = getattr(item, 'progress', 0.0) or 0.0
-                title = getattr(item, 'title', '') or getattr(item, 'url', '') or '...'
+                title = song_name.chat(item, self.guild_id) or '...'
                 if progress <= 0.0:
                     # 已经说过"在等什么、还要多久"就不再重复"开始下载"
                     if not announced_unknown and not announced_wait and now - last_msg_time >= min_gap:
@@ -680,7 +728,7 @@ class PlayerMixin(SessionQueue):
             except Exception:
                 finished = False
             if finished:
-                title = getattr(item, 'title', '') or getattr(item, 'url', '') or '...'
+                title = song_name.chat(item, self.guild_id) or '...'
                 self.send_channel_msg(tr('download_finished', item=title))
 
     # =======================
@@ -700,10 +748,11 @@ class PlayerMixin(SessionQueue):
                 self.log.debug("bot: idle check failed", exc_info=True)
             try:
                 self._loop_iteration()
-            except Exception:
+            except Exception as e:
                 # A failure while playing one item must never take the whole bot
                 # down. Log it, drop the current ffmpeg process and skip ahead.
                 self.log.exception("bot: unexpected error in playback loop; skipping current item")
+                self._report_skipped(e)
                 if self.thread:
                     try:
                         self.thread.kill()
@@ -727,7 +776,25 @@ class PlayerMixin(SessionQueue):
             if var.config.getboolean('bot', 'save_playlist') \
                     and var.config.get("bot", "save_music_library"):
                 self.log.info("bot: save playlist into database")
-                self.playlist.save()
+                self.save_playback()
+
+    def save_playback(self):
+        """队列和"有人手动暂停着":重启 / 休眠后从这里恢复。"""
+        self.playlist.save()
+        self.save_setting(PAUSED_KEY, '1' if self.is_pause and self.pause_reason is None else '')
+
+    def _report_skipped(self, error):
+        """播放循环出错、当前曲被跳过:告诉点歌的人。"""
+        try:
+            current = self.playlist.current_item()
+            if current:
+                if not isinstance(error, SongError):
+                    # 直播在开播前才取真正的地址,取不到时抛的是 yt-dlp 的异常
+                    live = getattr(current, 'type', '') == 'livestream'
+                    error = SongError(reason='stream_down' if live else 'error')
+                notices.report(self, current, error)
+        except Exception:
+            self.log.exception("bot: could not report the skipped item")
 
     def _autosave_playlist(self):
         # 队列以前只在正常退出时保存:一旦崩溃/被看门狗重启,整条队列就丢了。
@@ -738,11 +805,12 @@ class PlayerMixin(SessionQueue):
         self._last_playlist_save = now
         if not var.config.getboolean('bot', 'save_playlist', fallback=True):
             return
-        version = (id(self.playlist), self.playlist.version, self.playlist.current_index)
+        version = (id(self.playlist), self.playlist.version, self.playlist.current_index,
+                   self.is_pause, self.pause_reason)
         if version == getattr(self, '_saved_playlist_version', None):
             return
         try:
-            self.playlist.save()
+            self.save_playback()
             self._saved_playlist_version = version
         except Exception:
             self.log.debug("bot: playlist autosave failed", exc_info=True)
@@ -760,9 +828,10 @@ class PlayerMixin(SessionQueue):
             # I get raw from ffmpeg thread
             # move playhead forward
             self._loop_status = 'Reading raw'
-            if self.song_start_at == -1:
-                self.song_start_at = time.time() - self.playhead
-            self.playhead = time.time() - self.song_start_at
+            if not self.on_interrupting:  # 正被停掉的这首不能再动进度:换歌的已经把它归零给下一首用了
+                if self.song_start_at == -1:
+                    self.song_start_at = time.time() - self.playhead
+                self.playhead = time.time() - self.song_start_at
 
             if not self.on_interrupting and self._sponsorblock_skip():
                 return
@@ -801,113 +870,173 @@ class PlayerMixin(SessionQueue):
         else:
             time.sleep(0.1)
 
-        if not self.is_pause and not raw_music:
-            # bot is not paused, but the ffmpeg thread produced no audio: the
-            # song finished, the bot just resumed from pause, or ffmpeg died.
-            ffmpeg_rc = None
-            if self.thread:
-                try:
+        if self.is_pause or raw_music:
+            return
+        # bot is not paused, but the ffmpeg thread produced no audio: the
+        # song finished, the bot just resumed from pause, or ffmpeg died.
+        # 拿不到锁 = 有人正在换歌,由他定接下来放哪首,这里不能自己 next()
+        if not self._switch_lock.acquire(blocking=False):
+            return
+        try:
+            song, start_from, switches = self._after_silence(), self.playhead, self._switches
+        finally:
+            self._switch_lock.release()
+        if song:
+            self._launch(song, start_from, switches)
+
+    def _after_silence(self):
+        """没有声音了:收拾上一首,走到下一首或者接着等。返回现在可以开始放的那首,没有就是 None。"""
+        ffmpeg_rc = None
+        if self.thread:
+            try:
+                if self.thread is self._abandoned:
+                    # 换歌时停掉的:怎么结束的和现在的当前曲无关,不能拿来判它放不了
+                    self.thread.kill()
+                else:
                     ffmpeg_rc = self.thread.wait(timeout=1)
+            except Exception:
+                # Still running (e.g. an interrupt that didn't go through the
+                # fadeout branch). We force-kill it ourselves, so this is not
+                # a decode failure - leave ffmpeg_rc as None so it isn't
+                # mistaken for a bad codec (Windows kill() returns 1, not -9).
+                try:
+                    self.thread.kill()
                 except Exception:
-                    # Still running (e.g. an interrupt that didn't go through the
-                    # fadeout branch). We force-kill it ourselves, so this is not
-                    # a decode failure - leave ffmpeg_rc as None so it isn't
-                    # mistaken for a bad codec (Windows kill() returns 1, not -9).
-                    try:
-                        self.thread.kill()
-                    except Exception:
-                        pass
-            self.thread = None
-            self.on_interrupting = False
+                    pass
+        self.thread = None
+        self.on_interrupting = False
 
-            # Stream-while-downloading: if ffmpeg exited while the current
-            # item is still downloading, wait for more data instead of
-            # advancing (or misreading the early EOF as a decode failure).
-            if ffmpeg_rc is not None and self._stream_rewait(ffmpeg_rc):
-                self.last_ffmpeg_err = ""
-                return
-
-            # A live stream dying mid-play (segment URL expired, network
-            # hiccup) is not a bad file: re-resolve the stream URL and
-            # relaunch, up to a few consecutive dead starts in a row.
-            if ffmpeg_rc is not None and ffmpeg_rc not in (-9, -15) \
-                    and self._livestream_retry(ffmpeg_rc):
-                return
-
-            # A non-zero ffmpeg exit code that we didn't cause ourselves
-            # (SIGKILL=-9 / SIGTERM=-15) means the track failed to decode - an
-            # unsupported codec, or a corrupt / truncated file.
-            if ffmpeg_rc is not None and ffmpeg_rc not in (0, -9, -15) \
-                    and self.playlist.current_index != -1:
-                current = self.playlist.current_item()
-                if current:
-                    self.log.error("bot: cannot play music %s (ffmpeg exit %s)",
-                                   current.format_debug_string(), ffmpeg_rc)
-                    if self.last_ffmpeg_err:
-                        self.log.error("bot: ffmpeg said: %s", self.last_ffmpeg_err)
-                    self.send_channel_msg(tr('unable_play', item=current.format_title()))
-                    self.drop_from_queue(current.id)
-                    discard_everywhere(current.id, done=self.playlist)
+        # Stream-while-downloading: if ffmpeg exited while the current
+        # item is still downloading, wait for more data instead of
+        # advancing (or misreading the early EOF as a decode failure).
+        if ffmpeg_rc is not None and self._stream_rewait(ffmpeg_rc):
             self.last_ffmpeg_err = ""
+            return None
 
-            if getattr(self, '_switching', False):
-                return  # play() 正在换歌,由它来定接下来放哪首
+        # A live stream dying mid-play (segment URL expired, network
+        # hiccup) is not a bad file: re-resolve the stream URL and
+        # relaunch, up to a few consecutive dead starts in a row.
+        if ffmpeg_rc is not None and ffmpeg_rc not in (-9, -15) \
+                and self._livestream_retry(ffmpeg_rc):
+            return None
 
-            # move to the next song.
-            if not self.wait_for_ready:  # if wait_for_ready flag is not true, move to the next song.
-                if self.playlist.next():
-                    current = self.playlist.current_item()
-                    self._quiet_relaunch = False  # 换了新歌,跳片段留下的静默标记作废
-                    self.log.debug(f"bot: next into the song: {current.format_debug_string()}")
-                    try:
-                        self.start_download(current)
-                        self.wait_for_ready = True
+        # A non-zero ffmpeg exit code that we didn't cause ourselves
+        # (SIGKILL=-9 / SIGTERM=-15) means the track failed to decode - an
+        # unsupported codec, or a corrupt / truncated file. So does a clean
+        # exit from the very start of the song without a single sample.
+        silent = ffmpeg_rc == 0 and self.read_pcm_size == 0 and self.playhead < 1
+        dead = self.__dict__.pop('_stream_dead', False)
+        if ffmpeg_rc is not None and (ffmpeg_rc not in (0, -9, -15) or silent or dead) \
+                and self.playlist.current_index != -1:
+            current = self.playlist.current_item()
+            if current:
+                self.log.error("bot: cannot play music %s (ffmpeg exit %s)",
+                               current.format_debug_string(), ffmpeg_rc)
+                if self.last_ffmpeg_err:
+                    self.log.error("bot: ffmpeg said: %s", self.last_ffmpeg_err)
+                stream = getattr(current, 'type', '') in ('radio', 'livestream')
+                error = SongError(reason='stream_down' if stream else 'unplayable')
+                notices.report(self, current, error)
+                self.drop_from_queue(current.id)
+                discard_everywhere(current.id, done=self.playlist, error=error)
+        self.last_ffmpeg_err = ""
 
-                        self.song_start_at = -1
-                        self.playhead = 0
+        # move to the next song.
+        if not self.wait_for_ready:  # if wait_for_ready flag is not true, move to the next song.
+            if self._advance() is False:
+                self._loop_status = 'Empty queue'
+                self.update_activity(None)
+            return None
 
-                    except ValidationFailedError as e:
-                        self.send_channel_msg(e.msg)
-                        self.drop_from_queue(current.id)
-                        discard_everywhere(current.id, done=self.playlist)
-                else:
-                    self._loop_status = 'Empty queue'
-                    self.update_activity(None)
-            else:
-                # if wait_for_ready flag is true, means the pointer is already
-                # pointing to target song. start playing
-                current = self.playlist.current_item()
-                if current and not self._still_cached(current):
-                    # 条目已经被删掉(别的会话播放失败 / 封禁 / 从曲库删除):移出队列,接着放下一首
-                    self.wait_for_ready = False
-                    self.drop_from_queue(current.id)
-                elif current:
-                    if current.is_ready():
-                        self.wait_for_ready = False
-                        self.read_pcm_size = 0
+        # if wait_for_ready flag is true, means the pointer is already
+        # pointing to target song. start playing
+        current = self.playlist.current_item()
+        if not current:
+            self.wait_for_ready = False
+        elif not self._still_cached(current):
+            # 条目已经被删掉(别的会话播放失败 / 封禁 / 从曲库删除):移出队列,接着放下一首
+            self.wait_for_ready = False
+            notices.report(self, current, SongError(reason='removed'))
+            self.drop_from_queue(current.id)
+        elif current.is_ready():
+            return self._starting(current)
+        elif current.is_failed() and not downloads.is_active(current.id):
+            # (有线程在下就是正在重试,等它的结果)
+            # 先退出等待,drop_from_queue 才知道接下来要 next()
+            self.wait_for_ready = False
+            notices.report(self, current,
+                           getattr(current.item(), 'failure', None) or SongError(reason='network'))
+            self.drop_from_queue(current.id)
+        elif self._stream_playable(current):
+            # enough of the download is on disk: start playing
+            # from the playhead while yt-dlp keeps writing
+            return self._starting(current)
+        else:
+            self._loop_status = 'Wait for the next item to be ready'
+            self._ensure_downloading(current)
+        return None
 
-                        self.launch_music(current, self.playhead)
-                        self.last_volume_cycle_time = time.time()
-                        self.async_download_next()
-                    elif current.is_failed():
-                        # 先退出等待,drop_from_queue 才知道接下来要 next()
-                        self.wait_for_ready = False
-                        self.drop_from_queue(current.id)
-                    elif self._stream_playable(current):
-                        # enough of the download is on disk: start playing
-                        # from the playhead while yt-dlp keeps writing
-                        self.wait_for_ready = False
-                        self.read_pcm_size = 0
+    def _starting(self, wrapper):
+        # 指针上的这首现在开始放:放完后的 next() 要往前走。在 wait_for_ready 之前清,之后才删当前曲的会重新设上
+        self.playlist._stay_once = False
+        self.wait_for_ready = False
+        self.read_pcm_size = 0
+        return wrapper
 
-                        self.launch_music(current, self.playhead)
-                        self.last_volume_cycle_time = time.time()
-                        # note: no async_download_next() here - the current
-                        # item is still downloading, don't compete with it
-                    else:
-                        self._loop_status = 'Wait for the next item to be ready'
-                        self._ensure_downloading(current)
-                else:
-                    self.wait_for_ready = False
+    def _launch(self, wrapper, start_from, switches):
+        """开始放 wrapper。不拿着换歌的锁:直播要先取地址,可能好几秒。
+        switches 是决定放它的时候换过几次歌;启动期间又换了歌,就把刚起来的这首停掉。"""
+        ready, error = False, None
+        try:
+            ready = wrapper.is_ready()
+            self.launch_music(wrapper, start_from)
+        except Exception as e:
+            error = e
+        with self._switch_lock:
+            if switches != self._switches:
+                # 切走的那首移出缓存后启动到一半会出错,那不是现在的当前曲的错
+                if error:
+                    self.log.debug("bot: %s was switched away while starting: %r", wrapper.id[:7], error)
+                if self.thread:
+                    self.thread.kill()
+                    self.thread = None
+                self.on_interrupting = False
+                return
+        if error:
+            raise error
+        self.last_volume_cycle_time = time.time()
+        if ready:  # 还在下载(边下边放)时不预下载后面的,别抢它的带宽
+            self.async_download_next()
+
+    def _advance(self):
+        """走到下一首,开始准备它。返回这首;这首放不了(已经说明原因、移出队列,再调用一次就是它后面
+        那首)返回 None;没有下一首了返回 False。"""
+        playlist = self.playlist
+        with playlist.playlist_lock:
+            moved = playlist.next()
+            if moved:
+                current = playlist.current_item()
+                # 和指针一起换,这时候读状态的不会看到新歌配着旧进度
+                self.song_start_at = -1
+                self.playhead = 0
+        if not moved:
+            same_song.ended()  # 放完的是队列里最后一首
+            return False
+        self._quiet_relaunch = False  # 换了新歌,跳片段留下的静默标记作废
+        try:
+            self.log.debug(f"bot: next into the song: {current.format_debug_string()}")
+            self.start_download(current)
+        except ItemNotCachedError:
+            notices.report(self, current, SongError(reason='removed'))
+            self.drop_from_queue(current.id)
+            return None
+        except ValidationFailedError as e:
+            notices.report(self, current, e)
+            self.drop_from_queue(current.id)
+            discard_everywhere(current.id, done=self.playlist, error=e)
+            return None
+        self.wait_for_ready = True
+        return current
 
     def volume_cycle(self):
         """音量向目标值平滑过渡(改音量时不会突变),交给发送端按帧施加。"""
@@ -962,30 +1091,89 @@ class PlayerMixin(SessionQueue):
     #      Play Control
     # =======================
 
-    def play(self, index=-1, start_at=0):
-        # interrupt() 让播放循环看到"没声音了";没有这个标记,循环会当成自然播完自己 next(),
-        # 和下面的 point_to 撞在一起:one-shot 下 next() 删掉当前曲,point_to 再按旧下标删,
-        # 要放的那首被删、放成了后面一首;seek 也会跳到下一首
-        self._switching = True
-        try:
-            if not self.is_pause:
-                self.interrupt()
-            self._quiet_relaunch = False
+    #: 换过几次歌;换歌时停掉的 ffmpeg(见 _switching)
+    _switches = 0
+    _abandoned = None
+    #: 跳过时最多连着试几首:碰上放不了的接着试下一首
+    MAX_SKIP_TRIES = 10
 
+    @property
+    def _switch_lock(self):
+        # 测试替身不走 __init__;setdefault 是原子的,几个线程拿到的是同一把
+        return self.__dict__.setdefault('_switch_mutex', threading.Lock())
+
+    @contextlib.contextmanager
+    def _switching(self):
+        """换歌(play / skip / previous):停掉正在放的,里面改队列指针。同时来几个就一个一个来。
+
+        interrupt() 让播放循环看到"没声音了";不拿着锁的话,循环会当成自然播完自己 next(),
+        和这里改指针撞在一起:one-shot 下 next() 删掉当前曲,point_to 再按旧下标删,
+        要放的那首被删、放成了后面一首;seek 也会跳到下一首。"""
+        with self._switch_lock:
+            try:
+                if not self.is_pause:
+                    self.interrupt()
+                self._quiet_relaunch = False
+                yield
+            finally:
+                self._abandoned = self.thread
+                self._switches += 1
+
+    def play(self, index=-1, start_at=0):
+        with self._switching():
             if index != -1:
                 self.playlist.point_to(index)
+            self._start_current(start_at)
 
-            current = self.playlist.current_item()
-            if not current:
-                return
-
+    def _start_current(self, start_at=0):
+        current = self.playlist.current_item()
+        if not current:
+            return
+        try:
             self.start_download(current)
-            self.is_pause = False
-            self.song_start_at = -1
-            self.playhead = start_at
-            self.wait_for_ready = True
-        finally:
-            self._switching = False
+        except ItemNotCachedError:
+            pass  # 已经从曲库删掉了:播放循环会说明原因、移出队列,接着放下一首
+        self.is_pause = False
+        self.song_start_at = -1
+        self.playhead = start_at
+        self.wait_for_ready = True
+
+    def previous(self):
+        """回到上一首,从头放;没有更早的,就把当前这首从头放。队列是空的返回 False。"""
+        if len(self.playlist) == 0:
+            return False
+        with self._switching():
+            with self.playlist.playlist_lock:
+                self.playlist.step_back()
+                self.song_start_at = -1
+                self.playhead = 0
+            self._start_current()
+        return True
+
+    def skip(self):
+        """跳过当前这首。返回时队列已经指向下一首:网页拿返回的状态直接换画面,连按几次就是过几首。
+        暂停中只换歌,不出声。"""
+        with self._switching():
+            playlist = self.playlist
+            current = playlist.current_item()
+            # 还没出声的不算:统计里会标到它上一次播放头上
+            if current and not self.is_pause and not self.wait_for_ready and var.play_history is not None:
+                try:
+                    var.play_history.mark_skipped(current.id, self.guild_id or None)
+                except Exception:
+                    self.log.debug("bot: could not mark the skipped song", exc_info=True)
+            playlist.skip_current()  # in single-loop mode, break out for one step
+            if self.is_pause:
+                playlist.next()
+                self.song_start_at = -1
+                self.playhead = 0
+                self.pause_at_id = ''
+                self.wait_for_ready = True
+                return
+            self.wait_for_ready = False  # drop_from_queue 据此知道接下来还要 next()
+            for _ in range(self.MAX_SKIP_TRIES):
+                if self._advance() is not None:
+                    break
 
     def seek(self, position):
         """跳到当前曲目的 position 秒(网页拖进度条)。暂停中只改位置,恢复播放时从这里开始。
@@ -1011,16 +1199,20 @@ class PlayerMixin(SessionQueue):
         self.interrupt()
         self.playlist.clear()
         self.wait_for_ready = False
+        self.pause_reason = None
         self.log.info("bot: music stopped. playlist trashed.")
+        same_song.ended()
 
     def stop(self):
         self.interrupt()
         self.is_pause = True
+        self.pause_reason = None
         if len(self.playlist) > 0:
             self.wait_for_ready = True
         else:
             self.wait_for_ready = False
         self.log.info("bot: music stopped.")
+        same_song.ended()
 
     def interrupt(self):
         # Kill the ffmpeg thread
@@ -1034,10 +1226,13 @@ class PlayerMixin(SessionQueue):
             self.song_start_at = -1
             self.read_pcm_size = 0
 
-    def pause(self):
+    def pause(self, reason=None):
+        """reason:bot 自己暂停时写明起因(见 SessionQueue.pause_reason);有人手动暂停不传。
+        自动暂停前先看 is_pause:已经手动暂停着的不能改成自动的,否则回头会被自动继续。"""
         # Kill the ffmpeg thread
         self.interrupt()
         self.is_pause = True
+        self.pause_reason = reason
         self.song_start_at = -1
         current = self.playlist.current_item() if len(self.playlist) > 0 else None
         if current:
@@ -1047,16 +1242,19 @@ class PlayerMixin(SessionQueue):
     def resume(self):
         self.is_pause = False
         if self.playlist.current_index == -1:
-            self.playlist.next()
-            self.playhead = 0
+            self.playhead = 0  # 还没开始:播放循环自己会走到第一首,这里也走一步的话就把它跳过去了
             return
 
         music_wrapper = self.playlist.current_item()
 
-        if not music_wrapper or not music_wrapper.id == self.pause_at_id or \
-                not (music_wrapper.is_ready() or self._stream_playable(music_wrapper)):
+        if not music_wrapper or music_wrapper.id != self.pause_at_id:
             self.playhead = 0
+            if music_wrapper and self.wait_for_ready and self._still_cached(music_wrapper) \
+                    and music_wrapper.is_failed():
+                # 暂停时切到了预下载失败过的歌:现在才轮到它,先再试一次,不然播放循环直接把它移出队列
+                self.start_download(music_wrapper)
             return
 
+        # 边下边播的可能还没缓冲到停下的位置:播放循环会等,不等的话它会当成放完了、切到下一首
         self.wait_for_ready = True
         self.pause_at_id = ""

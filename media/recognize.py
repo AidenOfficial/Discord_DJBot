@@ -188,6 +188,8 @@ def parse_shazam(data):
         'album': album,
         'duration': 0,
         'image': image or None,
+        # Shazam 自己的曲目编号:同一首歌不管哪个视频都一样(media/same_song.py 去重用)
+        'ref': f"shazam:{track['key']}" if track.get('key') else None,
         'source': 'shazam',
         'offset': float(offset) if isinstance(offset, (int, float)) else None,
         'timeskew': float(skew) if isinstance(skew, (int, float)) else 0.0,

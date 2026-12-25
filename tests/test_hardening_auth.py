@@ -186,7 +186,8 @@ def test_oauth_token_not_in_cookie(env):
 
 def test_session_needs_the_server_side_token(env):
     login(env.client)
-    env.auth._cache.clear()  # 重启
+    env.auth._cache.clear()
+    env.db.remove_option(env.auth.SAVED_SECTION, USER)   # 内存和库里都没有这个人的 token
     rv = env.client.get('/api/me')
     assert rv.status_code == 401 and rv.get_json()['error'] == 'login_required'
 
@@ -349,7 +350,6 @@ def test_rules_registered():
     assert rules['activity_token_fail'] == (('ip', 10, 60),)
     assert rules['activity_login'] == (('client', 10, 60),)
     assert rules['activity_refresh'] == (('client', 6, 60),)
-    assert rules['upload'] == (('client', 20, 60),)
     assert 'activity_token' not in rules
 
 

@@ -24,10 +24,19 @@ import threading
 import time
 from functools import wraps
 
-from flask import g, has_request_context, jsonify, request
+from flask import abort, g, has_request_context, jsonify, request
 from werkzeug.exceptions import HTTPException
 
 import variables as var
+
+
+def json_body():
+    """请求体里的 JSON 对象;没有就是表单,再没有就是空字典。列表、数字这类不是对象的 JSON 回 400。
+    读 JSON 请求体都走这里:直接用 get_json() 的话,对列表调 .get() 会变成 500。"""
+    body = request.get_json(silent=True)
+    if body and not isinstance(body, dict):
+        abort(400)
+    return body or request.form or {}
 
 # =====================================================================
 #  安全响应头
@@ -125,14 +134,14 @@ RULES = {
     'activity_login': (('client', 10, 60),),
     # Activity 续期 / 登出(按令牌里的身份)
     'activity_refresh': (('client', 6, 60),),
-    # 上传文件
-    'upload': (('client', 20, 60),),
     # Activity 里的外部图片代理(搜索结果封面等):每张图都是一次出站请求
     'image_proxy': (('client', 240, 60),),
     # 电脑小程序上报正在放的歌(只在换歌 / 暂停 / 继续时报,按 Discord 账号)
     'companion': (('client', 60, 60),),
     # 小程序拿一次性码换令牌:登录前只能按 IP,只数换错的
     'companion_code': (('ip', 20, 60),),
+    # 改歌名(web_song_name):人打的字会出现在全服务器的屏幕上,按人、按服务器都限
+    'song_name': (('client', 10, 600), ('guild', 60, 3600)),
 }
 
 PRUNE_EVERY = 500

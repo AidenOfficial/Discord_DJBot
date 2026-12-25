@@ -119,12 +119,12 @@ import web_guilds
 import web_library
 import web_logs
 import web_security
-import web_upload
+import web_song_name
 import web_users
 
 root_dir = os.path.dirname(__file__)
 web = Flask(__name__, template_folder=os.path.join(root_dir, "templates"))
-# API 的请求体都是小 JSON;上传分片的路由自己放宽这个上限
+# API 的请求体都是小 JSON
 web.config['MAX_CONTENT_LENGTH'] = 1024 * 1024
 log = logging.getLogger("bot")
 
@@ -425,10 +425,10 @@ web.register_blueprint(web_auth_discord.create_blueprint())
 web.register_blueprint(web_api.create_blueprint(requires_auth))
 web.register_blueprint(web_users.create_blueprint(requires_auth))
 web.register_blueprint(web_cache.create_blueprint(requires_auth))
-web.register_blueprint(web_upload.create_blueprint(requires_auth))
 web.register_blueprint(web_channels.create_blueprint(requires_auth))
 web.register_blueprint(web_guilds.create_blueprint(requires_auth))
 web.register_blueprint(web_library.create_blueprint(requires_auth))
+web.register_blueprint(web_song_name.create_blueprint(requires_auth))
 web.register_blueprint(web_logs.create_blueprint(requires_auth))
 # Discord Activity:/api/activity/*(换令牌)和外部图片代理 /api/thumbnail/external
 web.register_blueprint(web_activity.create_blueprint(requires_auth))

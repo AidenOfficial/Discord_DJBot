@@ -11,8 +11,11 @@ import hashlib
 import math
 import os
 import time
+import types
 
 from flask import Blueprint, Response, abort, jsonify, request, send_file
+from PIL import Image
+from werkzeug.exceptions import HTTPException
 
 import media.playlist
 import util
@@ -20,38 +23,113 @@ import variables as var
 import web_activity
 import web_context
 import web_search
-from web_security import rate_limited
-from media import artwork, lyrics
+import web_security
+from web_security import json_body, rate_limited
+from media import artwork, lyrics, same_song, song_name
+from bot import autopilot, notices
 from bot.limits import limits_for
-from media.cache import get_cached_wrapper_from_scrap
-from web_users import current_user_name, requester_display_name
+from media.cache import ItemNotCachedError, get_cached_wrapper_from_scrap
+from web_users import avatar_by_names, current_user_name, requester_avatar, requester_display_name
 
 
-def _current_wrapper():
-    if len(web_context.playlist()) == 0:
+#: 前端手上队列的 queue_tag。带了而且和现在的不一样,状态里就附上整个队列,一次换完歌和队列
+QUEUE_HEADER = 'X-DJ-Queue'
+#: 给前端看的放过的歌(按上一首会回来的)最多几首
+HISTORY_SHOWN = 10
+
+
+def _snapshot():
+    """同一时刻的队列:当前曲、指针、条目、放过的歌、tag 互相对得上,播放线程正往下走也一样。"""
+    bot, playlist = web_context.session(), web_context.playlist()
+    with playlist.playlist_lock:
+        # 先取当前曲:one-shot 还没开始时这一步会把指针从 -1 改成 0
+        current = (playlist.current_item() if len(playlist) else None) or None
+        index, version = playlist.current_index, playlist.version
+        wrappers, history = list(playlist), playlist.history()[-HISTORY_SHOWN:]
+        return types.SimpleNamespace(
+            current=current, current_index=index, version=version, mode=playlist.mode,
+            wrappers=wrappers, history=history,
+            playhead=bot.playhead if current is not None else 0,
+            tag=f"{getattr(bot, 'guild_id', '')}:{playlist.uid}:{version}:{index}"
+                f":{_items_version(wrappers + history)}")
+
+
+def _items_version(wrappers):
+    """封面、歌手是后台查到的(media/artwork.py 只加条目的版本号,不动队列的):
+    算进 tag,队列里那几行才会跟着换,不用另外轮询。"""
+    total = 0
+    for wrapper in wrappers:
+        try:
+            total += _item_of(wrapper).version
+        except Exception:
+            pass
+    return total
+
+
+def _item_of(wrapper):
+    try:
+        return wrapper.item()
+    except ItemNotCachedError:
+        # 放过的歌会移出缓存;取快照之后才被切走的也是。用最后见到的资料
+        if wrapper.last_item is None:
+            raise
+        return wrapper.last_item
+
+
+def _soft_guild_id():
+    """选中的服务器;这个请求选不了服务器(不分服务器的接口)时是 None,只看自动认出的名字。"""
+    try:
+        return web_context.guild_id()
+    except HTTPException:
         return None
-    wrapper = web_context.playlist().current_item()
-    return wrapper or None
+
+
+def _cover(item, guild_id):
+    """(has_thumbnail, artwork):这个服务器说"不是这首歌"时,专辑封面换成视频自己的封面
+    (artwork='raw',/api/thumbnail 认这个版本号)。"""
+    if song_name.wants_video_cover(item, guild_id):
+        if song_name.video_cover(item.id):
+            return True, 'raw'
+        song_name.ensure_video_cover(item)
+        return False, ''
+    return (bool(getattr(item, 'thumbnail', None)) or artwork.has_hd(item.id),
+            getattr(item, 'artwork', '') or '')
 
 
 def _item_summary(wrapper, index):
-    item = wrapper.item()
+    item = _item_of(wrapper)
+    guild_id = web_context.guild_id()
+    shown = song_name.shown(item, guild_id)
+    has_thumbnail, cover = _cover(item, guild_id)
+    user, first_asked_at = getattr(wrapper, 'first_asked', None) or (getattr(wrapper, 'user', None), None)
+    title = item.format_title()
     summary = {
         'id': item.id,
+        # 队列里这一条的编号(media/cache.py):移动、放过再回来都不变,同一首排两次是两个
+        'uid': getattr(wrapper, 'uid', ''),
         'index': index,
-        'type': item.display_type(),
-        'title': item.format_title(),
-        'artist': getattr(item, 'artist', '') or '',
+        # 原样给,显示名由前端按界面语言译;display_type() 是 bot 那边的语言
+        'type': item.type,
+        'title': title,
+        # 这个服务器看到的歌手(media/song_name.py:改过名的用改的)
+        'artist': shown.artist,
         'url': getattr(item, 'url', '') or '',
         'duration': getattr(item, 'duration', 0) or 0,
-        'has_thumbnail': bool(getattr(item, 'thumbnail', None)) or artwork.has_hd(item.id),
-        # 封面来源(album / video / embedded / ''),变了说明高清图换了,前端据此刷新图片
-        'artwork': getattr(item, 'artwork', '') or '',
-        'album': getattr(item, 'album', '') or '',
-        # 匹配到专辑时曲库里的正式歌名(没有就是 ''),播放页用它代替视频标题
-        'track': getattr(item, 'track', '') or '',
+        'has_thumbnail': has_thumbnail,
+        # 封面来源(album / video / embedded / raw / ''),变了说明高清图换了,前端据此刷新图片
+        'artwork': cover,
+        'album': song_name.album(item, guild_id),
+        # 这个服务器显示的歌名(认出的正式歌名或改过的名字);和 title 一样时是 '',前端显示 track || title
+        'track': shown.title if shown.title != title else '',
         # 点歌人:网页点的是 Web 显示名,聊天点的绑定了就换成 Web 显示名、否则是 Discord 名
-        'requester': requester_display_name(getattr(wrapper, 'user', '') or ''),
+        # 自动播放挑的歌是这个服务器第一次点它的人,没有记录才是 'AutoPlay'
+        'requester': requester_display_name(user or ''),
+        # 他的 Discord 头像;不知道是哪个账号(没关联的网页用户、自动播放、以前存的队列)是 None
+        'requester_avatar': requester_avatar(user),
+        # 自动播放挑的歌:上面那位第一次点它的时间(unix 秒)。这次就是他点的是 None
+        'first_asked_at': first_asked_at,
+        # 在这个服务器算作曲库里另一首歌(放完记到那首上):{"id", "name"},平时是 None
+        'same_as': same_song.same_as(getattr(web_context.session(), 'guild_id', ''), item.id),
     }
     if getattr(item, 'downloading', False):
         # 后台下载中(预下载/边下边播):队列里显示进度,播放条上画"已缓冲"部分
@@ -62,6 +140,29 @@ def _item_summary(wrapper, index):
             'stage': getattr(item, 'stage', ''),
         }
     return summary
+
+
+def _entries(wrappers, first_index=0, current_index=None):
+    entries = []
+    for index, wrapper in enumerate(wrappers, first_index):
+        try:
+            summary = _item_summary(wrapper, index)
+        except Exception:
+            continue
+        summary['is_current'] = index == current_index
+        group = getattr(wrapper, 'group', None)
+        summary['group'] = {'key': group.get('key'), 'name': group.get('name', ''),
+                            'kind': group.get('kind', 'playlist')} if group else None
+        entries.append(summary)
+    return entries
+
+
+def _queue_payload(snapshot):
+    return {
+        'items': _entries(snapshot.wrappers, current_index=snapshot.current_index),
+        # 按上一首会依次回来的歌,最近的在最后;index 是 -1、-2……(倒数第几首)
+        'history': _entries(snapshot.history, first_index=-len(snapshot.history)),
+    }
 
 
 def _voice_channel(bot):
@@ -76,31 +177,38 @@ def _voice_channel(bot):
 
 def _status_payload():
     bot = web_context.session()
-    current = _current_wrapper()
+    snapshot = _snapshot()
+    current = snapshot.current
     payload = {
-        'version': web_context.playlist().version,
+        'version': snapshot.version,
+        # 队列内容、顺序、指针、放过的歌,换服务器或 bot 重启,任何一样变了它就变
+        'queue_tag': snapshot.tag,
         'empty': current is None,
         'play': not bot.is_pause,
-        'mode': web_context.playlist().mode,
+        'mode': snapshot.mode,
         'volume': bot.volume_helper.plain_volume_set,
         # bot 所在的语音频道;None = 不在语音里(网页上提示去 Settings 选一个)
         'voice_channel': _voice_channel(bot),
-        'playhead': bot.playhead if current is not None else 0,
-        'queue_length': len(web_context.playlist()),
-        'current_index': web_context.playlist().current_index,
+        'playhead': snapshot.playhead,
+        'queue_length': len(snapshot.wrappers),
+        'current_index': snapshot.current_index,
         'server_time': time.time(),
         'current': None,
         'prep': None,
+        # 刚刚放不了的歌(bot/notices.py),前端弹提示
+        'notices': notices.recent(bot),
+        # Autopilot / Auto Autopilot(bot/autopilot.py):每次都带,变了下一次轮询就看得到
+        'autopilot': _autopilot_status(bot),
     }
     if current is not None:
         try:
-            payload['current'] = _item_summary(
-                current, web_context.playlist().current_index)
+            payload['current'] = _item_summary(current, snapshot.current_index)
+            item = _item_of(current)
             # 正在播放的那首优先准备封面(已经有了就是一次文件检查)
-            artwork.ensure(current.item(), urgent=True)
+            artwork.ensure(item, urgent=True)
             # 歌词状态(off / waiting / pending / found / none / instrumental),found 时前端再来取
-            lyrics.ensure(current.item(), urgent=True)
-            payload['current']['lyrics'] = lyrics.status(current.item())
+            lyrics.ensure(item, urgent=True)
+            payload['current']['lyrics'] = _lyrics_status(item, web_context.guild_id())
             # SponsorBlock 要跳过的片段,前端在进度条上标出来
             skip_for = getattr(bot, 'skip_segments_for', None)
             payload['current']['skip_segments'] = skip_for(current.id) if skip_for else []
@@ -111,11 +219,33 @@ def _status_payload():
         except Exception:
             # an item mid-eviction must not break the poll
             payload['current'] = None
+    if request.headers.get(QUEUE_HEADER, snapshot.tag) != snapshot.tag:
+        payload['queue'] = _queue_payload(snapshot)
     return payload
 
 
 # 其他蓝图(web_users)复用
 status_payload = _status_payload
+
+
+def _video_cover_response(item_id, small):
+    path = song_name.video_cover(item_id)
+    if not path:
+        abort(404)
+    if not small:
+        return send_file(path, mimetype='image/jpeg', max_age=86400, conditional=True)
+    data = base64.b64decode(song_name.video_cover_small(item_id) or '')
+    if not data:
+        abort(404)
+    return Response(data, mimetype='image/jpeg', headers={'Cache-Control': 'private, max-age=86400'})
+
+
+def _lyrics_status(item, guild_id):
+    """这个服务器说"不是这首歌",或者改成了另一首:歌词是认出的那首的,不给。"""
+    status = lyrics.status(item)
+    if status not in ('off', '') and not song_name.lyrics_allowed(item, guild_id):
+        return 'none'
+    return status
 
 
 def _max_volume(session):
@@ -144,40 +274,36 @@ def _set_volume(value):
 
 
 def _set_mode(mode):
-    """Same semantics as the legacy /post 'action' mode switches."""
-    if mode not in ('one-shot', 'repeat', 'single', 'random', 'autoplay'):
+    if not isinstance(mode, str) or mode not in media.playlist.MODES:
         abort(400)
-    if mode == 'random':
-        if web_context.playlist().mode != 'random':
-            web_context.set_playlist(media.playlist.get_playlist('random', web_context.playlist()))
-        else:
-            web_context.playlist().randomize()
-        web_context.session().interrupt()
-    else:
-        web_context.set_playlist(media.playlist.get_playlist(mode, web_context.playlist()))
-    web_context.session().save_setting('playback_mode', mode)
+    web_context.session().switch_mode(mode)
 
 
-def _mark_current_skipped():
-    if var.play_history is None:
-        return
-    try:
-        current = web_context.playlist().current_item()
-        if current and not web_context.session().is_pause:
-            var.play_history.mark_skipped(current.id, web_context.session().guild_id or None)
-    except Exception:
-        pass
+def _autopilot_status(bot):
+    # 头像每次发出去都登记(requester_avatar 里),Activity 才显示得出来
+    return autopilot.status(bot, avatar_of=requester_avatar)
 
 
-def _skip():
-    """Same semantics as the legacy /post action=next."""
-    _mark_current_skipped()
-    web_context.playlist().skip_current()  # in single-loop mode, break out for one step
-    if not web_context.session().is_pause:
-        web_context.session().interrupt()
-    else:
-        web_context.playlist().next()
-        web_context.session().wait_for_ready = True
+def _join_requester_channel(bot):
+    """bot 不在语音里:进点的人(绑定的 Discord 账号)现在所在的语音频道,权限和网页上进频道一样。
+    进不去 / 找不到人返回 False。"""
+    import web_channels
+    if bot.my_channel_id() is not None:
+        return True
+    discord_id = web_channels._requester_id()
+    member = bot.link.users.get(discord_id) if discord_id is not None else None
+    cid = getattr(member, 'channel_id', None)
+    if cid is None or not bot._joinable(cid):
+        return False
+    if not web_channels.unrestricted() and not web_channels.voice_perms(bot).get(cid, (False, False))[1]:
+        return False
+    return bool(bot.move_to_channel(cid, f"autopilot by {util.for_log(current_user_name())} on the web"))
+
+
+def _autopilot_person():
+    """限额按谁数:绑定了 Discord 的按 Discord 账号(和斜杠命令共用),否则按登录身份。"""
+    discord_id = getattr(current_user_name(), 'discord_id', None)
+    return f"discord:{discord_id}" if discord_id else web_security.client_key()
 
 
 def _stop():
@@ -294,7 +420,7 @@ def create_blueprint(requires_auth):
         """Transport and bot controls. Body: {"action": ..., ...extras}.
         Mirrors the semantics of the legacy /post endpoint so both UIs
         behave identically."""
-        payload = request.get_json(silent=True) or request.form
+        payload = json_body()
         action = payload.get('action') if payload else None
         if not action:
             abort(400)
@@ -303,7 +429,7 @@ def create_blueprint(requires_auth):
         elif action == 'resume':
             web_context.session().resume()
         elif action == 'skip':
-            _skip()
+            web_context.session().skip()
         elif action == 'stop':
             _stop()
         elif action == 'clear':
@@ -326,35 +452,43 @@ def create_blueprint(requires_auth):
             abort(400)
         return jsonify(_status_payload())
 
+    @api.route('/autopilot', methods=['POST'])
+    @requires_auth
+    def api_autopilot():
+        """Autopilot 开 / 关 / 换 vibe。Body:{"on": true} | {"on": true, "vibe": "<一句话>"} |
+        {"on": true, "vibe": null}(不要 vibe,留在 Autopilot)| {"on": false}。权限和换播放模式一样。
+        成功时和 /api/controls 一样回整份状态(里面有 autopilot 字段)。"""
+        payload = json_body()
+        if not isinstance(payload, dict) or not isinstance(payload.get('on'), bool):
+            abort(400)
+        bot = web_context.session()
+        if not payload['on']:
+            autopilot.stop(bot)
+            return jsonify(_status_payload())
+        vibe = payload['vibe'] if 'vibe' in payload else autopilot.KEEP
+        if vibe is not None and vibe is not autopilot.KEEP and not isinstance(vibe, str):
+            return jsonify({'error': 'vibe_invalid'}), 400
+        error, wait = autopilot.start(bot, current_user_name(), vibe, person=_autopilot_person(),
+                                      join=lambda: _join_requester_channel(bot))
+        if error == 'rate_limited':
+            return web_security.too_many(wait)
+        if error:
+            return jsonify({'error': error}), 400 if error == 'vibe_invalid' else 409
+        return jsonify(_status_payload())
+
     @api.route('/queue', methods=['GET'])
     @requires_auth
     def api_queue():
-        items = []
-        with web_context.playlist().playlist_lock:
-            wrappers = list(web_context.playlist())
-            current_index = web_context.playlist().current_index
-        for index, wrapper in enumerate(wrappers):
-            try:
-                summary = _item_summary(wrapper, index)
-            except Exception:
-                continue
-            summary['is_current'] = index == current_index
-            group = getattr(wrapper, 'group', None)
-            summary['group'] = {'key': group.get('key'), 'name': group.get('name', ''),
-                                'kind': group.get('kind', 'playlist')} if group else None
-            items.append(summary)
-        return jsonify({
-            'items': items,
-            'current_index': current_index,
-            'version': web_context.playlist().version,
-        })
+        snapshot = _snapshot()
+        return jsonify(dict(_queue_payload(snapshot), current_index=snapshot.current_index,
+                            version=snapshot.version, queue_tag=snapshot.tag))
 
     @api.route('/queue', methods=['POST'])
     @requires_auth
     def api_queue_edit():
-        """Queue edits. Body: {"action": "move"|"top"|"remove"|"play"|"clear"|"remove_group",
+        """Queue edits. Body: {"action": "move"|"top"|"remove"|"play"|"previous"|"clear"|"remove_group",
         with "index" (and "to" for move, "group" for remove_group)}."""
-        payload = request.get_json(silent=True) or request.form
+        payload = json_body()
         action = payload.get('action') if payload else None
         if not action:
             abort(400)
@@ -376,6 +510,9 @@ def create_blueprint(requires_auth):
             if not (0 <= index < len(web_context.playlist())):
                 abort(400)
             web_context.session().play(index)
+        elif action == 'previous':
+            if not web_context.session().previous():
+                abort(400)
         elif action == 'clear':
             web_context.session().clear()
         elif action == 'remove_group':
@@ -411,7 +548,7 @@ def create_blueprint(requires_auth):
     def api_search_add():
         """Add a search result to the queue. Bilibili results go through the
         av/BV normalization every other entry point uses."""
-        payload = request.get_json(silent=True) or request.form
+        payload = json_body()
         if not payload:
             abort(400)
         url = _search_result_url(payload.get('source'), payload.get('url'), payload.get('id'))
@@ -437,15 +574,16 @@ def create_blueprint(requires_auth):
         if var.play_history is None:
             abort(503)
         stats = var.play_history.stats(**_stats_scope())
+        # 绑定了 Discord 的人:聊天点歌(记的是 Discord 名)和网页点歌(记的是别名)合并成一行
+        names, accounts = {}, {}
         if var.user_db is not None:
-            # 绑定了 Discord 的人:聊天点歌(记的是 Discord 名)和网页点歌(记的是别名)合并成一行
-            names = var.user_db.requester_display_names()
-            merged = {}
-            for row in stats.get('top_users', []):
-                name = names.get(row['user'], row['user'])
-                merged[name] = merged.get(name, 0) + row['count']
-            stats['top_users'] = [{'user': u, 'count': c}
-                                  for u, c in sorted(merged.items(), key=lambda kv: -kv[1])]
+            names, accounts = var.user_db.requester_display_names(), var.user_db.accounts_by_name()
+        merged = {}  # 显示名 -> {记录里的名字: 次数}
+        for row in stats.get('top_users', []):
+            merged.setdefault(names.get(row['user'], row['user']), {})[row['user']] = row['count']
+        stats['top_users'] = sorted(({'user': user, 'count': sum(counts.values()),
+                                      'avatar': avatar_by_names(counts, accounts)}
+                                     for user, counts in merged.items()), key=lambda row: -row['count'])
         return jsonify(stats)
 
     @api.route('/lyrics/<item_id>', methods=['GET'])
@@ -456,6 +594,9 @@ def create_blueprint(requires_auth):
         item = var.cache.get_item_by_id(item_id)
         if item is None:
             abort(404)
+        guild_id = _soft_guild_id()
+        if not song_name.lyrics_allowed(item, guild_id):
+            return jsonify({'status': _lyrics_status(item, guild_id)})
         data = lyrics.get(item)
         if data is None:
             lyrics.ensure(item, urgent=True)
@@ -467,7 +608,7 @@ def create_blueprint(requires_auth):
     def api_lyrics_offset(item_id):
         """手动调时间轴:offset 是条目时间比歌词时间晚多少秒,所有人共用。"""
         item = var.cache.get_item_by_id(item_id)
-        payload = request.get_json(silent=True) or {}
+        payload = json_body()
         try:
             offset = float(payload.get('offset'))
         except (TypeError, ValueError):
@@ -490,11 +631,16 @@ def create_blueprint(requires_auth):
     def api_thumbnail(item_id):
         """条目封面。默认给高清图(media/artwork.py 存的),还没准备好时先给 100px 的
         小图并在后台插队准备;?size=small 只要小图(队列行用)。
-        前端在 URL 里带上 artwork 来源(?v=album),换图后地址就变了,所以可以长期缓存。"""
-        if request.args.get('size') != 'small':
-            path = artwork.path_for(item_id)
-            if path and os.path.isfile(path):
-                return send_file(path, mimetype='image/jpeg', max_age=86400, conditional=True)
+        前端在 URL 里带上 artwork 来源(?v=album),换图后地址就变了,所以可以长期缓存。
+        和高清图一样不按服务器限定:编号是链接的哈希,拿得到编号的人本来就看得到这首。
+        ?v=raw:视频自己的封面(某个服务器说"不是这首歌"时队列里给的版本号,见 _cover)。
+        <img> 带不了服务器请求头,所以按版本号选图,不按服务器。"""
+        if request.args.get('v') == 'raw':
+            return _video_cover_response(item_id, request.args.get('size') == 'small')
+        path = artwork.path_for(item_id)
+        hd = bool(path) and os.path.isfile(path)
+        if hd and request.args.get('size') != 'small':
+            return send_file(path, mimetype='image/jpeg', max_age=86400, conditional=True)
         item = var.cache.get_item_by_id(item_id)
         if item is not None and request.args.get('size') != 'small':
             artwork.ensure(item, urgent=True)
@@ -502,6 +648,13 @@ def create_blueprint(requires_auth):
         else:
             fallback = False
         thumbnail = getattr(item, 'thumbnail', None) if item else None
+        if not thumbnail and hd:
+            # 曲库里删掉的歌,歌单和播放记录还在用它:小图从存着的高清图现缩
+            try:
+                with Image.open(path) as im:
+                    thumbnail = artwork.small_b64(im)
+            except Exception:
+                abort(404)
         if not thumbnail:
             abort(404)
         try:

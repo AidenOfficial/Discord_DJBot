@@ -12,12 +12,14 @@ import glob
 from io import BytesIO
 from urllib.parse import urlparse
 import base64
+import html
 
+from bot.discord_format import chat_text
 from constants import tr_cli as tr
-from media import artwork
+from media import artwork, bilibili, failure, same_song, song_name
 import variables as var
 from media.item import BaseItem, item_builders, item_loaders, item_id_generators, ValidationFailedError, \
-    PreparationFailedError, BlockedHereError, validation_guild
+    PreparationFailedError, BlockedHereError, DownloadStopped, validation_guild
 from bot.limits import limits_for
 import util
 from util import format_time
@@ -63,6 +65,9 @@ class URLItem(BaseItem):
             self.album = ""
             self.track = None  # 曲库里的正式歌名;None = 还没查过,'' = 查过但没匹配到
             self.shazam = ''  # 听歌识曲:'' = 不需要,'pending' = 等音频下载好,'done' = 试过了
+            self.uploader = ''  # 频道 / UP 主
+            self.recog = None  # 歌名是谁认的、有多可信(media/same_song.py)
+            self.vid = same_song.vid_of(self.url)  # 哪个视频,不管链接怎么写
         else:
             super().__init__(from_dict)
             self.url = from_dict['url']
@@ -77,6 +82,11 @@ class URLItem(BaseItem):
             self.album = from_dict.get('album', '')
             self.track = from_dict.get('track')
             self.shazam = from_dict.get('shazam')  # 旧记录没有(None):见 artwork._done
+            self.uploader = from_dict.get('uploader', '')
+            self.recog = from_dict.get('recog')
+            self.vid = from_dict.get('vid') or same_song.vid_of(self.url)
+            if not self.title:  # 以前没读信息就存下来的:重新校验,把歌名补上
+                self.ready = 'pending'
 
         self.downloading = False
         self._preparing = False  # prepare() 已认领(可能还在校验,downloading 尚未置位)
@@ -100,6 +110,8 @@ class URLItem(BaseItem):
         self._info = None
         self._info_at = 0.0
         self._info_cookies = []
+        self._failed_at = 0.0       # 上次校验失败(self.failure)的时间
+        same_song.revived(self.id)  # 并掉清理过的视频又有人点了:又能给它存封面和歌词
 
     def uri(self):
         return self.path
@@ -116,13 +128,17 @@ class URLItem(BaseItem):
         return True
 
     def validate(self):
+        asked_at = time.time()
         try:
             self.validating_lock.acquire()
+            if self.failure is not None and self._failed_at >= asked_at:
+                # 等锁的时候另一个线程刚校验失败:结论一样,不用再读一遍
+                raise self.failure
             # 本服务器封禁了这个链接:条目是各服务器共用的,下载好了也不能在这里放(全局封禁见下面)
             guild_id = validation_guild()
             if guild_id and var.store is not None \
                     and var.store.has_rule('url_ban', self.url, guild_id, include_global=False):
-                raise BlockedHereError(tr('url_ban', url=self.url))
+                raise BlockedHereError(reason='banned')
             if self.ready in ['yes', 'validated']:
                 artwork.ensure(self)
                 return True
@@ -137,24 +153,28 @@ class URLItem(BaseItem):
             #     self.validating_lock.release()
             #     return False
             #
-            if os.path.exists(self.path):
+            cached = os.path.exists(self.path)
+            if cached:
                 if os.path.exists(self._incomplete_marker_path()):
                     # A stream-while-downloading (nopart) download died before
                     # completing, leaving a truncated file at the final path.
                     # Discard it and fall through to a fresh validation.
                     self._discard_incomplete_download()
-                else:
+                    cached = False
+                elif self.keywords and self.ready != 'pending':
+                    # 信息还没读过的(曲库清空过)要往下走,不然存进去的没有歌名。
+                    # 不能看标题:它可能只是歌单里存的占位;keywords 读到信息时才有
                     self.ready = "yes"
                     artwork.ensure(self)
                     return True
 
             # Check if this url is banned globally (the bot owner's /globalban)
             if var.store is not None and var.store.has_rule('url_ban', self.url):
-                raise ValidationFailedError(tr('url_ban', url=self.url))
+                raise ValidationFailedError(reason='banned')
 
             # 入口查过,但条目可能是以前存下来的(个人歌单、重启恢复的队列):要联网之前再查一次
             if not util.is_public_url(self.url):
-                raise ValidationFailedError(tr('bad_url'))
+                raise ValidationFailedError(reason='unreadable')
 
             # avoid multiple process validating in the meantime
             info = self._get_info_from_url()
@@ -170,13 +190,22 @@ class URLItem(BaseItem):
                     self.duration > max_duration:
                 log.info(
                     "url: " + self.url + " has a duration of " + str(self.duration / 60) + " min -- too long")
-                raise ValidationFailedError(tr('too_long', song=self.format_title(),
-                                               duration=format_time(self.duration),
-                                               max_duration=format_time(max_duration)))
+                raise ValidationFailedError(reason='too_long', duration=format_time(self.duration),
+                                            max=format_time(max_duration))
             else:
-                self.ready = "validated"
+                cached = cached and os.path.exists(self.path)
+                self.ready = "yes" if cached else "validated"
                 self.version += 1  # notify wrapper to save me
+                if cached:
+                    self._set_stage('ready')
+                    artwork.ensure(self)  # 等着听歌识曲的,音频已经有了
                 return True
+        except ValidationFailedError as e:
+            if not isinstance(e, BlockedHereError):  # 只在一个服务器封禁的,别的服务器还能放
+                self.failure, self._failed_at = e, time.time()
+                # 断网、要登录……只是这次没读到信息,已有的音频别跟着删
+                e.keep_files = os.path.exists(self.path) and e.reason not in ('banned', 'too_long', 'collection')
+            raise
         finally:
             self.validating_lock.release()
 
@@ -195,6 +224,8 @@ class URLItem(BaseItem):
         try:
             if self.ready != 'validated':
                 self.validate()
+                if self.is_ready():
+                    return True
             return self._download()
         finally:
             self._preparing = False
@@ -250,12 +281,14 @@ class URLItem(BaseItem):
             youtube_dl.utils.std_headers['User-Agent'] = var.config.get('youtube_dl', 'user_agent')\
 
         succeed = False
+        error = ''
         with youtube_dl.YoutubeDL(ydl_opts) as ydl:
             attempts = var.config.getint('bot', 'download_attempts')
             for i in range(attempts):
                 try:
                     info = ydl.extract_info(self.url, download=False)
-                except youtube_dl.utils.DownloadError:
+                except youtube_dl.utils.DownloadError as e:
+                    error = str(e)
                     continue
                 except Exception:
                     self.log.warning("url: metadata extraction crashed for %s", self.url, exc_info=True)
@@ -265,15 +298,17 @@ class URLItem(BaseItem):
                 if info.get('_type') in ('playlist', 'multi_video'):
                     self._set_stage('failed')
                     self.log.info("url: %s is a playlist, refusing it as a single item", self.url)
-                    raise ValidationFailedError(tr('unable_download', item=self.format_title()))
+                    raise ValidationFailedError(reason='collection')
                 # 直播/首映/部分 B 站条目没有时长或标题,yt-dlp 给 None;
                 # 以前直接拿 None 去和 max_duration 比较,TypeError 打死线程。
                 try:
                     self.duration = int(info.get('duration') or 0)
                 except (TypeError, ValueError):
                     self.duration = 0
-                self.title = str(info.get('title') or self.url).strip()
+                self.title = str(info.get('title') or '').strip() or self.url
                 self.keywords = self.title
+                self.uploader = str(info.get('uploader') or info.get('channel') or '')
+                self.vid = same_song.vid_of(self.url, info) or self.vid
                 if info.get('_type', 'video') == 'video':
                     # 直链可能绑定了读取时拿到的 cookie(B 站 buvid 等),一起留着给下载用
                     self._info, self._info_at = info, time.time()
@@ -284,10 +319,18 @@ class URLItem(BaseItem):
                 return True
 
         if not succeed:
+            reason = failure.classify(error)
+            # 断网或视频没了,但音频在、歌单里也存着标题:照样能放。要登录的(年龄限制等)和新歌一样不放。
+            # 放在标 failed 之前判断:播放循环看到 failed 就把它移出队列了
+            if self.title and reason != 'login' and os.path.exists(self.path):
+                self.log.warning("url: could not read %s (%s), using the cached audio", self.url, reason)
+                self.duration = int(util.get_media_duration(self.path)) or self.duration
+                self.keywords = self.title
+                return True
             self.ready = 'failed'
             self._set_stage('failed')
             self.log.error("url: error while fetching info from the URL")
-            raise ValidationFailedError(tr('unable_download', item=self.format_title()))
+            raise ValidationFailedError(reason=reason)
 
     def _incomplete_marker_path(self):
         return self.path + ".incomplete"
@@ -331,14 +374,16 @@ class URLItem(BaseItem):
     def _download(self):
         self._enforce_cache_limit()
 
+        # 先清上一次的中止原因,再标"正在下载":标上之后别的线程(same_song 并掉它)才会来叫停
+        self._download_abort = self._abort_reason = None
         self.downloading = True
+        same_song.download_starting(self)
         self.progress = 0.0
         self.speed = 0.0
         self.downloaded_bytes = self.total_bytes = 0
         self.download_eta = None
         self._download_cap = self._max_download_bytes()
         self._download_deadline = time.time() + max(3600, 3 * (self.duration or 0))
-        self._download_abort = None
         base_path = var.tmp_folder + self.id
         save_path = base_path
 
@@ -350,13 +395,15 @@ class URLItem(BaseItem):
         # final path (no .part + rename), so ffmpeg can read it while yt-dlp
         # is still writing. A marker file flags the download as incomplete so
         # a crash can never leave a truncated file that looks finished.
+        # media.bilibili writes to the final path even when streaming is off,
+        # so the marker is always needed.
         streaming = var.config.getboolean('bot', 'stream_while_downloading',
                                           fallback=False)
-        if streaming:
-            try:
-                open(base_path + ".incomplete", 'w').close()
-            except OSError:
-                streaming = False
+        try:
+            open(base_path + ".incomplete", 'w').close()
+            marked = True
+        except OSError:
+            streaming = marked = False
 
         self.log.info("bot: downloading url (%s) %s " % (self.title, self.url))
         # 封面不用 yt-dlp 的 writethumbnail 在下载前同步抓取(会推迟音频开始下载),
@@ -390,11 +437,16 @@ class URLItem(BaseItem):
         with youtube_dl.YoutubeDL(ydl_opts) as ydl:
             attempts = max(1, var.config.getint('bot', 'download_attempts'))
             download_succeed = False
+            reason = 'network'
             failed_clients = set()
+            direct = bilibili.Download(base_path, self._ydl_progress_hook)
             for i in range(attempts):
                 self.log.info("bot: download attempts %d / %d" % (i + 1, attempts))
                 client = None
                 try:
+                    if self._download_abort:
+                        # 还没开始就被叫停了(download_starting 看到它已经并掉):一个字节都不下
+                        raise youtube_dl.utils.DownloadError(self._download_abort)
                     client = self._youtube_fallback_client(i, base_path, failed_clients)
                     info = self._fresh_info() if i == 0 else None
                     if client:
@@ -402,31 +454,49 @@ class URLItem(BaseItem):
                         alt_opts = dict(ydl_opts, extractor_args={'youtube': {'player_client': [client]}})
                         with youtube_dl.YoutubeDL(alt_opts) as alt:
                             info = alt.extract_info(self.url)
-                    elif info is not None:
-                        # 复用校验时读到的信息直接下载(等同 yt-dlp --load-info-json),
-                        # 省掉第二次读取:实测 B 站从 4.7 秒缩到 0.7 秒开始收到数据
-                        for c in self._info_cookies:
-                            ydl.cookiejar.set_cookie(c)
-                        info = ydl.process_ie_result(info, download=True)
                     else:
-                        info = ydl.extract_info(self.url)  # 重试时重新读取,拿新的直链
+                        if info is not None:
+                            # 复用校验时读到的信息直接下载(等同 yt-dlp --load-info-json),
+                            # 省掉第二次读取:实测 B 站从 4.7 秒缩到 0.7 秒开始收到数据
+                            for c in self._info_cookies:
+                                ydl.cookiejar.set_cookie(c)
+                        elif self._is_bilibili():
+                            info = ydl.extract_info(self.url, download=False)  # 先看给的是什么地址
+                        if marked and bilibili.handles(info):
+                            direct.run(info)
+                        elif info is not None:
+                            direct.abandon()
+                            info = ydl.process_ie_result(info, download=True)
+                        else:
+                            info = ydl.extract_info(self.url)  # 重试时重新读取,拿新的直链
                     artwork.ensure(self, info)
                     self._normalize_download_path(info, base_path)
                     if not self._download_abort and not os.path.exists(base_path):
                         # yt-dlp 遇到 Content-Length 超过 max_filesize 时不报错,只是不写文件;
                         # 当成成功会让 is_ready() 判"文件丢失"后反复重下
                         self._download_abort = 'no file written (larger than max_download_mb?)'
+                        self._abort_reason = 'too_big' if self._download_cap else 'error'
                     if self._download_abort:  # 也防 yt-dlp 吞掉了进度钩子抛的异常
                         raise youtube_dl.utils.DownloadError(self._download_abort)
                     download_succeed = True
                     break
-                except:
+                except Exception as e:
                     error_traceback = traceback.format_exc().split("During")[0]
                     error = error_traceback.rstrip().split("\n")[-1]
                     if self._download_abort:
                         # 超大小/超时重试也一样,直接放弃(下面会删掉已下载的部分)
-                        self.log.error("bot: download aborted: %s", self._download_abort)
+                        reason = self._abort_reason
+                        if reason == same_song.MERGED:
+                            self.log.info("url: stopped downloading %s: %s", self.id[:7], self._download_abort)
+                        else:
+                            self.log.error("bot: download aborted: %s", self._download_abort)
                         break
+                    if isinstance(e, bilibili.DownloadFailed):
+                        reason = e.reason
+                    elif isinstance(e, youtube_dl.utils.YoutubeDLError):
+                        reason = failure.classify(str(e), default='network')
+                    else:
+                        reason = 'error'
                     # 还有重试机会时只记 WARNING:YouTube 偶发 403 换备用客户端基本都能下来,
                     # 不该在日志里堆一串 ERROR;最后一次也失败才算错误
                     if i + 1 < attempts:
@@ -454,6 +524,7 @@ class URLItem(BaseItem):
                     pass
                 self.path = save_path
                 self.ready = "yes"
+                self.failure = None
                 self._set_stage('ready')
                 self.log.info(
                     "bot: finished downloading url (%s) %s, saved to %s." % (self.title, self.url, self.path))
@@ -474,10 +545,17 @@ class URLItem(BaseItem):
                         os.remove(f)
                     except OSError:
                         pass  # 清理线程可能已经删掉了
+                if reason == same_song.MERGED:
+                    # 不是失败:队列里已经换成了同一首的另一个视频,没人要这个了
+                    self.ready, self.failure, self.downloading = 'validated', None, False
+                    self._set_stage('pending')
+                    raise DownloadStopped(self._download_abort)
+                params = {'max': '%d MB' % (self._download_cap // 1024 ** 2)} if reason == 'too_big' else {}
+                self.failure = PreparationFailedError(reason=reason, **params)
                 self.ready = "failed"
                 self._set_stage('failed')
                 self.downloading = False
-                raise PreparationFailedError(tr('unable_download', item=self.format_title()))
+                raise self.failure
 
     # 默认客户端拿到的音频直链对个别视频固定 403,换客户端就好。2026-12 在服务器上实测:
     # web_embedded 多数能下(个别视频 404),mweb / web_music 都能下(360p 带声音的视频);
@@ -492,6 +570,10 @@ class URLItem(BaseItem):
             os.remove(base_path)
         except OSError:
             pass
+
+    def _is_bilibili(self):
+        host = (urlparse(self.url).hostname or '').lower()
+        return host in ('bilibili.com', 'b23.tv') or host.endswith('.bilibili.com')
 
     def _is_youtube(self):
         host = (urlparse(self.url).hostname or '').lower()
@@ -568,8 +650,10 @@ class URLItem(BaseItem):
             cap = getattr(self, '_download_cap', 0)
             if cap and max(done or 0, d.get('total_bytes') or 0) > cap:
                 self._download_abort = 'larger than max_download_mb (%d bytes)' % cap
+                self._abort_reason = 'too_big'
             elif time.time() > getattr(self, '_download_deadline', float('inf')):
                 self._download_abort = 'took longer than the download time limit'
+                self._abort_reason = 'too_slow'
             if getattr(self, '_download_abort', None):
                 # 不能抛 DownloadError:HLS/DASH 分片下载器把它当成"这个分片坏了",跳过后接着下一个分片,
                 # 整个 feed 照样一片片拉完。DownloadCancelled 是 yt-dlp 给钩子用来中止的,会一路抛出来
@@ -607,6 +691,9 @@ class URLItem(BaseItem):
         dict['album'] = self.album
         dict['track'] = self.track
         dict['shazam'] = self.shazam
+        dict['uploader'] = self.uploader
+        dict['recog'] = self.recog
+        dict['vid'] = self.vid
 
         return dict
 
@@ -616,16 +703,17 @@ class URLItem(BaseItem):
             url=self.url
         )
 
-    def format_song_string(self, user):
+    def format_song_string(self, user, guild_id=None):
         if self.ready in ['validated', 'yes']:
+            shown = song_name.chat(self, guild_id) if self.title else "??"
             return tr("url_item",
-                      title=self.title if self.title else "??",
-                      url=self.url,
-                      user=user)
-        return self.url
+                      title=shown,
+                      url=html.escape(self.url, quote=True),
+                      user=chat_text(user))
+        return chat_text(self.url)
 
-    def format_current_playing(self, user):
-        display = tr("now_playing", item=self.format_song_string(user))
+    def format_current_playing(self, user, guild_id=None):
+        display = tr("now_playing", item=self.format_song_string(user, guild_id))
 
         if self.thumbnail:
             thumbnail_html = '<img width="80" src="data:image/jpge;base64,' + \

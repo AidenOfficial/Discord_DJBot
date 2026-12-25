@@ -57,14 +57,19 @@ class SingleLoopTest(unittest.TestCase):
         self.assertEqual(pl.next_item().id, 0)
         self.assertEqual(pl.upcoming_items(5), [])
 
-    def test_get_playlist_wires_single_and_preserves_index(self):
+    def test_get_playlist_wires_single(self):
+        pl = get_playlist("single")
+        self.assertIsInstance(pl, SingleLoopPlaylist)
+        self.assertEqual(pl.mode, "single")
+
+    def test_switching_to_single_preserves_index(self):
         pl = make()
         pl.next()
         pl.skip_current()
         pl.next()  # index 1
-        converted = get_playlist("single", pl)
-        self.assertEqual(converted.mode, "single")
-        self.assertEqual(converted.current_index, 1)
+        pl.switch_mode("single")
+        self.assertEqual(pl.mode, "single")
+        self.assertEqual(pl.current_index, 1)
 
     def test_base_skip_current_is_noop(self):
         pl = BasePlaylist()

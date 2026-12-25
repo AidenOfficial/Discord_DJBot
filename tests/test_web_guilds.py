@@ -418,6 +418,43 @@ def test_cache_is_owner_only_with_hub(env):
     assert env.client.post('/api/cache/delete', json={'id': 'x'}).status_code == 403
 
 
+@pytest.mark.parametrize('user_id, allowed', [('42', False), (OWNER, True)])
+def test_me_flags_match_what_the_owner_pages_answer(env, monkeypatch, user_id, allowed):
+    # 前端按 /api/me 的标记显示缓存页和日志:标记和接口的回答必须一致,不然又是一打开就报错的页面
+    from bot import cache_store
+    monkeypatch.setattr(cache_store, 'list_entries', lambda: [])
+    monkeypatch.setattr(cache_store, 'summary', lambda entries=None: {})
+    env.discord.user = dict(env.discord.user, id=user_id)
+    oauth_login(env)
+    me = env.client.get('/api/me').get_json()
+    for flag, path in (('can_manage_cache', '/api/cache'), ('can_view_logs', '/api/logs')):
+        assert me[flag] is allowed, flag
+        assert env.client.get(path).status_code == (200 if allowed else 403), path
+
+
+def test_webui_shows_owner_views_only_to_those_who_can_use_them():
+    # 前端没有单独的测试环境:缓存、日志两页的入口只能来自 App.vue 里按权限过滤过的 moreViews
+    src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'webui', 'src')
+    with open(os.path.join(src, 'App.vue'), encoding='utf-8') as f:
+        app = f.read()
+    for name, flag in (('cache', 'can_manage_cache'), ('logs', 'can_view_logs')):
+        gated = f"...(me.value?.{flag} ? [{{ view: '{name}' as const"
+        assert gated in app, f'offer the {name} page only when {flag} is set'
+        mentions = []
+        for folder, _, files in os.walk(src):
+            for file in files:
+                if file.endswith(('.vue', '.ts')) and 'i18n' not in folder:
+                    with open(os.path.join(folder, file), encoding='utf-8') as f:
+                        mentions += [file] * f.read().count(f"'{name}'")
+        assert mentions == ['App.vue'], f'reach the {name} page only through moreViews: {mentions}'
+    # 打开着的时候没了权限(换了账号):回到队列
+    assert "!inTabs.value && !list.some((x) => x.view === view.value)) view.value = 'now'" in app
+    with open(os.path.join(src, 'components', 'SettingsPage.vue'), encoding='utf-8') as f:
+        settings = f.read()
+    assert "canManage.value ? ['server' as const]" in settings
+    assert ':can-set-default="!locked"' in settings
+
+
 def test_logs_owner_only_with_hub(env):
     import web_logs
     oauth_login(env)

@@ -211,7 +211,7 @@ def test_new_song_joins_the_voice_channel_and_plays_now(env, sync):  # noqa: F81
     assert sync.session.calls == [('move', int(VOICE)), ('play', 0, 0)]
     assert sync.resolved == [('Rasen (feat. Ado)', 'jon-YAKITORY')]
     wrapper = sync.session.playlist[0]
-    assert wrapper.user == 'Alice'
+    assert (wrapper.user, wrapper.user.discord_id) == ('Alice', USER)
     data = status(env, sync.token)
     assert data['status'] == 'playing' and data['guild'] == 'Home' and data['channel'] == 'Lounge'
 

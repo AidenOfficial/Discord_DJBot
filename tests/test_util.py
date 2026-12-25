@@ -3,8 +3,11 @@
 import os
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import constants  # noqa: E402
 import util  # noqa: E402
 
 
@@ -65,6 +68,41 @@ class TestSolveFilepath:
         assert os.path.isfile(path)
 
 
+class TestForLog:
+    def test_line_breaks_and_control_characters_become_spaces(self):
+        raw = 'a\r\nb\nc\rd\x00e\x1bf\x7fg\x85h' + chr(0x2028) + 'i' + chr(0x2029) + 'j\tk'
+        assert util.for_log(raw) == 'a  b c d e f g h i j k'
+
+    def test_plain_text_and_non_strings_unchanged(self):
+        assert util.for_log('夜に駆ける / YOASOBI') == '夜に駆ける / YOASOBI'
+        assert util.for_log(42) == '42'
+        assert util.for_log({'a': 1}) == "{'a': 1}"
+
+
+class TestPathInside:
+    def test_plain_name_stays_in_base(self, tmp_path):
+        assert util.path_inside(str(tmp_path), "abc123.jpg") == str(tmp_path / "abc123.jpg")
+
+    def test_base_with_trailing_separator(self, tmp_path):
+        assert util.path_inside(str(tmp_path) + os.sep, "a.json") == str(tmp_path / "a.json")
+
+    @pytest.mark.parametrize("name", [
+        "../secret", "../../etc/passwd", "a/../../x", "..", ".", "",
+        "/etc/passwd", os.path.abspath(os.sep + "x"),
+    ])
+    def test_escapes_are_refused(self, tmp_path, name):
+        assert util.path_inside(str(tmp_path / "base"), name) is None
+
+    def test_sibling_with_same_prefix_is_refused(self, tmp_path):
+        # /x/base 和 /x/base2:只比前缀字符串会放过
+        assert util.path_inside(str(tmp_path / "base"), "../base2/f") is None
+
+    def test_encoded_separator_is_just_a_name(self, tmp_path):
+        # 不解码:..%2F 只是一个奇怪的文件名,仍在 base 里
+        path = util.path_inside(str(tmp_path), "..%2Fetc%2Fpasswd")
+        assert path == str(tmp_path / "..%2Fetc%2Fpasswd")
+
+
 class TestVolumeHelper:
     def test_set_volume_roundtrip(self):
         h = util.VolumeHelper()
@@ -99,8 +137,20 @@ class TestCheckExtraConfig:
         assert sorted(obsolete) == [('bot', 'auto_check_update'), ('bot', 'pip3_path'),
                                     ('bot', 'target_version')]
 
+    def test_removed_upload_options_are_tolerated(self):
+        extra, obsolete = util.check_extra_config(*self._configs(
+            '[webinterface]\nupload_enabled = True\nmax_upload_file_size = 4G\n'
+            'upload_extract_audio = True\nuploaders =\n'))
+        assert extra == []
+        assert sorted(obsolete) == [('webinterface', 'max_upload_file_size'), ('webinterface', 'upload_enabled'),
+                                    ('webinterface', 'upload_extract_audio'), ('webinterface', 'uploaders')]
+
 
 class TestUpgradeExtractors:
+    @pytest.fixture(autouse=True)
+    def _english(self):
+        constants.load_lang('en_US')
+
     @staticmethod
     def _fake_run(returncode=0, stdout='', stderr=''):
         calls = []

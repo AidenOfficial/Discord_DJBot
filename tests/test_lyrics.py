@@ -208,6 +208,11 @@ class StoreTestCase(unittest.TestCase):
 
 
 class SourcesConfigTest(StoreTestCase):
+    def test_path_for_stays_in_lyrics_folder(self):
+        self.assertEqual(os.path.join(os.path.abspath(self.tmp.name), 'abc123.json'), lyrics.path_for('abc123'))
+        for bad in ('../x', '/etc/passwd', 'a/b', '..%2Fx', 'abc\n', '', None):
+            self.assertIsNone(lyrics.path_for(bad), bad)
+
     def test_default_order(self):
         self.assertEqual([lyrics.SOURCES['lrclib'], lyrics.SOURCES['netease']], lyrics.configured_sources())
 
@@ -428,6 +433,7 @@ class EnsureTest(StoreTestCase):
 class CommandTest(StoreTestCase):
     class Bot:
         playlist = property(lambda self: var.playlist)
+        guild_id = 'g1'  # every session belongs to a server (song_name reads that server's fixes)
 
         def __init__(self):
             self.sent = []
@@ -462,7 +468,7 @@ class CommandTest(StoreTestCase):
         self.assertIn('lyrics_lookup', self.run_cmd(UrlItem())[0])
 
     def test_nothing_playing(self):
-        self.assertEqual(['Nothing is playing right now.'], self.run_cmd())
+        self.assertEqual(["Nothing's playing right now (˘ω˘)zzz"], self.run_cmd())
 
     def test_unknown_song(self):
         self.assertIn("Couldn't tell", self.run_cmd(UrlItem(track='', artist=''))[0])
@@ -486,13 +492,12 @@ class WebApiTest(StoreTestCase):
         super().setUp()
         from flask import Flask
         import web_api
-        from tests.test_web_api import FakeBot, FakeCache, FakeWrapper
+        from tests.test_web_api import FakeBot, FakeCache, FakePlaylist, FakeWrapper
         self._saved_web = {n: getattr(var, n, None) for n in ('bot', 'cache', 'db')}
         var.bot = FakeBot()
         self.item = UrlItem()
         self.item.display_type = lambda: 'url'
-        var.playlist = type('P', (list,), {'version': 1, 'mode': 'one-shot', 'current_index': 0,
-                                           'current_item': lambda self: self[0]})([FakeWrapper(self.item)])
+        var.playlist = FakePlaylist([FakeWrapper(self.item)])
         var.cache = FakeCache({self.item.id: self.item})
         self._ensure = lyrics.ensure
         lyrics.ensure = lambda item, urgent=False: None  # 不起后台任务
