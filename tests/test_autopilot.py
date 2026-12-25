@@ -366,6 +366,7 @@ class QueuedTitleTest(Base):
         self.assertFalse(summary['title'].startswith('http'))
         self.assertEqual(290, summary['duration'])
         self.assertEqual(url, summary['url'])
+        self.assertIs(True, summary['autoplay'])
 
 
 class NoKeyTest(Base):

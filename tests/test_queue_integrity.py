@@ -66,7 +66,7 @@ class FakeItem:
     def format_debug_string(self):
         return self.id
 
-    def format_song_string(self, user='', guild_id=None):
+    def format_song_string(self, user='', guild_id=None, autoplay=False):
         return self.id
 
 

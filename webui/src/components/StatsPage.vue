@@ -30,6 +30,9 @@ async function load() {
 onMounted(load)
 watch(scope, load)
 
+/** 播放记录里只有名字:这一行是 Autopilot 放的,不是人 */
+const AUTOPLAY = 'AutoPlay'
+/** person 的 name 空着就是 Autopilot */
 interface Bar { key: string; name: string; n: number; person?: boolean; avatar?: string | null }
 const songs = (list: Stats['top_tracks']) => list.map((s): Bar => ({ key: s.item_id, name: s.title || s.item_id, n: s.count }))
 
@@ -38,7 +41,7 @@ const blocks = computed(() => {
   if (!s) return []
   return [
     { title: t('stats.mostPlayed'), bars: songs(s.top_tracks.slice(0, 8)) },
-    { title: t('stats.topUsers'), bars: s.top_users.slice(0, 5).map((u): Bar => ({ key: u.user, name: u.user, n: u.count, person: true, avatar: u.avatar })) },
+    { title: t('stats.topUsers'), bars: s.top_users.slice(0, 5).map((u): Bar => ({ key: u.user, name: u.user === AUTOPLAY ? '' : u.user, n: u.count, person: true, avatar: u.avatar })) },
     { title: t('stats.sources'), bars: s.by_type.map((x): Bar => ({ key: x.type, name: typeLabel(x.type), n: x.count })), whole: true },
     { title: t('stats.mostSkipped'), bars: songs(s.most_skipped.slice(0, 3)) },
   ].filter((b) => b.bars.length)
@@ -95,7 +98,7 @@ const pad = (h: number) => `${String(h).padStart(2, '0')}:00`
           <h2>{{ b.title }}</h2>
           <ol class="bars" role="list">
             <li v-for="x in b.bars" :key="x.key">
-              <WhoAsked v-if="x.person" :name="x.name" :avatar="x.avatar" />
+              <WhoAsked v-if="x.person" :name="x.name" :avatar="x.avatar" :auto="!x.name" />
               <span v-else :title="x.name">{{ x.name }}</span>
               <b>{{ x.n }}</b>
               <i :style="{ width: share(b, x.n) }" />

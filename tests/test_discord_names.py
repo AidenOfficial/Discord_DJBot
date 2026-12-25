@@ -104,6 +104,7 @@ def test_chat_lines_about_a_song(payload):
     line = fmt.html_to_markdown(constants.tr_cli('file_added', item=item.format_song_string(payload, 'g1')))
     inert(line, payload)
     inert(fmt.html_to_markdown(item.format_current_playing('someone', 'g1')), payload)
+    inert(fmt.html_to_markdown(item.format_song_string(payload, 'g1', autoplay=True)), payload)
 
 
 @pytest.mark.parametrize('payload', EVIL)
@@ -114,8 +115,8 @@ def test_cannot_play_notice(payload):
 
 def snap(title, artist='', album='', requester=''):
     return {'id': 'a' * 32, 'status': 'playing', 'active': True, 'title': title, 'artist': artist, 'album': album,
-            'url': '', 'live': False, 'duration': 100, 'position': 1, 'requester': requester, 'mode': 'one-shot',
-            'index': 1, 'total': 1, 'volume': 50, 'cover_key': None, 'cover_path': None, 'cover_b64': None}
+            'url': '', 'live': False, 'duration': 100, 'position': 1, 'autoplay': False, 'requester': requester,
+            'mode': 'one-shot', 'index': 1, 'total': 1, 'volume': 50, 'cover_key': None, 'cover_path': None, 'cover_b64': None}
 
 
 @pytest.mark.parametrize('payload', EVIL)

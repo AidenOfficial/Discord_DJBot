@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import constants  # noqa: E402
 import variables as var  # noqa: E402
 from bot import downloads, notices  # noqa: E402
+from bot.discord_users import Requester  # noqa: E402
 from bot.player import PlayerMixin  # noqa: E402
 from media import failure  # noqa: E402
 from media import playlist as mp  # noqa: E402
@@ -294,6 +295,10 @@ class EveryDropIsReportedTest(SharedCacheBase):
         auto.user = 'AutoPlay'
         notices.report(s, auto, SongError(reason='network'))
         self.assertNotIn('AutoPlay', s.messages[1])
+        named = W('Z')
+        named.user = Requester('AutoPlay', 5)  # 真有人叫这个名字
+        notices.report(s, named, SongError(reason='network'))
+        self.assertIn('AutoPlay', s.messages[2])
 
 
 def test_status_carries_the_notices_of_this_server_only():

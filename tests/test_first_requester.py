@@ -307,14 +307,66 @@ class AutoplayTest(QueueBase):
         self.queue.extend([get_cached_wrapper_by_id(i, 'AutoPlay') for i in 'ac'])
         library_scope.find_first_askers(self.queue, 'g1')
         client = self.client()
-        for item_id, shown, name in (('a', self.ALICES, 'Alice'), ('c', self.NOBODYS, 'AutoPlay')):
+        for item_id, shown, name, picked in (
+                ('a', self.ALICES, 'Alice', 'picked by</i> Autopilot, Alice <i>asked for it first</i>'),
+                ('c', self.NOBODYS, 'AutoPlay', 'picked by</i> Autopilot')):
             self.queue.point_to([w.id for w in self.queue].index(item_id))
             current = client.get('/api/status').get_json()['current']
             self.assertEqual((current['requester'], current['requester_avatar'], current['first_asked_at']), shown)
+            self.assertIs(current['autoplay'], True)
             wrapper = self.queue.current_item()
             self.assertEqual(now_playing._requester(wrapper), name)
-            self.assertIn(f'added by</i> {name}', wrapper.format_song_string())
-            self.assertIn(f'added by</i> {name}', wrapper.format_current_playing())
+            for line in (wrapper.format_song_string(), wrapper.format_current_playing()):
+                self.assertTrue(line.endswith(picked), line)
+                self.assertNotIn('added by', line)  # 不能写得像是他这次点的
+
+    NAMESAKE = Requester('AutoPlay', 5)  # 真有人叫这个名字
+
+    def flags(self, client, key='items'):
+        return [(i['id'], i['requester'], i['autoplay']) for i in client.get('/api/queue').get_json()[key]]
+
+    def test_only_what_autoplay_put_there_is_marked(self):
+        """开着自动播放的时候有人点的,和自动播放自己放上去的,接口里分得开;重启、放过之后也一样。"""
+        client = self.client()
+        self.queue.extend([get_cached_wrapper_by_id('a', 'AutoPlay'), get_cached_wrapper_by_id('c', 'AutoPlay')])
+        library_scope.find_first_askers(self.queue, 'g1')
+        list.append(self.queue, get_cached_wrapper_by_id('a', ALICE))  # 同一首、同一个人,这次是她自己点的
+        list.append(self.queue, get_cached_wrapper_by_id('b', self.NAMESAKE))
+        self.queue.current_index = 0
+        expected = [('a', 'Alice', True), ('c', 'AutoPlay', True), ('a', 'Alice', False), ('b', 'AutoPlay', False)]
+        self.assertEqual(self.queue.mode, 'autoplay')
+        self.assertEqual(self.flags(client), expected)
+
+        self.queue.save()
+        var.cache = MusicCache(var.music_db)
+        self.start('autoplay')
+        self.queue.load()
+        self.assertEqual(self.flags(client), expected)
+        self.assertEqual([w.user_id for w in self.queue], [None, None, '42', '5'])
+
+        for _ in range(3):
+            self.queue.next()
+        self.assertEqual(self.flags(client, 'history'), expected[:3])
+
+    def test_chat_names_a_person_called_autoplay(self):
+        line = get_cached_wrapper_by_id('b', self.NAMESAKE).format_song_string()
+        self.assertTrue(line.endswith('added by</i> AutoPlay'), line)
+
+    def test_chat_lines_differ_in_every_language(self):
+        self.queue.extend([get_cached_wrapper_by_id('a', 'AutoPlay'), get_cached_wrapper_by_id('c', 'AutoPlay')])
+        library_scope.find_first_askers(self.queue, 'g1')
+        self.addCleanup(constants.load_lang, 'en_US')
+        for lang in ('zh_CN', 'en_US', 'ja_JP'):
+            with self.subTest(lang=lang):
+                constants.load_lang(lang)
+                known, unknown = (w.format_song_string() for w in self.queue)
+                asked = get_cached_wrapper_by_id('a', ALICE).format_song_string()
+                self.assertIn('Autopilot', known)
+                self.assertIn('Alice', known)
+                self.assertIn('Autopilot', unknown)
+                self.assertNotIn('AutoPlay', known + unknown)
+                self.assertNotIn('Autopilot', asked)
+                self.assertIn('Alice', asked)
 
     def test_one_query_per_batch_and_none_per_poll(self):
         real, opened = sqlite3.connect, []

@@ -22,6 +22,7 @@ import variables as var  # noqa: E402
 from bot import discord_link as dl  # noqa: E402
 from bot import now_playing as np  # noqa: E402
 from bot.discord_link import User  # noqa: E402
+from bot.discord_users import Requester  # noqa: E402
 from bot.executor import KeyedExecutor  # noqa: E402
 from bot.session_queue import SessionQueue  # noqa: E402
 from bot.store import GuildStore  # noqa: E402
@@ -208,9 +209,17 @@ class PureTest(_VarCase):
         var.playlist = FakePlaylist([FakeItem('a')])
         wrapper = var.playlist[0]
         wrapper.user, wrapper.first_asked = 'AutoPlay', None
-        self.assertIn('Requested by AutoPlay', np.build_panel(np.snapshot(FakeBot()))['footer'])
+        self.assertTrue(np.build_panel(np.snapshot(FakeBot()))['footer'].endswith(' · Picked by Autopilot'))
         wrapper.first_asked = ('Mevius', 100)
-        self.assertIn('Requested by Mevius', np.build_panel(np.snapshot(FakeBot()))['footer'])
+        self.assertTrue(np.build_panel(np.snapshot(FakeBot()))['footer'].endswith(
+            ' · Picked by Autopilot, Mevius asked for it first'))
+
+    def test_panel_of_a_request_while_autoplay_is_on(self):
+        var.playlist = FakePlaylist([FakeItem('a')])
+        var.playlist.mode = 'autoplay'
+        for name in ('Mevius', 'AutoPlay'):  # 真有人叫 AutoPlay:带着账号 id
+            var.playlist[0].user = Requester(name, 5)
+            self.assertTrue(np.build_panel(np.snapshot(FakeBot()))['footer'].endswith(f' · Requested by {name}'))
 
     def test_cover_from_thumbnail_and_color(self):
         thumb = base64.b64encode(tiny_jpeg((5, 10, 20))).decode()
@@ -232,6 +241,11 @@ class PureTest(_VarCase):
                     bot.waiting.add('a')
                 np.build_panel(np.snapshot(bot))
             np.build_ended(None)
+            footers = set()
+            for user, first in (('Mevius', None), ('AutoPlay', None), ('AutoPlay', ('Mevius', 100))):
+                var.playlist[0].user, var.playlist[0].first_asked = user, first
+                footers.add(np.build_panel(np.snapshot(FakeBot()))['footer'])
+            self.assertEqual(3, len(footers), footers)  # 有人点的、自动播放挑的、挑的而且知道第一次是谁
             for mode in ('one-shot', 'repeat', 'single', 'random', 'autoplay'):
                 self.assertNotEqual(np.mode_label(mode), mode)
 

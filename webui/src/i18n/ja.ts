@@ -115,6 +115,7 @@ export const ja: Record<Key, Msg> = {
   'queue.auto': 'Autopilot',
   'queue.autoPick': 'Autopilot が選んだ曲',
   'queue.autoFor': '{name} さんのひとことから Autopilot が選んだ曲',
+  'queue.autoFirst': 'Autopilot が選んだ曲。最初にリクエストしたのは {name} さん、{date}',
   'queue.downloading': 'ダウンロード中 {pct}%',
   'queue.removed': 'キューから外した：{title}',
   'queue.actions': 'キューの操作',

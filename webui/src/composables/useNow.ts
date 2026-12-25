@@ -15,11 +15,16 @@ export function songArtist(it: Pick<CurrentItem, 'artist' | 'type'>): string {
   return it.artist && it.artist !== '??' ? it.artist : typeLabel(it.type)
 }
 
-/** 后端记在"点歌人"里的这个名字不是人:Autopilot 挑的,也不知道第一次是谁点的 */
-export const AUTOPLAY = 'AutoPlay'
+/** 头像和名字写的是谁。auto:这首是 Autopilot 自己挑的,name 空着就是说不出和谁有关;
+ *  firstAt:他第一次点它的时间(unix 秒),这次就是他点的没有 */
+export interface Asker { name: string; avatar?: string | null; firstAt?: number | null; auto?: boolean }
 
-/** 第一次由谁点播、哪一天(at 是 unix 秒) */
-export const firstBy = (name: string, at: number) => t('lib.firstBy', { name, date: dateOf(at) })
+/** 鼠标停上去和读屏念的那一句;就是他点的、没什么要补充的是 undefined */
+export function askedTip({ name, firstAt, auto }: Asker): string | undefined {
+  if (auto && !name) return t('queue.autoPick')
+  if (auto && !firstAt) return t('queue.autoFor', { name })
+  return firstAt ? t(auto ? 'queue.autoFirst' : 'lib.firstBy', { name, date: dateOf(firstAt) }) : undefined
+}
 
 export function useNow() {
   const { status } = useStatus()

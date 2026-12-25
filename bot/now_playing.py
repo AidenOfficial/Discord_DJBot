@@ -18,6 +18,7 @@ import time
 from io import BytesIO
 
 from bot.discord_format import embed_text, plain_text
+from bot.library_scope import is_autoplay
 from constants import tr_cli as tr
 
 log = logging.getLogger("bot")
@@ -147,6 +148,7 @@ def snapshot(bot):
     cover_key, cover_path, cover_b64 = _cover_source(item, guild_id)
     url = getattr(item, 'url', '') or ''
     volume = getattr(getattr(bot, 'volume_helper', None), 'plain_volume_set', None)
+    autoplay = is_autoplay(getattr(wrapper, 'user', None))
     return {
         'id': item.id,
         'status': status,
@@ -159,7 +161,9 @@ def snapshot(bot):
         'live': item_type in LIVE_TYPES,
         'duration': getattr(item, 'duration', 0) or 0,
         'position': max(0.0, float(getattr(bot, 'playhead', 0) or 0)),
-        'requester': _requester(wrapper),
+        # 自动播放自己挑的:requester 是第一次点它的人,没有记录就空着
+        'autoplay': autoplay,
+        'requester': '' if autoplay and not getattr(wrapper, 'first_asked', None) else _requester(wrapper),
         'mode': playlist.mode,
         'index': playlist.current_index + 1,
         'total': len(playlist),
@@ -201,8 +205,11 @@ def build_panel(snap):
     footer = [tr('np_footer', mode=mode_label(snap['mode']), index=snap['index'], total=snap['total'])]
     if snap['volume'] is not None:
         footer.append(tr('np_volume', volume=snap['volume']))
-    if snap['requester']:
-        footer.append(tr('np_requester', name=plain_text(snap['requester'], NAME_MAX)))
+    who = plain_text(snap['requester'], NAME_MAX)
+    if snap['autoplay']:
+        footer.append(tr('np_autopilot_first', name=who) if who else tr('np_autopilot'))
+    elif who:
+        footer.append(tr('np_requester', name=who))
 
     return {
         'author': tr(f'np_status_{status}'),
@@ -468,7 +475,7 @@ class NowPlaying:
             # 启动时恢复了上次的队列(暂停着,或还没开始放):等真正出声再发面板
             return
         key = tuple(snap[k] for k in ('id', 'status', 'title', 'artist', 'album', 'mode', 'index',
-                                      'total', 'volume', 'requester', 'cover_key', 'duration'))
+                                      'total', 'volume', 'autoplay', 'requester', 'cover_key', 'duration'))
         due = snap['status'] == 'playing' and now - self._last_edit >= PROGRESS_EVERY
         if not new_track and key == self._key and not due:
             return

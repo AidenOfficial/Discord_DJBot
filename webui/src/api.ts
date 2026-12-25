@@ -5,7 +5,7 @@ import { activityToken, embedded, renew } from './activity'
 
 /** 键和 web_api._item_summary 一一对应(tests/test_song_name_payload_keys.py 钉住):
  *  id, uid, index, type, title, artist, url, duration, has_thumbnail, artwork, album, track, requester,
- *  requester_avatar, first_asked_at, same_as;下载中才有 download,当前曲另加 lyrics、skip_segments */
+ *  requester_avatar, autoplay, first_asked_at, same_as;下载中才有 download,当前曲另加 lyrics、skip_segments */
 export interface CurrentItem {
   id: string
   /** 队列里这一条的编号:同一首歌排了两次是两个,移动、放完再放回来都不变 */
@@ -27,6 +27,8 @@ export interface CurrentItem {
   requester: string
   /** 点歌人的 Discord 头像;没绑定 Discord 或没设头像是 null */
   requester_avatar: string | null
+  /** Autopilot 自己挑的,不是这次有人点的。只看它,不从名字或 first_asked_at 猜 */
+  autoplay: boolean
   /** Autopilot 挑的歌:requester 第一次点它的时间,unix 秒。这次就是他点的、不知道是谁的是 null */
   first_asked_at: number | null
   /** SponsorBlock 会跳过的片段 [开始, 结束](秒),只有当前曲有 */

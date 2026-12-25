@@ -18,7 +18,7 @@ from bot.discord_format import chat_text
 from constants import tr_cli as tr
 from media import artwork, bilibili, failure, same_song, song_name
 import variables as var
-from media.item import BaseItem, item_builders, item_loaders, item_id_generators, ValidationFailedError, \
+from media.item import BaseItem, asked_by, item_builders, item_loaders, item_id_generators, ValidationFailedError, \
     PreparationFailedError, BlockedHereError, DownloadStopped, validation_guild
 from bot.limits import limits_for
 import util
@@ -704,17 +704,17 @@ class URLItem(BaseItem):
             url=self.url
         ))
 
-    def format_song_string(self, user, guild_id=None):
+    def format_song_string(self, user, guild_id=None, autoplay=False):
         if self.ready in ['validated', 'yes']:
             shown = song_name.chat(self, guild_id) if self.title else "??"
             return tr("url_item",
                       title=shown,
                       url=html.escape(self.url, quote=True),
-                      user=chat_text(user))
+                      by=asked_by(user, autoplay))
         return chat_text(self.url)
 
-    def format_current_playing(self, user, guild_id=None):
-        display = tr("now_playing", item=self.format_song_string(user, guild_id))
+    def format_current_playing(self, user, guild_id=None, autoplay=False):
+        display = tr("now_playing", item=self.format_song_string(user, guild_id, autoplay))
 
         if self.thumbnail:
             thumbnail_html = '<img width="80" src="data:image/jpge;base64,' + \

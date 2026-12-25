@@ -221,6 +221,11 @@ class CachedItemWrapper:
         """写给人看的点歌人。"""
         return self.first_asked[0] if self.first_asked else self.user
 
+    @property
+    def autoplay(self):
+        """自动播放自己挑的,不是谁点的。写"谁点的"的地方都要看它:shown_user 在这时是第一次点它的人。"""
+        return library_scope.is_autoplay(self.user)
+
     def item(self):
         item = self.lib.get(self.id)
         if item is None:
@@ -321,10 +326,10 @@ class CachedItemWrapper:
 
     # guild_id:哪个服务器的聊天,歌名按那里显示的来(media/song_name.py)
     def format_current_playing(self, guild_id=None):
-        return self.item().format_current_playing(self.shown_user, guild_id)
+        return self.item().format_current_playing(self.shown_user, guild_id, self.autoplay)
 
     def format_song_string(self, guild_id=None):
-        return self.item().format_song_string(self.shown_user, guild_id)
+        return self.item().format_song_string(self.shown_user, guild_id, self.autoplay)
 
     def format_title(self):
         return self.item().format_title()

@@ -11,7 +11,7 @@ const showAll = ref<Set<string>>(new Set())
 import { nextTick } from 'vue'
 import type { QueueGroup, QueueItem } from '../api'
 import { autopilot, stopAutopilot, whoAsked } from '../composables/useAutopilot'
-import { AUTOPLAY, firstBy, songArtist, songTitle } from '../composables/useNow'
+import { askedTip, songArtist, songTitle, type Asker } from '../composables/useNow'
 import { ordered, place, useQueueMenus, type Entry } from '../composables/useQueue'
 import { formatTime, useStatus } from '../composables/useStatus'
 import { selectedGuild } from '../guild'
@@ -95,7 +95,7 @@ const times = computed<(number | null)[]>(() => {
 })
 
 // ---- 表里的一行行。整张歌单一起排进来的折成一行,点开再列出里面的 ----
-interface Cell extends Entry { at: number | null }
+interface Cell extends Entry { at: number | null; who: Asker }
 type Line =
   | { kind: 'song'; key: string; cell: Cell; cur: boolean; child: boolean }
   | { kind: 'group'; key: string; group: QueueGroup; first: Cell; n: number; duration: number }
@@ -105,7 +105,7 @@ type Line =
 const PAGE = 100
 
 const lines = computed<Line[]>(() => {
-  const cells = ordered.value.map((e, i): Cell => ({ ...e, at: times.value[i]! }))
+  const cells = ordered.value.map((e, i): Cell => ({ ...e, at: times.value[i]!, who: whoAsked(e.item) }))
   const out: Line[] = []
   let top = 0
   for (let i = 0; i < cells.length; top++) {
@@ -159,15 +159,13 @@ function subtitle(it: QueueItem) {
     ? t('queue.downloading', { pct: Math.round(it.download.progress * 100) })
     : t('queue.preparing'))
 }
-/** 照一句话挑的歌:说那句话的人(手机上副标题写他、挂 ∞,和电脑上点歌人一栏一样);别的是 null */
-const pickBy = (it: QueueItem) => { const w = whoAsked(it); return w.auto ? w.name : null }
-const askedBy = (name: string) => (name === AUTOPLAY ? t('common.comma') + t('queue.auto') : t('queue.by', { name }))
 const groupName = (g: QueueGroup) => (g.kind === 'vibe' ? t('ap.quoted', { text: g.name }) : g.name || t('common.untitled'))
 const groupSub = (g: QueueGroup, n: number) =>
   (g.kind === 'vibe' ? t('ap.vibe') + t('common.comma') : '') + t('common.songs', { n })
-/** 这一组是谁让挑的:Auto Autopilot 是说那句话的人(状态里有),歌单是点它的人。整组写他,不挂 ∞:
- *  那一行已经写着 Auto Autopilot */
-const groupBy = (l: Extract<Line, { kind: 'group' }>) => whoAsked(l.first.item)
+/** 这一组是谁让挑的:Auto Autopilot 是说那句话的人(状态里有),说不出来就是 Autopilot 自己,
+ *  不写第一首以前是谁点的;歌单是点它的人 */
+const groupBy = ({ group, first }: Extract<Line, { kind: 'group' }>) =>
+  whoAsked(group.kind === 'vibe' ? { ...first.item, first_asked_at: null } : first.item)
 const moreOf = (title: string) => t('common.itemAction', { action: t('common.more'), title })
 
 const endText = computed(() => {
@@ -240,9 +238,9 @@ function onDrop(uid: string) {
           <CoverArt :item="l.cell.item" :title="songTitle(l.cell.item)" :lazy="!l.cur" />
           <div class="mid">
             <p class="slot-t">{{ songTitle(l.cell.item) }}</p>
-            <p class="slot-s">{{ subtitle(l.cell.item) }}<span v-if="pickBy(l.cell.item)" class="only-s"><span aria-hidden="true">{{ t('common.comma') }}<Icon class="only-s-ap" icon="infinity" />{{ pickBy(l.cell.item) }}</span><span class="visually-hidden">{{ t('common.comma') + t('queue.autoFor', { name: pickBy(l.cell.item)! }) }}</span></span><span v-else-if="l.cell.item.requester" class="only-s"><span :aria-hidden="l.cell.item.first_asked_at ? true : undefined">{{ askedBy(l.cell.item.requester) }}</span><span v-if="l.cell.item.first_asked_at" class="visually-hidden">{{ t('common.comma') + firstBy(l.cell.item.requester, l.cell.item.first_asked_at) }}</span></span></p>
+            <p class="slot-s">{{ subtitle(l.cell.item) }}<span v-if="l.cell.who.auto" class="only-s"><span aria-hidden="true">{{ t('common.comma') }}<Icon class="only-s-ap" icon="infinity" />{{ l.cell.who.name || t('queue.auto') }}</span><span class="visually-hidden">{{ t('common.comma') + askedTip(l.cell.who) }}</span></span><span v-else-if="l.cell.who.name" class="only-s">{{ t('queue.by', { name: l.cell.who.name }) }}</span></p>
           </div>
-          <WhoAsked v-bind="whoAsked(l.cell.item)" />
+          <WhoAsked v-bind="l.cell.who" />
           <span class="len">{{ l.cell.item.duration ? formatTime(l.cell.item.duration) : '' }}</span>
           <button type="button" class="dots" :title="t('common.more')" :aria-label="moreOf(songTitle(l.cell.item))" aria-haspopup="menu" @click="openEntryMenu($event, l.cell.item.uid)">
             <Icon icon="ellipsis" />
@@ -255,7 +253,7 @@ function onDrop(uid: string) {
             <span class="slot-t"><Icon icon="angle-right" />{{ groupName(l.group) }}</span>
             <span class="slot-s"><Icon v-if="l.group.kind === 'vibe'" class="grp-ap" icon="infinity" />{{ groupSub(l.group, l.n) }}</span>
           </button>
-          <WhoAsked :name="groupBy(l).name" :avatar="groupBy(l).avatar" :first-at="groupBy(l).firstAt" />
+          <WhoAsked v-bind="groupBy(l)" />
           <span class="len">{{ l.duration ? formatTime(l.duration) : '' }}</span>
           <button
             type="button"

@@ -6,7 +6,7 @@ from constants import tr_cli as tr
 import util
 import variables as var
 from media import song_name
-from media.item import item_builders, item_loaders, item_id_generators
+from media.item import asked_by, item_builders, item_loaders, item_id_generators
 from media.url import URLItem, url_item_id_generator
 
 
@@ -128,16 +128,16 @@ class PlaylistURLItem(URLItem):
             playlist=self.playlist_title
         ))
 
-    def format_song_string(self, user, guild_id=None):
+    def format_song_string(self, user, guild_id=None, autoplay=False):
         return tr("url_from_playlist_item",
                   title=song_name.chat(self, guild_id),
                   url=html.escape(self.url, quote=True),
                   playlist_url=html.escape(self.playlist_url or '', quote=True),
                   playlist=chat_text(self.playlist_title),
-                  user=chat_text(user))
+                  by=asked_by(user, autoplay))
 
-    def format_current_playing(self, user, guild_id=None):
-        display = tr("now_playing", item=self.format_song_string(user, guild_id))
+    def format_current_playing(self, user, guild_id=None, autoplay=False):
+        display = tr("now_playing", item=self.format_song_string(user, guild_id, autoplay))
 
         if self.thumbnail:
             thumbnail_html = '<img width="80" src="data:image/jpge;base64,' + \

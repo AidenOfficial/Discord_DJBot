@@ -12,6 +12,7 @@ from collections import deque
 
 import util
 from bot.discord_format import chat_text
+from bot.library_scope import is_autoplay
 from constants import tr_cli as tr
 from media import song_name
 
@@ -48,7 +49,7 @@ def recent(session):
 
 def _message(title, user, error):
     reason = tr('fail_' + error.reason, **error.params)
-    if user and user != 'AutoPlay':
+    if user and not is_autoplay(user):
         return tr('cannot_play_requested', item=chat_text(title), user=chat_text(user), reason=reason)
     return tr('cannot_play', item=chat_text(title), reason=reason)
 

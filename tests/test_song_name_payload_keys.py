@@ -28,7 +28,7 @@ POSTED = {'name', 'status'}
 LIBRARY_ROW = {'id', 'title', 'type', 'track', 'artist', 'duration', 'path', 'thumb', 'tags', 'requester',
                'requester_avatar', 'asked_at', 'merged'}
 QUEUE_ITEM = {'id', 'uid', 'index', 'type', 'title', 'artist', 'url', 'duration', 'has_thumbnail', 'artwork', 'album',
-              'track', 'requester', 'requester_avatar', 'first_asked_at', 'same_as'}
+              'track', 'requester', 'requester_avatar', 'autoplay', 'first_asked_at', 'same_as'}
 
 
 class PayloadKeysTest(dn.HttpBase):

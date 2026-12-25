@@ -27,6 +27,7 @@ import web_security
 from web_security import json_body, rate_limited
 from media import artwork, lyrics, same_song, song_name
 from bot import autopilot, notices
+from bot.library_scope import is_autoplay
 from bot.limits import limits_for
 from media.cache import ItemNotCachedError, get_cached_wrapper_from_scrap
 from web_users import avatar_by_names, current_user_name, requester_avatar, requester_display_name
@@ -126,6 +127,9 @@ def _item_summary(wrapper, index):
         'requester': requester_display_name(user or ''),
         # 他的 Discord 头像;不知道是哪个账号(没关联的网页用户、自动播放、以前存的队列)是 None
         'requester_avatar': requester_avatar(user),
+        # 自动播放自己挑的,不是这次有人点的。上面两项这时写的是以前第一次点它的人,光看名字分不出来
+        # (也可能真有人就叫 AutoPlay)
+        'autoplay': is_autoplay(getattr(wrapper, 'user', None)),
         # 自动播放挑的歌:上面那位第一次点它的时间(unix 秒)。这次就是他点的是 None
         'first_asked_at': first_asked_at,
         # 在这个服务器算作曲库里另一首歌(放完记到那首上):{"id", "name"},平时是 None

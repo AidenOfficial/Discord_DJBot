@@ -8,6 +8,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import variables as var  # noqa: E402
+from bot.discord_users import Requester  # noqa: E402
 from bot.player import PlayerMixin  # noqa: E402
 
 
@@ -433,8 +434,21 @@ class WebApiTestCase(unittest.TestCase):
         self.assertEqual(['Song 0', 'Song 1', 'Song 2'],
                          [i['title'] for i in data['items']])
         self.assertEqual(['', 'Aiden', ''], [i['requester'] for i in data['items']])
+        self.assertEqual([False] * 3, [i['autoplay'] for i in data['items']])
         self.assertTrue(data['items'][0]['is_current'])
         self.assertFalse(data['items'][1]['is_current'])
+
+    def test_queue_marks_what_autoplay_picked(self):
+        self.fill_queue(4)
+        var.playlist.mode = 'autoplay'
+        picked, known, asked, _ = var.playlist
+        picked.user = known.user = 'AutoPlay'
+        known.first_asked = (Requester('Aiden'), 100)
+        asked.user = 'Aiden'
+        items = self.client.get('/api/queue').get_json()['items']
+        self.assertEqual([('AutoPlay', True, None), ('Aiden', True, 100), ('Aiden', False, None), ('', False, None)],
+                         [(i['requester'], i['autoplay'], i['first_asked_at']) for i in items])
+        self.assertIs(True, self.client.get('/api/status').get_json()['current']['autoplay'])
 
     def post_queue(self, **body):
         return self.client.post('/api/queue', json=body)
