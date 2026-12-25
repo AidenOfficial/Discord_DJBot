@@ -126,7 +126,7 @@ class DownloadThreadTest(Base):
         player = Player()
         wrapper = FakeWrapper()
         wrapper.validate = mock.Mock(side_effect=TypeError("'>' not supported"))
-        var.playlist = mock.Mock()
+        var.playlist = mock.MagicMock()  # 能遍历:说放不了时要找队列里的同一首
         downloads.begin(wrapper.id)
         self.assertFalse(player._download(wrapper))
         var.playlist.remove_by_id.assert_called_once_with(wrapper.id, rewind=False)
