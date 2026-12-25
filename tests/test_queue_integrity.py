@@ -30,7 +30,7 @@ def make_config():
     c = configparser.ConfigParser(interpolation=None, allow_no_value=True)
     for s in ('bot', 'debug', 'youtube_dl'):
         c.add_section(s)
-    for k, v in {'announce_current_music': 'False', 'normalize_volume': 'False',
+    for k, v in {'normalize_volume': 'False',
                  'stream_while_downloading': 'False', 'prefetch_count': '2',
                  'save_playlist': 'False'}.items():
         c.set('bot', k, v)

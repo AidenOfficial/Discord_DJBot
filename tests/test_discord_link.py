@@ -180,19 +180,46 @@ class LinkTest(unittest.TestCase):
     def run_coro(self, coro):
         return asyncio.run_coroutine_threadsafe(coro, self.lt.loop).result(2)
 
-    def ctx(self, interaction=None, ephemeral=False):
+    def ctx(self, interaction=None):
         return CommandContext(actor=42, name='Aiden', username='aiden', command='play', argument='',
-                              interaction=interaction or fake_interaction(), ephemeral=ephemeral,
-                              channel_id=500)
+                              interaction=interaction or fake_interaction(), channel_id=500)
 
     def test_first_reply_edits_thinking_then_followups(self):
         ctx = self.ctx()
         self.link.reply(ctx, '<b>one</b>')
         self.link.reply(ctx, 'two')
-        self.link.reply(ctx, 'secret', ephemeral=True)
+        self.link.reply(ctx, 'three')
         ctx.interaction.edit_original_response.assert_awaited_once_with(content='**one**')
         sends = ctx.interaction.followup.send.await_args_list
-        self.assertEqual([(c.args[0], c.kwargs['ephemeral']) for c in sends], [('two', False), ('secret', True)])
+        self.assertEqual([(c.args[0], c.kwargs['ephemeral']) for c in sends], [('two', True), ('three', True)])
+
+    def test_every_command_answers_only_the_caller(self):
+        from commands import slash
+        self.link.on_command = lambda ctx: None
+        self.link.on_precheck = lambda ctx: None
+        for spec in slash.specs():
+            with self.subTest(command=spec.name):
+                self.link._last_command_channel = None
+                click = fake_interaction(channel_id=777)
+                self.run_coro(self.link._invoke(spec, click, {}))
+                click.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+                # 面板跟着放歌的命令走,不跟着 /help、/web 这些
+                follows = spec.name == 'join' or not spec.outside_channel
+                self.assertEqual(self.link._last_command_channel, 777 if follows else None)
+                ctx = self.link._context(spec, click, {})
+                self.link.reply(ctx, 'one')
+                self.link.reply(ctx, 'two')
+                click.edit_original_response.assert_awaited_once_with(content='one')  # 跟着 defer 的 ephemeral
+                self.assertTrue(click.followup.send.await_args.kwargs['ephemeral'])
+
+    def test_panel_button_that_changes_nothing_is_explained_to_the_presser(self):
+        ctx = self.ctx()
+        ctx.silent = True
+        self.link.reply(ctx, 'mode changed')
+        self.link.reply(ctx, 'the library is empty', button=True)
+        ctx.interaction.edit_original_response.assert_not_called()  # 原始消息就是面板
+        ctx.interaction.followup.send.assert_awaited_once_with('the library is empty', ephemeral=True,
+                                                               suppress_embeds=True)
 
     def test_long_reply_is_split(self):
         ctx = self.ctx()
@@ -202,16 +229,25 @@ class LinkTest(unittest.TestCase):
         for call in ctx.interaction.followup.send.await_args_list:
             self.assertLessEqual(len(call.args[0]), 2000)
 
-    def test_expired_interaction_falls_back_to_channel(self):
+    def test_reply_to_an_expired_interaction_is_dropped(self):
         ctx = self.ctx()
         ctx.created_at -= dl.INTERACTION_TTL + 1
         channel = mock.MagicMock()
         channel.guild = types.SimpleNamespace(id=1)
         channel.send = mock.AsyncMock()
         with mock.patch.object(self.link._client, 'get_channel', return_value=channel):
-            self.link.reply(ctx, 'late')
-        channel.send.assert_awaited_once()
+            self.link.reply(ctx, 'https://web/?token=secret')
+        channel.send.assert_not_called()
         ctx.interaction.edit_original_response.assert_not_called()
+        ctx.interaction.followup.send.assert_not_called()
+
+    def test_reply_to_an_interaction_discord_forgot_is_dropped(self):
+        ctx = self.ctx()
+        gone = discord.NotFound(types.SimpleNamespace(status=404, reason='Not Found'), 'Unknown Webhook')
+        ctx.interaction.edit_original_response.side_effect = gone
+        ctx.interaction.followup.send.side_effect = gone
+        with self.assertNoLogs('bot', 'INFO'):
+            self.link.reply(ctx, 'late')
 
     def test_finish_deletes_thinking_only_if_nothing_was_sent(self):
         with mock.patch.object(dl, 'FINISH_GRACE', 0.05):
@@ -294,7 +330,7 @@ class LinkTest(unittest.TestCase):
         self.link.on_precheck = lambda ctx: None
         ok = fake_interaction(channel_id=777)
         self.run_coro(self.link._invoke(spec, ok, {}))
-        ok.response.defer.assert_awaited_once_with(ephemeral=False, thinking=True)
+        ok.response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
         self.assertTrue(wait_for(lambda: got))          # 回调在共享线程池里执行
         self.assertEqual([c.command for c in got], ['play'])
         self.assertEqual(self.link._last_command_channel, 777)
@@ -621,15 +657,6 @@ class ReplyEdgeCaseTest(LinkTest):
         self.link.reply(ctx, 'hello')
         ctx.interaction.followup.send.assert_awaited_once()
 
-    def test_expired_private_reply_is_not_posted_publicly(self):
-        ctx = self.ctx(ephemeral=True)
-        ctx.created_at -= dl.INTERACTION_TTL + 1
-        channel = mock.MagicMock()
-        channel.send = mock.AsyncMock()
-        with mock.patch.object(self.link._client, 'get_channel', return_value=channel):
-            self.link.reply(ctx, 'https://web/?token=secret')
-        channel.send.assert_not_called()
-
     def test_announcement_skips_channels_without_permission(self):
         sent = []
         allowed = types.SimpleNamespace(view_channel=True, send_messages=True)
@@ -712,7 +739,7 @@ class FakeGuildLink:
         self.got = []
         self.on_autocomplete = lambda kind, ctx, current: [(f'{kind}@{guild_id}', current)]
 
-    async def _invoke(self, spec, interaction, kwargs, ephemeral=None, silent=False):
+    async def _invoke(self, spec, interaction, kwargs, silent=False):
         self.got.append(('invoke', spec, silent))
 
     async def _on_panel_button(self, interaction, action):

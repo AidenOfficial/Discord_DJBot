@@ -191,7 +191,7 @@ class DownloadRegistryTest(Base):
         with mock.patch('bot.player.threading.Thread') as thread:
             self.assertIsNotNone(PlayerMixin.async_download(a, item))
             self.assertIsNone(PlayerMixin.async_download(b, item))
-        self.assertEqual(2, thread.call_count)  # 只有 A 的下载线程 + 进度播报线程
+        self.assertEqual(1, thread.call_count)  # 只有 A 的下载线程
 
     def test_waiting_session_waits_for_the_other_download_instead_of_failing_it(self):
         b = Player()

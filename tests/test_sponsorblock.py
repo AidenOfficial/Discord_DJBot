@@ -149,7 +149,7 @@ class PlayerSkipTest(unittest.TestCase):
         self.assertFalse(p._sponsorblock_skip())
         p.thread.kill.assert_not_called()
 
-    def test_quiet_relaunch_suppresses_announcement(self):
+    def test_quiet_relaunch_is_not_a_new_song(self):
         p = Player()
         p.stereo = True
         p.redirect_ffmpeg_log = False
@@ -160,8 +160,8 @@ class PlayerSkipTest(unittest.TestCase):
         p.send_channel_msg = mock.Mock()
         saved = (var.config, var.play_history)
         var.config = configparser.ConfigParser()
-        var.config.read_dict({'bot': {'announce_current_music': 'True', 'normalize_volume': 'False',
-                                      'sponsorblock': 'False'}, 'debug': {'ffmpeg': 'False'}})
+        var.config.read_dict({'bot': {'normalize_volume': 'False', 'sponsorblock': 'False'},
+                              'debug': {'ffmpeg': 'False'}})
         var.play_history = None
         wrapper = mock.Mock(id='abc')
         wrapper.is_ready.return_value = True
@@ -169,11 +169,13 @@ class PlayerSkipTest(unittest.TestCase):
         wrapper.format_debug_string.return_value = 'x'
         wrapper.item.return_value = mock.Mock(type='url', url='', duration=280, id='abc')
         try:
-            with mock.patch('bot.player.sp.Popen'), mock.patch('bot.player.threading.Thread'):
-                p.launch_music(wrapper, 21.8)
-                p.send_channel_msg.assert_not_called()
-                p.launch_music(wrapper, 0)       # 普通启动照常播报
-                p.send_channel_msg.assert_called_once()
+            with mock.patch('bot.player.sp.Popen'), mock.patch('bot.player.threading.Thread'), \
+                    mock.patch('bot.player.lyrics.ensure') as lyrics:
+                p.launch_music(wrapper, 0)
+                lyrics.assert_not_called()
+                p.launch_music(wrapper, 0)       # 普通启动:新的一首,去查歌词
+                lyrics.assert_called_once()
+                p.send_channel_msg.assert_not_called()  # 开始放哪首都不往频道里发文字
         finally:
             var.config, var.play_history = saved
 

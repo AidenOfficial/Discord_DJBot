@@ -26,6 +26,7 @@ class Session(PlayerMixin):
 class BadWrapper:
     """校验一定失败的条目。"""
     id = 'bad'
+    user = 'u'
     version = 0
 
     def item(self):

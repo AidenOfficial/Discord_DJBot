@@ -403,15 +403,16 @@ class AutoplayTest(QueueBase):
                 except OSError:
                     pass
         self.assertEqual(played, [('a', 'AutoPlay'), ('c', 'AutoPlay')])
-        self.assertIn('Alice', said[0])
+        self.assertEqual(said, [])
+        self.assertIn('Alice', self.entry('a').format_current_playing('g1'))  # /np 的回复
         self.assertEqual(first('a'), ('Alice', '42', 100))
         self.assertIsNone(first('c'))
 
     def test_a_failure_is_not_reported_to_the_first_asker(self):
         self.queue.refresh()
         notices.report(self.session, self.entry('a'), SongError(reason='network'))
-        self.assertEqual(len(self.session.said), 1)
-        self.assertNotIn('Alice', self.session.said[0])
+        self.assertEqual(self.session.said, [])
+        self.assertEqual(len(notices.recent(self.session)), 1)
 
     def test_restored_queue(self):
         self.queue.refresh()

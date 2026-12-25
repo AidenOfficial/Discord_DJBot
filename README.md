@@ -57,7 +57,7 @@ It is the Discord port of [Mumble-DJBot](https://github.com/AidenOfficial/Mumble
 
 - Every command has typed options, descriptions in English, Simplified Chinese and Japanese (shown in the user's Discord language), and autocomplete for queue entries, playlists, library files, radio presets and tags.
 - `/play` takes a song name, a URL or a queue number, and joins your voice channel if the bot is not in one yet.
-- Errors and private commands (`/bind`, `/help`, `/web` …) are answered only to you; announcements such as "now playing" go to a channel of your choice.
+- Every command is answered only to you. The channel you choose gets the now-playing panel, and one kind of text message: a song somebody requested with a command can't be played.
 
 ### Voice channels
 
@@ -137,7 +137,7 @@ A minimal configuration is shown below. Any option you leave out falls back to `
 [discord]
 guild_id = 123456789012345678     ; your server's ID
 ; channel = Music                 ; voice channel to join on startup (name, Category/Name, or ID)
-; announce_channel = 234567890123456789  ; text channel for "now playing" messages
+; announce_channel = 234567890123456789  ; text channel for the now-playing panel
 
 [bot]
 admin = 345678901234567890        ; user or role IDs, comma separated; server admins count too
@@ -269,7 +269,7 @@ By default only people in the bot's voice channel can control playback (`[bot] a
 |---|---|---|
 | `[discord] guild_id` | *(first server)* | The server the bot serves |
 | `[discord] channel` | *(none)* | Voice channel to join on startup; the web Settings page overrides it |
-| `[discord] announce_channel` | *(last command channel)* | Text channel for announcements |
+| `[discord] announce_channel` | *(last command channel)* | Text channel for the now-playing panel |
 | `[discord] bitrate` | `0` | Opus bitrate in kbps; `0` follows the voice channel's bitrate |
 | `[bot] stream_while_downloading` | `True` | Start long tracks before the download completes |
 | `[bot] tmp_folder_max_size` | `4096` | Download cache limit in MB; least recently used entries are evicted first |

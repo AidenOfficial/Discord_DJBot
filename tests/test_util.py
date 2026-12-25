@@ -150,6 +150,10 @@ class TestCheckExtraConfig:
         assert sorted(obsolete) == [('bot', 'auto_check_update'), ('bot', 'pip3_path'),
                                     ('bot', 'target_version')]
 
+    def test_removed_announcement_option_is_tolerated(self):
+        extra, obsolete = util.check_extra_config(*self._configs('[bot]\nannounce_current_music = True\n'))
+        assert extra == [] and obsolete == [('bot', 'announce_current_music')]
+
     def test_removed_upload_options_are_tolerated(self):
         extra, obsolete = util.check_extra_config(*self._configs(
             '[webinterface]\nupload_enabled = True\nmax_upload_file_size = 4G\n'

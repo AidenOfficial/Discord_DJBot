@@ -454,19 +454,17 @@ class DJBot(PlayerMixin, ChannelMixin):
         from commands import autocomplete
         return autocomplete.suggest(self, kind, ctx, current)
 
-    # 发消息从不抛异常:它被下载线程、进度播报、校验线程等到处调用。
-    def send_msg(self, msg, text):
-        """回复发命令的人(text 是 CommandContext);没有上下文(Web / 后台)就发到公告频道。"""
+    # 发消息从不抛异常:它被命令线程、下载线程、校验线程等到处调用。
+    def send_msg(self, msg, text, button=False):
+        """回复发命令的人(text 是 CommandContext),别人看不到。面板按钮不回复,除非 button=True
+        (按了面板也不会变,得说一声为什么)。"""
         try:
-            msg = msg.encode('utf-8', 'ignore').decode('utf-8')
-            if isinstance(text, CommandContext):
-                self.link.reply(text, msg)
-            else:
-                self.link.send_announcement(msg)
+            self.link.reply(text, msg.encode('utf-8', 'ignore').decode('utf-8'), button=button)
         except Exception:
             self.log.warning("bot: could not send a reply", exc_info=True)
 
     def send_channel_msg(self, msg):
+        """发到频道里,所有人都看得到。只给 bot.notices 用:bot 平时不往频道里发文字。"""
         try:
             msg = msg.encode('utf-8', 'ignore').decode('utf-8')
             self.link.send_announcement(msg)
@@ -528,8 +526,6 @@ class DJBot(PlayerMixin, ChannelMixin):
             if var.config.get("bot", "when_nobody_in_channel") == "pause_resume":
                 if self.is_pause and self.pause_reason is not None:
                     self.resume()
-            elif var.config.get("bot", "when_nobody_in_channel") == "pause" and self.is_pause:
-                self.send_channel_msg(tr("auto_paused"))
         elif humans == 0 and self.link.my_channel_id is not None and len(self.playlist) != 0:
             # 频道里只剩 bot 了
             if self.follow_would_move():

@@ -20,7 +20,7 @@ def make_config(**bot):
     config = configparser.ConfigParser(interpolation=None, allow_no_value=True)
     for section in ('bot', 'debug', 'youtube_dl'):
         config.add_section(section)
-    defaults = {'announce_current_music': 'False', 'normalize_volume': 'True',
+    defaults = {'normalize_volume': 'True',
                 'normalize_volume_target': '-16', 'max_track_duration': '0',
                 'download_attempts': '1', 'stream_while_downloading': 'False'}
     defaults.update(bot)

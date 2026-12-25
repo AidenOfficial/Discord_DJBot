@@ -7,7 +7,6 @@ import threading
 import time
 
 import variables as var
-from constants import tr_cli as tr
 from media import lyrics, same_song, song_name, sponsorblock
 from media.cache import ItemNotCachedError, discard_everywhere
 from media.item import BlockedHereError, DownloadStopped, SongError, ValidationFailedError, validating_for
@@ -239,7 +238,7 @@ class PlayerMixin(SessionQueue):
         except Exception:
             self._playing_duration = 0
         self._sponsorblock_prefetch(music_wrapper)
-        # 跳过 SponsorBlock 片段时的重启不算新的一首:不播报、不计入统计
+        # 跳过 SponsorBlock 片段时的重启不算新的一首
         quiet = getattr(self, '_quiet_relaunch', False)
         self._quiet_relaunch = False
         if start_from == 0 and not quiet:
@@ -265,10 +264,6 @@ class PlayerMixin(SessionQueue):
                 self.log.debug("bot: could not record play history", exc_info=True)
             same_song.on_launch(self, music_wrapper)
 
-        # 开着"正在播放"面板时不再另发一条文字公告(面板本身就是)
-        panel = getattr(getattr(self, 'now_playing', None), 'panel_enabled', False)
-        if var.config.getboolean('bot', 'announce_current_music') and not quiet and not panel:
-            notices.tell_channel(self, music_wrapper, music_wrapper.format_current_playing(self.guild_id))
         try:
             # 账号状态所有服务器都看得到:只用自动认出的名字,不用哪个服务器改的(song_name.automatic)
             name = song_name.automatic(music_wrapper.item())
@@ -413,7 +408,6 @@ class PlayerMixin(SessionQueue):
     def async_download(self, item):
         # Guard against the same item being downloaded twice concurrently,
         # by this or any other session (they share the cache): otherwise a
-        # second call would spawn another progress-reporter thread, and a
         # second prepare() would return at once and end up failing the item.
         if not downloads.begin(item.id):
             self.log.debug("bot: download already running for %s, not starting another", item.id[:7])
@@ -424,12 +418,6 @@ class PlayerMixin(SessionQueue):
         self.log.info(f"bot: start preparing item in thread: {item.format_debug_string()}")
         th.daemon = True
         th.start()
-        # Announce progress in chat for downloads slow enough to matter.
-        reporter = threading.Thread(
-            target=self._download_progress_reporter,
-            name="Progress-" + item.id[:7], args=(item,))
-        reporter.daemon = True
-        reporter.start()
         return th
 
     def start_download(self, item):
@@ -437,19 +425,6 @@ class PlayerMixin(SessionQueue):
         if not item.is_ready():
             self.log.info("bot: current music isn't ready, start downloading.")
             self.async_download(item)
-            threading.Thread(target=self._announce_download, args=(item,), name="Announce-" + item.id[:7],
-                             daemon=True).start()
-
-    def _announce_download(self, wrapper):
-        """告诉频道正在下载。发消息要等 Discord 回应,不能拖住切歌;连着切歌时只说停下来的那首。"""
-        time.sleep(1)
-        try:
-            waited = self._waited_entry(wrapper.id)
-            if waited:
-                notices.tell_channel(self, waited,
-                                     tr('download_in_progress', item=song_name.chat(waited, self.guild_id)))
-        except ItemNotCachedError:
-            pass  # 已经切走、移出缓存了
 
     # 等待分支最多替同一首补发几次下载;再不行就当它失败,免得无限重来
     MAX_DOWNLOAD_KICKS = 3
@@ -597,27 +572,16 @@ class PlayerMixin(SessionQueue):
         item.failure = error
         item.ready = 'failed'
 
-    def _download_progress_reporter(self, wrapper):
-        try:
-            self._report_download_progress(wrapper)
-        except Exception:
-            self.log.debug("bot: download progress reporter failed", exc_info=True)
-
     # =======================
-    #   准备进度(Web 可视化 / 聊天播报)
+    #   准备进度(面板上显示)
     # =======================
 
     def is_waiting_for(self, item_id):
         """bot 正在等这首歌准备好(还没出声)。"""
-        return self._waited_entry(item_id) is not None
-
-    def _waited_entry(self, item_id):
-        """正在等这首时,等的是队列里的哪一条;没在等是 None。同一首排了几条时只下载一次,
-        下载是别的那条开始的也有可能,要不要在频道里说得看等着的这条是怎么点的。"""
         if self.is_pause or not self.wait_for_ready or len(self.playlist) == 0:
-            return None
+            return False
         current = self.playlist.current_item()
-        return current if current and current.id == item_id else None
+        return bool(current) and current.id == item_id
 
     def prep_status(self, wrapper):
         """当前曲的准备进度:阶段、已等待秒数、下载速度、缓冲进度、预计几秒后开始播放。"""
@@ -658,89 +622,6 @@ class PlayerMixin(SessionQueue):
             'buffered_secs': round(progress * duration, 1) if duration else 0,
             'target_secs': round(max(target_secs, 0), 1),
         }
-
-    def _prep_detail(self, wrapper):
-        prep = self.prep_status(wrapper) or {}
-        stage, eta = prep.get('stage'), prep.get('eta')
-        if stage == 'fetching_info':
-            return tr('prep_fetching')
-        if stage in ('starting', 'pending'):
-            return tr('prep_connecting')
-        if eta is not None:
-            return tr('prep_buffering_eta', eta=max(1, int(round(eta))))
-        return tr('prep_buffering')
-
-    def _report_download_progress(self, wrapper):
-        # Announce download progress in chat, but only for downloads slow
-        # enough to matter (e.g. a multi-hour video). Short downloads finish
-        # within the grace period and produce no messages at all.
-        grace = 25          # seconds of silence before the first message
-        poll = 2
-        min_gap = 20        # minimum seconds between progress messages
-        max_wait = 7200     # safety cap
-
-        start = time.time()
-        try:
-            item = wrapper.item()
-        except Exception:
-            return
-        if not hasattr(item, 'progress'):
-            return          # not a downloadable URL item
-
-        reported_any = False
-        announced_unknown = False
-        announced_wait = False
-        last_msg_time = 0.0
-        next_milestone = 0.25
-        wait_notice_after = 6  # 有人在等、6 秒还没开始放,就说一下在等什么、还要多久
-
-        while not self.exit and time.time() - start < max_wait:
-            try:
-                if item.is_ready() or item.is_failed():
-                    break
-            except Exception:
-                break
-            if getattr(item, '_abort_reason', None) == same_song.MERGED and not getattr(item, 'downloading', False):
-                break  # 下载被叫停了(并进了同一首的另一个视频):既不会就绪也不算失败,不会再有进度
-
-            now = time.time()
-            # 只在 bot 真的在等这首时才播报:后台预下载、边下边播已经在放的,都不刷屏
-            waiting = self._waited_entry(wrapper.id)
-            if waiting:
-                wrapper = waiting
-            if waiting and not announced_wait and now - start >= wait_notice_after:
-                title = song_name.chat(item, self.guild_id) or '...'
-                notices.tell_channel(self, wrapper,
-                                     tr('download_waiting', item=title, detail=self._prep_detail(wrapper)))
-                announced_wait = True
-                last_msg_time = now
-            if waiting and now - start >= grace and getattr(item, 'downloading', False):
-                progress = getattr(item, 'progress', 0.0) or 0.0
-                title = song_name.chat(item, self.guild_id) or '...'
-                if progress <= 0.0:
-                    # 已经说过"在等什么、还要多久"就不再重复"开始下载"
-                    if not announced_unknown and not announced_wait and now - last_msg_time >= min_gap:
-                        notices.tell_channel(self, wrapper, tr('download_progress_start', item=title))
-                        announced_unknown = True
-                        reported_any = True
-                        last_msg_time = now
-                elif progress + 1e-6 >= next_milestone and now - last_msg_time >= min_gap:
-                    notices.tell_channel(self, wrapper, tr('download_progress', item=title,
-                                                           percent=int(progress * 100)))
-                    reported_any = True
-                    last_msg_time = now
-                    while next_milestone <= progress:
-                        next_milestone += 0.25
-            time.sleep(poll)
-
-        if reported_any:
-            try:
-                finished = item.is_ready()
-            except Exception:
-                finished = False
-            if finished:
-                title = song_name.chat(item, self.guild_id) or '...'
-                notices.tell_channel(self, wrapper, tr('download_finished', item=title))
 
     # =======================
     #          Loop

@@ -1,7 +1,7 @@
 # coding=utf-8
-"""跟某一首歌有关的话要不要发到 Discord 频道(tell_channel),和歌放不了时告诉点歌的人(report):
-发到这个服务器的频道,同时留一条给网页和 Activity(/api/status 的 notices,前端弹提示)。
-在面板里点的歌只留提示,不发频道。每个会话(服务器)各记各的,互相看不到。
+"""歌放不了时告诉点歌的人:留一条给网页和 Activity(/api/status 的 notices,前端弹提示);用斜杠命令点的
+还发到这个服务器的频道,那个人看不到面板。bot 只有这一种文字会发到频道里。
+每个会话(服务器)各记各的,互相看不到。
 
 会话不需要准备任何东西,能 send_channel_msg 就行;记录挂在会话对象的 _notices 上。"""
 
@@ -13,7 +13,6 @@ from collections import deque
 
 import util
 from bot.discord_format import chat_text
-from bot.discord_users import Requester
 from bot.library_scope import is_autoplay
 from constants import tr_cli as tr
 from media import song_name
@@ -29,24 +28,16 @@ _ids = itertools.count(int(time.time() * 1000))
 _lock = threading.Lock()
 
 
-def _from_panel(wrapper):
-    user = getattr(wrapper, 'user', None)
-    return isinstance(user, Requester) and user.from_panel
+def _slash_requester(session, wrapper):
+    """用斜杠命令点了这首的人;在面板里点的、Autopilot 挑的是 None。放不了的歌会把同一首的每一条都移出队列,
+    所以这一条不是命令点的时,也看看队列里别的几条是不是。"""
+    def by_command(entry):
+        user = getattr(entry, 'user', None)
+        return user if user and not is_autoplay(user) and not getattr(user, 'from_panel', False) else None
 
-
-def tell_channel(session, wrapper, msg):
-    """关于队列里这一条的话,发到频道。在面板里点的不发:点的人在面板上看得到,频道里会刷屏。"""
-    if not _from_panel(wrapper):
-        session.send_channel_msg(msg)
-
-
-def _asked_in_chat(session, wrapper):
-    """放不了的歌会把同一首的每一条都移出队列:面板点的这条后面要是还有人用命令点过,得告诉那个人。"""
-    if _from_panel(wrapper):
-        for other in list(getattr(session, 'playlist', None) or ()):
-            if other.id == wrapper.id and not _from_panel(other) and not is_autoplay(other.user):
-                return other
-    return wrapper
+    return by_command(wrapper) or next(
+        (user for user in (by_command(other) for other in list(getattr(session, 'playlist', None) or ())
+                           if other.id == wrapper.id) if user), None)
 
 
 def report(session, wrapper, error):
@@ -60,8 +51,9 @@ def report(session, wrapper, error):
     notice = {'id': next(_ids), 'title': title, 'reason': error.reason, 'params': error.params}
     board = session.__dict__.setdefault('_notices', deque(maxlen=KEEP_COUNT))
     board.append((time.time(), notice))
-    asked = _asked_in_chat(session, wrapper)
-    tell_channel(session, asked, error.msg or _message(title, getattr(asked, 'user', ''), error))
+    user = _slash_requester(session, wrapper)
+    if user:
+        session.send_channel_msg(error.msg or _message(title, user, error))
 
 
 def recent(session):
@@ -72,9 +64,7 @@ def recent(session):
 
 def _message(title, user, error):
     reason = tr('fail_' + error.reason, **error.params)
-    if user and not is_autoplay(user):
-        return tr('cannot_play_requested', item=chat_text(title), user=chat_text(user), reason=reason)
-    return tr('cannot_play', item=chat_text(title), reason=reason)
+    return tr('cannot_play_requested', item=chat_text(title), user=chat_text(user), reason=reason)
 
 
 def _title(wrapper, guild_id=None):

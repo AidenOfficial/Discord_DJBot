@@ -20,6 +20,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 class Wrapper:
+    user = 'u'
+
     def __init__(self, id):
         self.id = id
         self.version = 0

@@ -1,6 +1,6 @@
 # coding=utf-8
-"""点的歌放不了时一定有人告诉点歌的人:每一条把歌移出队列的路径都要留下 Discord 消息
-和网页提示(bot/notices.py),说的是同一个原因,只说一次,只说给排着这首歌的服务器。"""
+"""点的歌放不了时一定有人告诉点歌的人:每一条把歌移出队列的路径都要留下网页提示,用命令点的还有
+Discord 消息(bot/notices.py),说的是同一个原因,只说一次,只说给排着这首歌的服务器。"""
 import json
 import os
 import re
@@ -294,11 +294,11 @@ class EveryDropIsReportedTest(SharedCacheBase):
         auto = W('Y')
         auto.user = 'AutoPlay'
         notices.report(s, auto, SongError(reason='network'))
-        self.assertNotIn('AutoPlay', s.messages[1])
+        self.assertEqual(1, len(s.messages))
         named = W('Z')
         named.user = Requester('AutoPlay', 5)  # 真有人叫这个名字
         notices.report(s, named, SongError(reason='network'))
-        self.assertIn('AutoPlay', s.messages[2])
+        self.assertIn('AutoPlay', s.messages[1])
 
 
 def test_status_carries_the_notices_of_this_server_only():
@@ -338,7 +338,6 @@ def test_every_reason_has_a_discord_sentence(lang):
     assert {k[5:] for k in texts if k.startswith('fail_')} == set(failure.REASONS)
     for reason in failure.REASONS:
         assert placeholders(texts['fail_' + reason]) == PARAMS.get(reason, set()), reason
-    assert placeholders(texts['cannot_play']) == {'item', 'reason'}
     assert placeholders(texts['cannot_play_requested']) == {'item', 'user', 'reason'}
 
 

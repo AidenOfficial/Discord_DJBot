@@ -193,7 +193,7 @@ NAME_ATTRS = {'title', 'track', 'artist', 'album', 'playlist_title', 'format_tit
 #: what makes a name safe for Discord (bot/discord_format.py, media/song_name.chat)
 SAFE_CALLS = {'chat_text', 'embed_text', 'plain_text', 'chat'}
 #: calls whose arguments end up on Discord
-SINKS = {'send_msg', 'send_channel_msg', 'tell_channel', 'set_voice_status', 'update_activity', 'set_presence'}
+SINKS = {'send_msg', 'send_channel_msg', 'set_voice_status', 'update_activity', 'set_presence'}
 DISCORD_DIRS = ('bot/', 'commands/', 'media/')
 # Existing places that put a name into a Discord-bound string without the helper. May only go down.
 DISCORD_BASELINE = {}
@@ -265,25 +265,78 @@ def test_discord_guard_sees_the_patterns_it_is_for():
 
 
 # =====================================================================
-#  Discord: messages about a queued song only through notices.tell_channel
+#  Discord: no text in the channel, replies only to the caller
 # =====================================================================
 
-# The bot's own channel messages that are not about one queued song: file -> count.
-CHANNEL_BASELINE = {'bot/core.py': 1,       # auto_paused
-                    'bot/notices.py': 1}    # tell_channel itself
+# Who may call what posts in the channel: call -> {file: count}.
+CHANNEL_CALLERS = {'send_channel_msg': {'bot/notices.py': 1},     # a slash-requested song can't be played
+                   'send_announcement': {'bot/core.py': 1}}       # send_channel_msg itself
+# The functions in bot/discord_link.py that may call channel.send(): an announcement, the now-playing panel.
+CHANNEL_SENDERS = {'_announce', '_panel_show'}
 
 
-def test_messages_about_a_song_go_through_tell_channel():
-    """commands/ is left out: it answers somebody who just used a slash command or a button in Discord."""
-    found = {}
+def bot_files():
     for rel, path in python_files():
-        if rel.startswith(('bot/', 'media/')) or rel.startswith('web_'):
-            lines = [n.lineno for n in ast.walk(parse(path))
-                     if isinstance(n, ast.Call) and _call_name(n) == 'send_channel_msg']
+        if not rel.startswith('tests/'):
+            yield rel, path
+
+
+def test_no_text_in_the_channel():
+    for call, allowed in CHANNEL_CALLERS.items():
+        found = {}
+        for rel, path in bot_files():
+            lines = [n.lineno for n in ast.walk(parse(path)) if isinstance(n, ast.Call) and _call_name(n) == call]
             if lines:
                 found[rel] = lines
-    ratchet(found, CHANNEL_BASELINE, "A text message is sent to the channel without asking who requested the song",
-            "Use bot.notices.tell_channel(session, wrapper, msg): songs requested in the panel stay quiet.")
+        ratchet(found, allowed, f"{call}() is called from a new place",
+                "The bot does not post text in the channel; reply to the caller instead: bot.send_msg(msg, text).")
+
+
+def public_replies(tree):
+    """Interaction answers somebody else could see, and channel.send() outside CHANNEL_SENDERS."""
+    def visit(node, function):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            function = node.name
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            keywords = {k.arg: getattr(k.value, 'value', None) for k in node.keywords}
+            private = keywords.get('ephemeral') is True
+            target = getattr(node.func.value, 'attr', None)
+            if node.func.attr == 'send' and target != 'followup':
+                if function not in CHANNEL_SENDERS:
+                    yield node.lineno
+            elif node.func.attr in ('send', 'send_message') and not private:
+                yield node.lineno
+            # defer() without thinking only acknowledges a panel button: no message
+            elif node.func.attr == 'defer' and 'thinking' in keywords and not private:
+                yield node.lineno
+        for child in ast.iter_child_nodes(node):
+            yield from visit(child, function)
+    return visit(tree, None)
+
+
+def test_command_replies_are_only_for_the_caller():
+    found = {}
+    for rel, path in bot_files():
+        lines = list(public_replies(parse(path)))
+        if lines:
+            found[rel] = lines
+    ratchet(found, {}, "A reply to a command can be seen by everybody in the channel",
+            "Reply with bot.send_msg(msg, text). In bot/discord_link.py pass the constant ephemeral=True to "
+            "defer(thinking=True), send_message() and followup.send(), and never fall back to channel.send().")
+
+
+def test_reply_guard_sees_the_patterns_it_is_for():
+    bad = ast.parse("i.response.send_message('x')\n"
+                    "i.followup.send('x', ephemeral=ctx.ephemeral)\n"
+                    "i.response.defer(ephemeral=False, thinking=True)\n"
+                    "channel.send('x')\n")
+    good = ast.parse("i.response.send_message('x', ephemeral=True)\n"
+                     "i.followup.send('x', ephemeral=True)\n"
+                     "i.response.defer(ephemeral=True, thinking=True)\n"
+                     "i.response.defer()\n"
+                     "def _announce():\n    channel.send('x')\n")
+    assert list(public_replies(bad)) == [1, 2, 3, 4]
+    assert list(public_replies(good)) == []
 
 
 # =====================================================================

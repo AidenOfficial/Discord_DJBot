@@ -24,7 +24,7 @@ NOBODY = {'Guest', 'AutoPlay', 'Discord'}
 
 class Requester(str):
     """点歌人的名字,带着他的 Discord 账号 id(不知道是谁就是 None),和这次是不是在面板里点的
-    (from_panel:Activity、网页、Windows 小程序;这样点的歌不在频道里发文字,见 bot.notices.tell_channel)。
+    (from_panel:Activity、网页、Windows 小程序;这样点的歌放不了时不发到频道里,见 bot.notices)。
 
     它们跟着名字走:命令、导入线程、收藏、曲库……所有只传 user 的地方不用改就不会丢。
     和普通字符串一样比较、存库、转 JSON。"""

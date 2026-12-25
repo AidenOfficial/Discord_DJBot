@@ -7,7 +7,7 @@ bot 其余部分是线程模型,discord.py 是 asyncio:这里把 discord.py 放�
       按 guild_id 转给对应的 GuildLink。
   GuildLink(每个服务器一个,接口和 Mumble 版的 MumbleLink 基本一致,播放 / 频道逻辑几乎不用改):
     - 状态快照:users(user_id -> User)、myself、my_channel_id、channels(channel_id -> dict)
-    - 命令:reply / finish(回复斜杠命令)、send_announcement(发到公告频道)、move / leave_voice
+    - 命令:reply / finish(回复斜杠命令,只有本人看得到)、send_announcement(发到公告频道)、move / leave_voice
     - "正在播放":panel_show / panel_end(公告频道里的 embed 面板 + 按钮)、set_voice_status(语音频道状态)
     - 音频:write_audio(阻塞到缓冲有空位)、audio_buffered、clear_audio、cut_audio、volume
     - 回调:on_command / on_precheck / on_autocomplete / on_user_joined / on_user_updated / on_user_left
@@ -57,7 +57,7 @@ FRAME_BYTES = BYTES_PER_SECOND // 50
 AUDIO_BUFFER_SECONDS = 0.5
 #: 缓冲空了以后再送多少帧静音才停止发送(歌与歌之间的小空档不至于反复开关 "speaking")
 IDLE_SILENCE_FRAMES = 50
-#: 交互 token 15 分钟后失效;留点余量,之后的回复改发到频道里
+#: 交互 token 15 分钟后失效;留点余量,之后的回复不发了
 INTERACTION_TTL = 14 * 60
 #: 命令处理完还没回复过的话,等这么久再删掉 "思考中…"(期间有后台线程回复就直接用上)
 FINISH_GRACE = 3.0
@@ -106,8 +106,7 @@ class CommandContext:
     is_admin: bool = False
     #: bot 主人([bot] admin 里的用户 ID);服务器管理员只是 is_admin,不是主人
     is_owner: bool = False
-    ephemeral: bool = False
-    #: 面板按钮触发的:结果就是面板本身的变化,命令的文字回复一律不发(避免刷屏)
+    #: 面板按钮触发的:结果就是面板本身的变化,命令的文字回复不发
     silent: bool = False
     interaction: Any = None
     created_at: float = field(default_factory=time.time)
@@ -862,10 +861,10 @@ class DiscordClient:
         await self._refuse(interaction, tr('bot_starting'))
         return None
 
-    async def _invoke(self, spec, interaction, kwargs, ephemeral=None, silent=False):
+    async def _invoke(self, spec, interaction, kwargs, silent=False):
         link = await self._link_for(interaction)
         if link is not None:
-            await link._invoke(spec, interaction, kwargs, ephemeral=ephemeral, silent=silent)
+            await link._invoke(spec, interaction, kwargs, silent=silent)
 
     async def _on_panel_button(self, interaction, action):
         link = await self._link_for(interaction)
@@ -1412,45 +1411,43 @@ class GuildLink:
 
     # ---- 文字 --------------------------------------------------------------
 
-    def reply(self, ctx: CommandContext, message, ephemeral=None):
-        """回复一条斜杠命令。message 是 bot 内部的 HTML,这里转 Markdown 并按长度切分。不抛异常。"""
-        if ctx.silent:
-            # 面板按钮:交互的"原始消息"就是面板,编辑它会把面板换成这句回复;结果看面板就行
+    def reply(self, ctx: CommandContext, message, button=False):
+        """回复一条斜杠命令,只有发命令的人看得到;交互已经失效就不回了。message 是 bot 内部的 HTML,
+        这里转 Markdown 并按长度切分。面板按钮的结果看面板就行,不回;button=True 是按了面板也不会变、
+        得告诉按的人为什么。不抛异常。"""
+        if ctx.silent and not button:
             log.debug("discord: dropped a reply to a panel button: %s", for_log(message))
             return
         text = html_to_markdown(message)
         if not text:
             return
-        ephemeral = ctx.ephemeral if ephemeral is None else ephemeral
         for chunk in split_message(text):
             try:
-                self._call(self._reply(ctx, chunk, ephemeral), timeout=20)
+                self._call(self._reply(ctx, chunk), timeout=20)
             except Exception:
                 log.warning("discord: could not reply to /%s", ctx.command, exc_info=True)
                 return
 
-    async def _reply(self, ctx, content, ephemeral):
+    async def _reply(self, ctx, content):
         interaction = ctx.interaction
         if interaction is None or ctx.expired():
-            if ephemeral:
-                # 只给本人看的内容(比如 /web 的登录链接)不能改发到公开频道
-                log.warning("discord: dropped a private reply to /%s: the interaction expired", ctx.command)
-                return
-            channel = self._own_channel(ctx.channel_id)
-            if channel is not None:
-                await channel.send(content, suppress_embeds=True)
+            log.debug("discord: dropped a reply to /%s: the interaction expired", ctx.command)
             return
         if ctx._finish_handle is not None:
             ctx._finish_handle.cancel()
             ctx._finish_handle = None
-        if not ctx.responded and not ctx.dropped and ephemeral == ctx.ephemeral:
+        # 面板按钮的"原始消息"就是面板,编辑它会把面板换成这句回复
+        if not ctx.silent and not ctx.responded and not ctx.dropped:
             ctx.responded = True
             try:
                 await interaction.edit_original_response(content=content)
                 return
             except discord.NotFound:
                 ctx.dropped = True  # "思考中…" 已经没了,改用 followup
-        await interaction.followup.send(content, ephemeral=ephemeral, suppress_embeds=True)
+        try:
+            await interaction.followup.send(content, ephemeral=True, suppress_embeds=True)
+        except discord.NotFound:
+            log.debug("discord: dropped a reply to /%s: the interaction is gone", ctx.command)
 
     def finish(self, ctx: CommandContext):
         """命令处理完。还没回复过就过一会儿删掉 "思考中…"(期间有回复就不删)。"""
@@ -1734,7 +1731,7 @@ class GuildLink:
 
     # ---- 斜杠命令 ----------------------------------------------------------
 
-    def _context(self, spec, interaction, kwargs, ephemeral=None):
+    def _context(self, spec, interaction, kwargs):
         member = interaction.user
         voice = getattr(member, 'voice', None)
         role_ids = tuple(r.id for r in getattr(member, 'roles', ()) or ())
@@ -1774,18 +1771,15 @@ class GuildLink:
             role_ids=role_ids,
             is_admin=bool(is_admin),
             is_owner=bool(is_owner),
-            ephemeral=(bool(ephemeral) if ephemeral is not None
-                       else bool(spec.ephemeral) if spec is not None else True),
             interaction=interaction,
         )
 
-    async def _invoke(self, spec, interaction, kwargs, ephemeral=None, silent=False):
-        """ephemeral:覆盖命令自己的设置。silent:面板按钮,不发任何回复,只确认交互(面板自己会更新);
-        被预检查拒绝时仍然只给本人看一句为什么。"""
+    async def _invoke(self, spec, interaction, kwargs, silent=False):
+        """silent:面板按钮,不回复,只确认交互(面板自己会更新);被预检查拒绝时仍然给本人看一句为什么。"""
         if interaction.guild_id is None or interaction.guild_id != self.guild_id:
             await interaction.response.send_message(tr('home_server_only'), ephemeral=True)
             return
-        ctx = self._context(spec, interaction, kwargs, ephemeral=True if silent else ephemeral)
+        ctx = self._context(spec, interaction, kwargs)
         ctx.silent = silent
         if self.on_precheck is not None:
             try:
@@ -1803,9 +1797,10 @@ class GuildLink:
             # 按钮交互不带 thinking 的 defer = "稍后更新这条消息":不产生任何新消息
             await interaction.response.defer()
         else:
-            await interaction.response.defer(ephemeral=ctx.ephemeral, thinking=True)
-        if not ctx.ephemeral:
-            self._last_command_channel = interaction.channel_id
+            await interaction.response.defer(ephemeral=True, thinking=True)
+            if not spec.outside_channel or spec.key == 'joinme':
+                # 面板跟着点歌、控制播放的地方走;/help、/web 这些在哪儿用都不该把它带过去
+                self._last_command_channel = interaction.channel_id
         if self.on_command is None:
             if not silent:
                 await interaction.edit_original_response(content=tr('bot_starting'))

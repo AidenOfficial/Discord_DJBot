@@ -13,8 +13,7 @@ from media.cache import get_cached_wrapper_from_scrap, get_cached_wrapper_by_id,
 from util import for_log
 
 from . import _shared
-from ._shared import (log, ITEMS_PER_PAGE, send_multi_lines,
-                      send_multi_lines_in_channel, send_item_added_message)
+from ._shared import (log, ITEMS_PER_PAGE, send_multi_lines, send_item_added_message)
 
 
 def _tag_note(tags):
@@ -42,7 +41,7 @@ def cmd_play_tags(bot, user, text, command, parameter):
     if count != 0:
         msgs.append("</ul>")
         bot.playlist.extend(music_wrappers)
-        send_multi_lines_in_channel(bot, msgs, "")
+        send_multi_lines(bot, msgs, text, "")
     else:
         bot.send_msg(tr("no_file"), text)
 
@@ -223,7 +222,7 @@ def cmd_shortlist(bot, user, text, command, parameter):
         bot.playlist.extend(music_wrappers)
 
         msgs.append("</ul>")
-        send_multi_lines_in_channel(bot, msgs, "")
+        send_multi_lines(bot, msgs, text, "")
         return
 
     try:
@@ -252,7 +251,7 @@ def cmd_shortlist(bot, user, text, command, parameter):
         bot.playlist.extend(music_wrappers)
 
         msgs.append("</ul>")
-        send_multi_lines_in_channel(bot, msgs, "")
+        send_multi_lines(bot, msgs, text, "")
         return
     elif len(indexes) == 1:
         index = indexes[0]
@@ -302,7 +301,7 @@ def cmd_delete_from_library(bot, user, text, command, parameter):
             return
 
         msgs.append("</ul>")
-        send_multi_lines_in_channel(bot, msgs, "")
+        send_multi_lines(bot, msgs, text, "")
         return
     elif len(indexes) == 1:
         index = indexes[0]
