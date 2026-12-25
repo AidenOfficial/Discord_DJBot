@@ -129,6 +129,10 @@ RULES = {
     'upload': (('client', 20, 60),),
     # Activity 里的外部图片代理(搜索结果封面等):每张图都是一次出站请求
     'image_proxy': (('client', 240, 60),),
+    # 电脑小程序上报正在放的歌(只在换歌 / 暂停 / 继续时报,按 Discord 账号)
+    'companion': (('client', 60, 60),),
+    # 小程序拿一次性码换令牌:登录前只能按 IP,只数换错的
+    'companion_code': (('ip', 20, 60),),
 }
 
 PRUNE_EVERY = 500

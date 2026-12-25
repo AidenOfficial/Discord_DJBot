@@ -143,6 +143,16 @@
         "discord_login_failed": "Discord ログインに失敗しました",
         "discord_login_failed_message": "ログインを完了できませんでした(キャンセル、期限切れ、または Discord が応答しませんでした)。もう一度お試しください。",
         "discord_not_member": "アクセスできません",
-        "discord_not_member_message": "この Discord アカウントは、この bot が参加しているサーバーにいません。サーバーに参加するか、別のアカウントでログインしてください。"
+        "discord_not_member_message": "この Discord アカウントは、この bot が参加しているサーバーにいません。サーバーに参加するか、別のアカウントでログインしてください。",
+        "companion_title": "PC の再生に合わせる",
+        "companion_pair_message": "「{device}」の DJBot アプリに、あなたとして曲をリクエストすることを許可しますか?この PC の Spotify などで曲を再生すると、bot があなたのいるボイスチャンネルで同じ曲を流します。",
+        "companion_allow": "許可",
+        "companion_devices": "接続済みの PC",
+        "companion_none": "接続済みの PC はまだありません。",
+        "companion_disconnect": "切断",
+        "companion_last_used": "最終使用",
+        "companion_bad_link": "このリンクは不完全です。アプリからもう一度接続してください。",
+        "companion_needs_discord": "まず Discord でログインしてください。bot があなたのボイスチャンネルを知るために必要です。",
+        "companion_help": "Windows で DJBot アプリを開くと、ここに案内されて接続できます。"
     }
 }

@@ -170,6 +170,16 @@
         "discord_login_failed": "Discord 登录失败",
         "discord_login_failed_message": "登录没有完成(可能取消了、链接过期了,或者 Discord 没有响应)。请重试。",
         "discord_not_member": "无权访问",
-        "discord_not_member_message": "你的 Discord 账号不在这个 bot 服务的服务器里。加入服务器后再试,或换一个账号登录。"
+        "discord_not_member_message": "你的 Discord 账号不在这个 bot 服务的服务器里。加入服务器后再试,或换一个账号登录。",
+        "companion_title": "跟着电脑放歌",
+        "companion_pair_message": "允许「{device}」上的 DJBot 小程序用你的身份点歌吗?之后你在这台电脑上用 Spotify 等软件放歌,bot 会在你所在的语音频道里放同一首。",
+        "companion_allow": "允许",
+        "companion_devices": "已连接的电脑",
+        "companion_none": "还没有连接的电脑。",
+        "companion_disconnect": "断开",
+        "companion_last_used": "最近使用",
+        "companion_bad_link": "这个连接链接不完整。请在小程序里重新连接。",
+        "companion_needs_discord": "要先用 Discord 登录,bot 才知道你在哪个语音频道。",
+        "companion_help": "在 Windows 上打开 DJBot 小程序,它会带你来这里完成连接。"
     }
 }

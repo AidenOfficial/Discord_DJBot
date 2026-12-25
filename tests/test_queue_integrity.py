@@ -423,6 +423,32 @@ class UserPatternTest(Base):
             self.assertLess(time.monotonic() - start, 1)
 
 
+class RacingPlayer(Player):
+    """interrupt() 停掉 ffmpeg 的那一下,播放循环正好转了一圈(真实情况下它在另一个线程里)。"""
+
+    def interrupt(self):
+        self.thread = None
+        self.run(1)
+
+
+class PlayNowRaceTest(Base):
+    def test_play_now_keeps_the_chosen_song(self):
+        # 立即播放刚插在当前曲后面的 NEW(网页"播放这首"、电脑跟播都是这样)
+        var.playlist = fill(mp.OneshotPlaylist(), [W('A'), W('NEW', ready='no'), W('B')], 0)
+        p = RacingPlayer()
+        p.play(1)
+        self.assertEqual('NEW', var.playlist.current_item().id)  # 以前 NEW 被删掉,放成了 B
+        self.assertIn('NEW', ids(var.playlist))
+        self.assertTrue(p.wait_for_ready)
+
+    def test_seek_stays_on_the_same_song(self):
+        var.playlist = fill(mp.RepeatPlaylist(), [W('A'), W('B')], 0)
+        p = RacingPlayer()
+        p.play(-1, 50)
+        self.assertEqual('A', var.playlist.current_item().id)  # 以前跳到了 B
+        self.assertEqual(50, p.playhead)
+
+
 class RepeatLimitTest(Base):
     def test_repeat_is_capped(self):
         from commands import playback

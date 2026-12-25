@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="{{ lang }}">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>{{ s.companion_title }}</title>
+    <style>
+        :root { color-scheme: light dark; --bg: #f6f6f9; --surface: #fff; --text: #1d1d27; --muted: #5d5d70;
+                --border: #e2e2ea; --accent: #6d5ef2; --danger: #c2334d; }
+        @media (prefers-color-scheme: dark) {
+            :root { --bg: #121218; --surface: #1c1c25; --text: #ececf3; --muted: #a0a0b4;
+                    --border: #2e2e3a; --accent: #8577ff; --danger: #ff7b93; }
+        }
+        body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg);
+               color: var(--text); font: 15px/1.6 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
+        main { width: min(460px, calc(100% - 32px)); background: var(--surface); border: 1px solid var(--border);
+               border-radius: 14px; padding: 28px; box-sizing: border-box; margin: 24px 0; }
+        h1 { margin: 0 0 12px; font-size: 20px; }
+        h2 { margin: 28px 0 8px; font-size: 15px; }
+        p { margin: 0 0 20px; color: var(--muted); }
+        .error { color: var(--danger); }
+        button { min-height: 44px; padding: 10px 18px; border: 0; border-radius: 8px; background: var(--accent);
+                 color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+        button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+        .allow { width: 100%; }
+        ul { list-style: none; margin: 0; padding: 0; }
+        li { display: flex; align-items: center; justify-content: space-between; gap: 12px;
+             padding: 10px 0; border-top: 1px solid var(--border); }
+        li small { display: block; color: var(--muted); font-size: 13px; }
+        .disconnect { background: transparent; color: var(--danger); border: 1px solid var(--border);
+                      min-height: 36px; padding: 6px 12px; font-weight: 500; }
+    </style>
+</head>
+<body>
+<main>
+    <h1>{{ s.companion_title }}</h1>
+    {% if error %}
+    <p class="error" role="alert">{{ error }}</p>
+    {% elif pair %}
+    <p>{{ pair.message }}</p>
+    <form action="{{ request.script_root }}/api/companion/approve" method="post">
+        <input type="hidden" name="port" value="{{ pair.port }}">
+        <input type="hidden" name="state" value="{{ pair.state }}">
+        <input type="hidden" name="device" value="{{ pair.device }}">
+        <button class="allow" type="submit" autofocus>{{ s.companion_allow }}</button>
+    </form>
+    {% else %}
+    <p>{{ s.companion_help }}</p>
+    {% endif %}
+
+    {% if devices or not error %}
+    <h2>{{ s.companion_devices }}</h2>
+    {% if devices %}
+    <ul>
+        {% for d in devices %}
+        <li>
+            <span>{{ d.device }}<small>{{ s.companion_last_used }} {{ d.used_text }}</small></span>
+            <form action="{{ request.script_root }}/api/companion/revoke" method="post">
+                <input type="hidden" name="id" value="{{ d.id }}">
+                <button class="disconnect" type="submit">{{ s.companion_disconnect }}</button>
+            </form>
+        </li>
+        {% endfor %}
+    </ul>
+    {% else %}
+    <p>{{ s.companion_none }}</p>
+    {% endif %}
+    {% endif %}
+</main>
+</body>
+</html>
