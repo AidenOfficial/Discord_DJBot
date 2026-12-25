@@ -1795,7 +1795,7 @@ class GuildLink:
                 return
         if silent:
             # 按钮交互不带 thinking 的 defer = "稍后更新这条消息":不产生任何新消息
-            await interaction.response.defer()
+            await interaction.response.defer(ephemeral=True)
         else:
             await interaction.response.defer(ephemeral=True, thinking=True)
             if not spec.outside_channel or spec.key == 'joinme':

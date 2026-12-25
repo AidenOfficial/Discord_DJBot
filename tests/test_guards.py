@@ -293,21 +293,27 @@ def test_no_text_in_the_channel():
 
 
 def public_replies(tree):
-    """Interaction answers somebody else could see, and channel.send() outside CHANNEL_SENDERS."""
+    """Interaction answers somebody else could see, text in the panel message, and channel.send() outside
+    CHANNEL_SENDERS."""
     def visit(node, function):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             function = node.name
+        if function == '_panel_show' and isinstance(node, ast.Constant) and node.value == 'content':
+            yield node.lineno  # kwargs['content'] = ... for send(**kwargs) / edit(**kwargs)
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
             keywords = {k.arg: getattr(k.value, 'value', None) for k in node.keywords}
             private = keywords.get('ephemeral') is True
             target = getattr(node.func.value, 'attr', None)
             if node.func.attr == 'send' and target != 'followup':
-                if function not in CHANNEL_SENDERS:
+                if function not in CHANNEL_SENDERS \
+                        or function == '_panel_show' and (node.args or 'content' in keywords):
                     yield node.lineno
-            elif node.func.attr in ('send', 'send_message') and not private:
+            # a slash command's defer() is a public "thinking…" message unless it is ephemeral
+            elif node.func.attr in ('send', 'send_message', 'defer') and not private:
                 yield node.lineno
-            # defer() without thinking only acknowledges a panel button: no message
-            elif node.func.attr == 'defer' and 'thinking' in keywords and not private:
+            elif node.func.attr == 'edit' and 'content' in keywords:
+                yield node.lineno
+            elif node.func.attr == 'reply' and ast.unparse(node.func.value) != 'self.link':
                 yield node.lineno
         for child in ast.iter_child_nodes(node):
             yield from visit(child, function)
@@ -322,20 +328,31 @@ def test_command_replies_are_only_for_the_caller():
             found[rel] = lines
     ratchet(found, {}, "A reply to a command can be seen by everybody in the channel",
             "Reply with bot.send_msg(msg, text). In bot/discord_link.py pass the constant ephemeral=True to "
-            "defer(thinking=True), send_message() and followup.send(), and never fall back to channel.send().")
+            "defer(), send_message() and followup.send(); never use channel.send(), message.reply() or "
+            "message.edit(content=...), and keep the panel message an embed without text.")
 
 
 def test_reply_guard_sees_the_patterns_it_is_for():
     bad = ast.parse("i.response.send_message('x')\n"
                     "i.followup.send('x', ephemeral=ctx.ephemeral)\n"
                     "i.response.defer(ephemeral=False, thinking=True)\n"
-                    "channel.send('x')\n")
+                    "channel.send('x')\n"
+                    "i.response.defer()\n"
+                    "msg.edit(content='x')\n"
+                    "msg.reply('x')\n"
+                    "def _panel_show():\n"
+                    "    target.send('x', embed=e)\n"
+                    "    target.send(content='x', embed=e)\n"
+                    "    kwargs['content'] = 'x'\n")
     good = ast.parse("i.response.send_message('x', ephemeral=True)\n"
                      "i.followup.send('x', ephemeral=True)\n"
                      "i.response.defer(ephemeral=True, thinking=True)\n"
-                     "i.response.defer()\n"
-                     "def _announce():\n    channel.send('x')\n")
-    assert list(public_replies(bad)) == [1, 2, 3, 4]
+                     "i.response.defer(ephemeral=True)\n"
+                     "msg.edit(embed=e, view=None)\n"
+                     "self.link.reply(ctx, 'x')\n"
+                     "def _announce():\n    channel.send('x')\n"
+                     "def _panel_show():\n    target.send(**kwargs)\n")
+    assert list(public_replies(bad)) == [1, 2, 3, 4, 5, 6, 7, 9, 10, 11]
     assert list(public_replies(good)) == []
 
 
