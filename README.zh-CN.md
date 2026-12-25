@@ -57,7 +57,7 @@ Discord-DJBot 进入 Discord 服务器的语音频道，播放来自 YouTube、B
 
 - 每条命令都有类型化的参数和英文、简体中文、日文说明（按用户的 Discord 语言显示），队列序号、歌单、曲库文件、预设电台和标签都能自动补全。
 - `/play` 可以填歌名、链接或队列序号；bot 不在语音频道时会先进入你所在的频道。
-- 报错和私人命令（`/bind`、`/help`、`/web` 等）只有你自己看得到；「正在播放」之类的公告发到你指定的频道。
+- 所有命令的回复都只有你自己看得到。「正在播放」面板放在你指定的频道；bot 往那里发的文字只有一种：有人用命令点的歌放不了。
 
 ### 语音频道
 
@@ -137,7 +137,7 @@ echo 'DISCORD_TOKEN=<你的 bot token>' > .env
 [discord]
 guild_id = 123456789012345678     ; 服务器 ID
 ; channel = Music                 ; 启动时进入的语音频道(频道名、分类/频道名,或频道 ID)
-; announce_channel = 234567890123456789  ; "正在播放"等公告发到的文字频道
+; announce_channel = 234567890123456789  ; 放"正在播放"面板的文字频道
 
 [bot]
 admin = 345678901234567890        ; 管理员的用户 ID 或身份组 ID,逗号分隔;服务器管理员自动算
@@ -269,7 +269,7 @@ bot 主人（`[bot] admin` 里的用户 ID）在所有服务器都是管理员�
 |---|---|---|
 | `[discord] guild_id` | （第一个服务器） | bot 服务的服务器 |
 | `[discord] channel` | （无） | 启动时进入的语音频道；Web 设置页里设置过的以 Web 为准 |
-| `[discord] announce_channel` | （最近发命令的频道） | 公告发到的文字频道 |
+| `[discord] announce_channel` | （最近发命令的频道） | 放「正在播放」面板的文字频道 |
 | `[discord] bitrate` | `0` | Opus 码率（kbps），`0` 跟随语音频道的码率 |
 | `[bot] stream_while_downloading` | `True` | 长曲目下载完成前即开始播放 |
 | `[bot] tmp_folder_max_size` | `4096` | 下载缓存上限（MB），超出时优先淘汰最久未使用的条目 |

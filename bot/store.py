@@ -69,17 +69,19 @@ class GuildStore:
     # ---- 队列 -----------------------------------------------------------
 
     def save_queue(self, guild_id, current_index, entries):
-        """entries: [{'id', 'user', 'user_id'?, 'group'?}],整个替换。user_id 是点歌人的 Discord 账号。"""
+        """entries: [{'id', 'user', 'user_id'?, 'from_panel'?, 'group'?}],整个替换。
+        user_id 是点歌人的 Discord 账号,from_panel 是在面板里点的(discord_users.Requester)。"""
         guild_id = str(guild_id)
         rows = []
         for position, entry in enumerate(entries):
             group = entry.get('group')
             rows.append((guild_id, position, entry['id'], entry.get('user') or '', entry.get('user_id'),
+                         int(entry.get('from_panel', False)),
                          json.dumps(group, ensure_ascii=False) if group else None))
         with self._conn() as conn, conn:
             conn.execute("DELETE FROM guild_queue WHERE guild_id=?", (guild_id,))
-            conn.executemany("INSERT INTO guild_queue (guild_id, position, item_id, user, user_id, grp) "
-                             "VALUES (?, ?, ?, ?, ?, ?)", rows)
+            conn.executemany("INSERT INTO guild_queue (guild_id, position, item_id, user, user_id, from_panel, grp) "
+                             "VALUES (?, ?, ?, ?, ?, ?, ?)", rows)
             conn.execute("INSERT OR REPLACE INTO guild_queue_state (guild_id, current_index) VALUES (?, ?)",
                          (guild_id, int(current_index)))
 
@@ -89,13 +91,15 @@ class GuildStore:
         with self._conn() as conn:
             state = conn.execute("SELECT current_index FROM guild_queue_state WHERE guild_id=?",
                                  (guild_id,)).fetchone()
-            rows = conn.execute("SELECT item_id, user, user_id, grp FROM guild_queue WHERE guild_id=? "
+            rows = conn.execute("SELECT item_id, user, user_id, from_panel, grp FROM guild_queue WHERE guild_id=? "
                                 "ORDER BY position", (guild_id,)).fetchall()
         entries = []
-        for item_id, user, user_id, grp in rows:
+        for item_id, user, user_id, from_panel, grp in rows:
             entry = {'id': item_id, 'user': user}
             if user_id:
                 entry['user_id'] = user_id
+            if from_panel:
+                entry['from_panel'] = True
             if grp:
                 try:
                     entry['group'] = json.loads(grp)

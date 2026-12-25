@@ -19,7 +19,7 @@ class SlashTest(Base):
         import constants
         constants.load_lang('en_US')
         self.sent = []
-        self.session.send_msg = lambda msg, ctx: self.sent.append(('reply', msg))
+        self.session.send_msg = lambda msg, ctx, button=False: self.sent.append(('button' if button else 'reply', msg))
         self.session.send_channel_msg = lambda msg: self.sent.append(('channel', msg))
 
     def run_cmd(self, silent=False, **options):
@@ -63,12 +63,13 @@ class SlashTest(Base):
         self.run_cmd(vibe='city pop')
         self.assertIn('min', self.sent[-1][1])
 
-    def test_panel_button_with_an_empty_library_says_so_in_the_channel(self):
+    def test_panel_button_with_an_empty_library_tells_the_presser(self):
         # 面板按钮不回复(结果看面板),可没歌可挑时面板不会变
         with mock.patch.object(autopilot, 'library_has_songs', lambda gid: False):
             self.run_cmd(silent=True)
-        self.assertEqual('channel', self.sent[-1][0])
-        self.assertIn('library is empty', self.sent[-1][1])
+        [(where, message)] = self.sent
+        self.assertEqual('button', where)
+        self.assertIn('library is empty', message)
 
 
 if __name__ == '__main__':

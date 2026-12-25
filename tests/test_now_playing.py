@@ -577,7 +577,7 @@ class LinkPanelTest(unittest.TestCase):
         click = fake_interaction(guild_id=1)
         asyncio.run_coroutine_threadsafe(self.link._on_panel_button(click, 'mode'), self.lt.loop).result(2)
 
-        click.response.defer.assert_awaited_once_with()    # "稍后更新这条消息":不产生新消息
+        click.response.defer.assert_awaited_once_with(ephemeral=True)    # "稍后更新这条消息":不产生新消息
         ctx = got[0]
         self.assertEqual((ctx.command, ctx.argument, ctx.silent), ('mode', 'repeat', True))
         self.assertEqual(pokes, [1])

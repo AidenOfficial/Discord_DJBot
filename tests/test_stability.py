@@ -20,7 +20,7 @@ def make_config(**bot):
     config = configparser.ConfigParser(interpolation=None, allow_no_value=True)
     for section in ('bot', 'debug', 'youtube_dl'):
         config.add_section(section)
-    defaults = {'announce_current_music': 'False', 'normalize_volume': 'True',
+    defaults = {'normalize_volume': 'True',
                 'normalize_volume_target': '-16', 'max_track_duration': '0',
                 'download_attempts': '1', 'stream_while_downloading': 'False'}
     defaults.update(bot)
@@ -126,7 +126,7 @@ class DownloadThreadTest(Base):
         player = Player()
         wrapper = FakeWrapper()
         wrapper.validate = mock.Mock(side_effect=TypeError("'>' not supported"))
-        var.playlist = mock.Mock()
+        var.playlist = mock.MagicMock()  # 能遍历:说放不了时要找队列里的同一首
         downloads.begin(wrapper.id)
         self.assertFalse(player._download(wrapper))
         var.playlist.remove_by_id.assert_called_once_with(wrapper.id, rewind=False)

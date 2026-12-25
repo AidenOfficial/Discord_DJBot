@@ -141,6 +141,12 @@ class VibeTest(Base):
         self.assertEqual('AutoPlay', made[0].user)                     # 队列里照样是 Autopilot 挑的
         self.assertEqual(('Aiden', '77'), (made[0].credit, made[0].credit.discord_id))  # 曲库来历算开 vibe 的人
 
+    def test_picks_are_not_panel_requests_even_when_started_from_the_panel(self):
+        made = self.run_with_claude([('Plastic Love', 'Mariya Takeuchi')])
+        self.start('city pop', who=Requester('Aiden', '77', from_panel=True))
+        self.assertEqual(('AutoPlay', False), (made[0].user, getattr(made[0].user, 'from_panel', False)))
+        self.assertFalse(made[0].credit.from_panel)
+
     def test_no_repeats_and_claude_is_told_what_it_gave(self):
         self.run_with_claude([('A', 'x'), ('A', 'X'), ('B', 'y')], [('B', 'y'), ('C', 'z')])
         self.start('city pop')

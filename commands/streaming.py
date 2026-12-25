@@ -10,7 +10,7 @@ import media.playlist
 from media import song_name
 from media.cache import get_cached_wrapper_from_scrap
 
-from ._shared import (log, _spotify_available, send_multi_lines_in_channel, send_item_added_message)
+from ._shared import (log, _spotify_available, send_multi_lines, send_item_added_message)
 
 try:
     import media.spotify
@@ -85,12 +85,12 @@ def cmd_play_live(bot, user, text, command, parameter):
             log.exception("cmd: live stream search failed")
             lives = []
         if not lives:
-            bot.send_channel_msg(tr('live_no_match', query=parameter))
+            bot.send_msg(tr('live_no_match', query=parameter), text)
             return
         try:
             _enqueue_live(bot, user, lives[0]['url'], lives[0]['title'], text)
         except media.playlist.QueueFullError as e:
-            bot.send_channel_msg(tr('queue_full', max=e.limit))
+            bot.send_msg(tr('queue_full', max=e.limit), text)
 
     threading.Thread(target=search_and_enqueue, name="LiveSearch", daemon=True).start()
 
@@ -119,7 +119,7 @@ def _cancel_spotify_feeders(bot):
         feeders.clear()
 
 
-def _spotify_feeder_loop(bot, user, url, cancel_event):
+def _spotify_feeder_loop(bot, user, url, text, cancel_event):
     # Resolve the whole track list first (metadata only, no audio), then
     # download a few tracks ahead and keep refilling as they are consumed.
     buffer_target = 5
@@ -127,9 +127,9 @@ def _spotify_feeder_loop(bot, user, url, cancel_event):
 
     tracks = media.spotify.list_spotify_tracks(url)
     if not tracks:
-        bot.send_channel_msg(tr('spotify_no_match', url=url))
+        bot.send_msg(tr('spotify_no_match', url=url), text)
         return
-    bot.send_channel_msg(tr('spotify_playlist_loaded', count=len(tracks)))
+    bot.send_msg(tr('spotify_playlist_loaded', count=len(tracks)), text)
 
     fed = 0
     hard_failures = 0
@@ -158,7 +158,7 @@ def _spotify_feeder_loop(bot, user, url, cancel_event):
             log.warning("cmd: spotify feeder download failed (%s)" % util.for_log(e))
             if hard_failures >= 3:
                 log.error("cmd: spotify feeder aborting after repeated failures")
-                bot.send_channel_msg(tr('spotify_error', url=url))
+                bot.send_msg(tr('spotify_error', url=url), text)
                 return
             fed += 1
             continue
@@ -172,7 +172,7 @@ def _spotify_feeder_loop(bot, user, url, cancel_event):
                 try:
                     bot.playlist.append(music_wrapper)
                 except media.playlist.QueueFullError as e:
-                    bot.send_channel_msg(tr('queue_full', max=e.limit))
+                    bot.send_msg(tr('queue_full', max=e.limit), text)
                     return
                 log.info("cmd: spotify feeder added: " + music_wrapper.format_debug_string())
         else:
@@ -195,10 +195,10 @@ def _start_spotify_feeder(bot, user, url, text):
 
     def run():
         try:
-            _spotify_feeder_loop(bot, user, url, cancel_event)
+            _spotify_feeder_loop(bot, user, url, text, cancel_event)
         except Exception:
             log.exception("cmd: spotify feeder crashed")
-            bot.send_channel_msg(tr('spotify_error', url=url))
+            bot.send_msg(tr('spotify_error', url=url), text)
         finally:
             with _spotify_feeder_lock:
                 feeders = _spotify_feeders(bot)
@@ -253,15 +253,15 @@ def cmd_play_spotify(bot, user, text, command, parameter):
             paths = media.spotify.download_tracks([query])
         except media.spotify.SpotifyError as e:
             log.error("cmd: spotify download failed: %s" % util.for_log(e))
-            bot.send_channel_msg(tr('spotify_error', url=query))
+            bot.send_msg(tr('spotify_error', url=query), text)
             return
         except Exception:
             log.exception("cmd: unexpected error while downloading from Spotify")
-            bot.send_channel_msg(tr('spotify_error', url=query))
+            bot.send_msg(tr('spotify_error', url=query), text)
             return
 
         if not paths:
-            bot.send_channel_msg(tr('spotify_no_match', url=query))
+            bot.send_msg(tr('spotify_no_match', url=query), text)
             return
 
         music_wrappers = []
@@ -273,16 +273,16 @@ def cmd_play_spotify(bot, user, text, command, parameter):
         try:
             bot.playlist.extend(music_wrappers)
         except media.playlist.QueueFullError as e:
-            bot.send_channel_msg(tr('queue_full', max=e.limit))
+            bot.send_msg(tr('queue_full', max=e.limit), text)
             return
 
         if len(music_wrappers) == 1:
-            bot.send_channel_msg(tr('file_added', item=music_wrappers[0].format_song_string(bot.guild_id)))
+            bot.send_msg(tr('file_added', item=music_wrappers[0].format_song_string(bot.guild_id)), text)
         else:
             msgs = [tr('multiple_file_added')]
             for music_wrapper in music_wrappers:
                 msgs.append("<b>{}</b>".format(song_name.chat(music_wrapper, bot.guild_id)))
-            send_multi_lines_in_channel(bot, msgs)
+            send_multi_lines(bot, msgs, text)
 
         bot.async_download_next()
 
@@ -290,7 +290,7 @@ def cmd_play_spotify(bot, user, text, command, parameter):
         # Cap concurrent downloads; reject (don't queue) when at capacity so a
         # burst of !spotify commands can't pile up spotdl/yt-dlp/ffmpeg jobs.
         if not _spotify_download_sem.acquire(blocking=False):
-            bot.send_channel_msg(tr('spotify_busy'))
+            bot.send_msg(tr('spotify_busy'), text)
             return
         try:
             fetch_and_enqueue()

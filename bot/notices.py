@@ -1,6 +1,7 @@
 # coding=utf-8
-"""歌放不了时告诉点歌的人:发到这个服务器的 Discord 频道,同时留一条给网页和 Activity
-(/api/status 的 notices,前端弹提示)。每个会话(服务器)各记各的,互相看不到。
+"""歌放不了时告诉点歌的人:留一条给网页和 Activity(/api/status 的 notices,前端弹提示);用斜杠命令点的
+还发到这个服务器的频道,那个人看不到面板。bot 只有这一种文字会发到频道里。
+每个会话(服务器)各记各的,互相看不到。
 
 会话不需要准备任何东西,能 send_channel_msg 就行;记录挂在会话对象的 _notices 上。"""
 
@@ -27,18 +28,39 @@ _ids = itertools.count(int(time.time() * 1000))
 _lock = threading.Lock()
 
 
+def _same_song(session, wrapper):
+    """这一条和队列里同一首的其他几条。"""
+    others = [w for w in list(getattr(session, 'playlist', None) or ())
+              if w is not wrapper and getattr(w, 'id', None) == getattr(wrapper, 'id', '')]
+    return [wrapper] + others
+
+
+def _slash_requester(entries):
+    """用斜杠命令点了这首的人;都是在面板里点的、Autopilot 挑的就是 None。"""
+    for entry in entries:
+        user = getattr(entry, 'user', None)
+        if user and not is_autoplay(user) and not getattr(user, 'from_panel', False):
+            return user
+    return None
+
+
 def report(session, wrapper, error):
-    """wrapper 这次点歌放不了了。校验线程、下载线程和播放循环可能先后发现同一件事,只说一次。"""
+    """wrapper 这次点歌放不了了。校验线程、下载线程和播放循环可能先后发现同一件事,只说一次;
+    放不了的歌会把同一首的每一条都移出队列,所以也替那几条一起说了。"""
     with _lock:
         if session is None or wrapper.__dict__.get('_failure_told'):
             return
-        wrapper._failure_told = True
+        entries = _same_song(session, wrapper)
+        for entry in entries:
+            entry._failure_told = True
     title = _title(wrapper, getattr(session, 'guild_id', None))
     log.warning("bot: cannot play %s: %s %s", util.for_log(title), error.reason, util.for_log(error.msg or ''))
     notice = {'id': next(_ids), 'title': title, 'reason': error.reason, 'params': error.params}
     board = session.__dict__.setdefault('_notices', deque(maxlen=KEEP_COUNT))
     board.append((time.time(), notice))
-    session.send_channel_msg(error.msg or _message(title, getattr(wrapper, 'user', ''), error))
+    user = _slash_requester(entries)
+    if user:
+        session.send_channel_msg(error.msg or _message(title, user, error))
 
 
 def recent(session):
@@ -49,9 +71,7 @@ def recent(session):
 
 def _message(title, user, error):
     reason = tr('fail_' + error.reason, **error.params)
-    if user and not is_autoplay(user):
-        return tr('cannot_play_requested', item=chat_text(title), user=chat_text(user), reason=reason)
-    return tr('cannot_play', item=chat_text(title), reason=reason)
+    return tr('cannot_play_requested', item=chat_text(title), user=chat_text(user), reason=reason)
 
 
 def _title(wrapper, guild_id=None):

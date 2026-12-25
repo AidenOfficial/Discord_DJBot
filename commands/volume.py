@@ -18,7 +18,7 @@ def cmd_volume(bot, user, text, command, parameter):
     if parameter and parameter.isdigit() and 0 <= int(parameter) <= 100:
         if int(parameter) <= max_vol:
             vol = int(parameter)
-            bot.send_msg(tr('change_volume', volume=int(parameter), user=user), text)
+            bot.send_msg(tr('change_volume', volume=int(parameter)), text)
         else:
             vol = max_vol
             bot.send_msg(tr('max_volume', max=int(vol)), text)
@@ -36,7 +36,7 @@ def cmd_max_volume(bot, user, text, command, parameter):
         percent = min(int(parameter), ceiling)
         max_vol = percent / 100.0
         bot.save_setting('max_volume', max_vol)
-        bot.send_msg(tr('change_max_volume', max=percent, user=user), text)
+        bot.send_msg(tr('change_max_volume', max=percent), text)
         if bot.volume_helper.plain_volume_set > max_vol:
             bot.volume_helper.set_volume(max_vol)
             bot.save_setting('volume', str(max_vol))

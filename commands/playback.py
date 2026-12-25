@@ -254,7 +254,7 @@ def cmd_repeat(bot, user, text, command, parameter):
             )
             log.info("bot: add to playlist: " + music.format_debug_string())
 
-        bot.send_channel_msg(tr("repeat", song=music.format_song_string(bot.guild_id), n=str(repeat)))
+        bot.send_msg(tr("repeat", song=music.format_song_string(bot.guild_id), n=str(repeat)), text)
     else:
         bot.send_msg(tr("queue_empty"), text)
 
@@ -276,13 +276,10 @@ def cmd_autopilot(bot, user, text, command, parameter):
         bot.send_msg(tr('autopilot_vibe_invalid', max=autopilot.VIBE_MAX), text)
     elif error == 'ai_off':
         bot.send_msg(tr('autopilot_ai_off'), text)
-    elif error and getattr(text, 'silent', False):
-        # 面板按钮不回复(结果看面板),可没歌可挑时面板不会变:在频道里说一声
-        bot.send_channel_msg(tr('autopilot_empty_library'))
     elif error:
-        bot.send_msg(tr('autopilot_empty_library'), text)
+        bot.send_msg(tr('autopilot_empty_library'), text, button=True)
     elif vibe is not None:
-        bot.send_msg(tr('autopilot_vibe_on', user=chat_text(user), vibe=chat_text(autopilot.clean_vibe(vibe))), text)
+        bot.send_msg(tr('autopilot_vibe_on', vibe=chat_text(autopilot.clean_vibe(vibe))), text)
     else:
         bot.send_msg(tr('autopilot_on'), text)
 
@@ -297,6 +294,6 @@ def cmd_mode(bot, user, text, command, parameter):
     else:
         bot.switch_mode(mode)
         log.info(f"command: playback mode changed to {mode}.")
-        bot.send_msg(tr("change_mode", mode=mode_label(mode), user=user), text)
+        bot.send_msg(tr("change_mode", mode=mode_label(mode)), text)
 
 

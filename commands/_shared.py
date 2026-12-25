@@ -44,21 +44,6 @@ def send_multi_lines(bot, lines, text, linebreak="<br />"):
     bot.send_msg(msg, text)
 
 
-def send_multi_lines_in_channel(bot, lines, linebreak="<br />"):
-    msg = ""
-    br = ""
-    for newline in lines:
-        msg += br
-        br = linebreak
-        if bot.link.max_message_length \
-                and (len(msg) + len(newline)) > (bot.link.max_message_length - 4):  # 4 == len("<br>")
-            bot.send_channel_msg(msg)
-            msg = ""
-        msg += newline
-
-    bot.send_channel_msg(msg)
-
-
 def send_item_added_message(bot, wrapper, index, text):
     if index == bot.playlist.current_index + 1:
         bot.send_msg(tr('file_added', item=wrapper.format_song_string(bot.guild_id)) +
@@ -69,5 +54,3 @@ def send_item_added_message(bot, wrapper, index, text):
     else:
         bot.send_msg(tr('file_added', item=wrapper.format_song_string(bot.guild_id)) +
                      tr('position_in_the_queue', position=f"{index + 1}/{len(bot.playlist)}."), text)
-
-

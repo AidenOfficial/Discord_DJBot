@@ -289,7 +289,8 @@ def _sync(state, generation, discord_id, user_name, guild_id, channel_id, track)
         if not url:
             state.key, state.item_id, state.guild_id = key, None, guild_id
             return dict(where, status='no_match', title=track['title'])
-        wrapper = get_cached_wrapper_from_scrap(type='url', url=url, user=Requester(user_name, discord_id))
+        wrapper = get_cached_wrapper_from_scrap(type='url', url=url,
+                                                user=Requester(user_name, discord_id, from_panel=True))
         index = max(playlist.current_index + 1, 0) if len(playlist) else 0
         try:
             playlist.insert(index, wrapper)

@@ -1,4 +1,4 @@
-"""长视频开播优化:复用视频信息、断线续传不删文件、文件名纠正、准备进度/预计时间、只在有人等时播报。"""
+"""长视频开播优化:复用视频信息、断线续传不删文件、文件名纠正、准备进度/预计时间。"""
 import configparser
 import logging
 import os
@@ -252,10 +252,6 @@ class Player(PlayerMixin):
         self.log = logging.getLogger('test')
         self.is_pause, self.wait_for_ready, self.playhead, self.exit = False, True, 0, False
         self._wait_started = time.time() - 3
-        self.sent = []
-
-    def send_channel_msg(self, msg):
-        self.sent.append(msg)
 
 
 class PrepTest(Base):
@@ -285,32 +281,10 @@ class PrepTest(Base):
         self.assertFalse(prep['eta_estimated'])
         self.assertGreaterEqual(prep['elapsed'], 3)
 
-    def test_chat_notice_only_while_someone_waits(self):
+    def test_prep_status_while_fetching_info(self):
         self.it.stage = 'fetching_info'
         self.it.downloading = True
-        clock = [1000.0]
-
-        def fake_time():
-            clock[0] += 2
-            return clock[0]
-        done = {'n': 0}
-
-        def is_ready():
-            done['n'] += 1
-            return done['n'] > 6
-        self.it.is_ready = is_ready
-        with mock.patch('bot.player.time.time', fake_time), mock.patch('bot.player.time.sleep'):
-            self.p._report_download_progress(self.w)
-        self.assertEqual(len(self.p.sent), 1)
-        self.assertIn('fetching video info', self.p.sent[0])
-
-        # 已经开播(边下边播)或后台预下载:不播报
-        self.p.sent.clear()
-        self.p.wait_for_ready = False
-        done['n'] = 0
-        with mock.patch('bot.player.time.time', fake_time), mock.patch('bot.player.time.sleep'):
-            self.p._report_download_progress(self.w)
-        self.assertEqual(self.p.sent, [])
+        self.assertEqual(self.p.prep_status(self.w)['stage'], 'fetching_info')
 
 
 class StatusApiTest(unittest.TestCase):

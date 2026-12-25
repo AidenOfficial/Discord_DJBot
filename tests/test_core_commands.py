@@ -27,7 +27,7 @@ class FakeLink:
         self.replies = []
         self.moves = []
 
-    def reply(self, ctx, msg, ephemeral=None):
+    def reply(self, ctx, msg, button=False):
         self.replies.append(msg)
 
     def send_announcement(self, msg):
@@ -204,10 +204,10 @@ class CoreTest(CoreBase):
         self.bot._handle_command(self.ctx('skip'))
         self.assertIn('kaboom', self.bot.link.replies[-1])
 
-    def test_send_msg_without_context_goes_to_announcements(self):
-        self.bot.send_msg('hi', None)
+    def test_send_msg_never_posts_in_the_channel(self):
         self.bot.send_msg('there', self.ctx('queue'))
-        self.assertEqual(self.bot.link.replies, [('announce', 'hi'), 'there'])
+        self.bot.send_channel_msg('everybody')
+        self.assertEqual(self.bot.link.replies, ['there', ('announce', 'everybody')])
 
     def test_admin_is_rechecked_when_the_command_runs(self):
         # 预检查超时 / 出错时也不能让管理员命令跑起来

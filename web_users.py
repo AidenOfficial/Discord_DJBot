@@ -180,9 +180,9 @@ def current_identity():
 
 def current_user_name():
     """点歌人名字:有别名用别名,否则邮箱前缀 / Web 用户名 / 'Guest'。
-    带着他的 Discord 账号(用 Discord 登录的,或者别的登录方式但 /bind 过的),入队时一起记下。"""
+    带着他的 Discord 账号(用 Discord 登录的,或者别的登录方式但 /bind 过的)和"在面板里点的",入队时一起记下。"""
     ident = current_identity()
-    return discord_users.Requester(ident.display_name, web_context.linked_discord_id(ident))
+    return discord_users.Requester(ident.display_name, web_context.linked_discord_id(ident), from_panel=True)
 
 
 REQUESTER_NAMES_TTL = 5

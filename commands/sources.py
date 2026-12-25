@@ -19,8 +19,7 @@ from bot.discord_format import chat_text
 from bot.limits import limits_for
 
 from . import _shared
-from ._shared import (ITEMS_PER_PAGE, send_multi_lines, send_multi_lines_in_channel,
-                      send_item_added_message)
+from ._shared import (ITEMS_PER_PAGE, send_multi_lines, send_item_added_message)
 
 log = logging.getLogger("bot")
 
@@ -53,7 +52,7 @@ def cmd_play_file(bot, user, text, command, parameter, do_not_refresh_cache=Fals
 
         bot.playlist.extend(music_wrappers)
 
-        send_multi_lines_in_channel(bot, msgs)
+        send_multi_lines(bot, msgs, text)
         return
 
     # try to do a partial match
@@ -118,7 +117,7 @@ def cmd_play_file_match(bot, user, text, command, parameter, do_not_refresh_cach
             if count != 0:
                 msgs.append("</ul>")
                 bot.playlist.extend(music_wrappers)
-                send_multi_lines_in_channel(bot, msgs, "")
+                send_multi_lines(bot, msgs, text, "")
             else:
                 if do_not_refresh_cache:
                     bot.send_msg(tr("no_file"), text)

@@ -249,6 +249,7 @@ def test_web_login_requests_with_the_account(guilds, library):  # noqa: F811
                                 headers={'X-DJ-Guild': HOME})
     assert rv.status_code == 200, rv.get_data(as_text=True)
     assert session.playlist[0].user_id == ALICE
+    assert session.playlist[0].user.from_panel
     session.playlist.current_index = 0  # 替身队列不会自己动
     rv = guilds.client.get('/api/queue', headers={'X-DJ-Guild': HOME})
     item = rv.get_json()['items'][0]
@@ -398,6 +399,36 @@ def test_queue_saved_before_accounts_were_recorded(saved, library, tmp_path):
     loaded.load()
     assert [(w.id, w.user, w.user_id) for w in loaded] == [('a', 'Alice', None)]
     assert web_users.requester_avatar(loaded[0].user) is None
+
+
+def test_where_it_was_requested_survives_save_and_load(saved, library):
+    """同一个人、同一首,一次在面板里点,一次用命令点:重启后各是各的;Autopilot 挑的不算面板点的。"""
+    users = [Requester('Alice', 42, from_panel=True), Requester('Alice', 42), 'AutoPlay',
+             Requester('Guest', from_panel=True)]
+    playlist = BasePlaylist()
+    list.extend(playlist, [CachedItemWrapper(library, library.get_item_by_id('a').id, 'url', u) for u in users])
+    playlist.current_index = 0
+    for _ in range(2):  # 读出来再存一次也不丢
+        playlist.save()
+        playlist = BasePlaylist()
+        playlist.load()
+    assert [(w.user, w.user_id, w.user.from_panel) for w in playlist] == \
+        [('Alice', '42', True), ('Alice', '42', False), ('AutoPlay', None, False), ('Guest', None, True)]
+
+
+def test_queue_saved_before_the_panel_mark_existed(saved, library, tmp_path):
+    conn = sqlite3.connect(saved.db_path)
+    conn.execute('ALTER TABLE guild_queue DROP COLUMN from_panel')
+    conn.execute("INSERT INTO guild_queue (guild_id, position, item_id, user, user_id, grp) "
+                 "VALUES ('', 0, 'a', 'Alice', '42', NULL)")
+    conn.execute("INSERT INTO guild_queue_state (guild_id, current_index) VALUES ('', 0)")
+    conn.commit()
+    conn.close()
+    for _ in range(2):  # 每次启动都会跑
+        DatabaseMigration(saved, MusicDatabase(str(tmp_path / 'm.db'))).migrate()
+    loaded = BasePlaylist()
+    loaded.load()
+    assert [(w.id, w.user_id, w.user.from_panel) for w in loaded] == [('a', '42', False)]
 
 
 def test_requester_is_still_a_plain_string_for_json_and_sqlite():

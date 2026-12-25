@@ -797,6 +797,16 @@ class RequestTest(Base):
         list.append(other.playlist, mine)
         self.assertIs(mine, same_song.on_request(other.playlist, mine))
 
+    def test_where_it_was_requested_follows_the_switch(self):
+        """换成曲库里那首之后,面板点的还是面板点的,命令点的还是命令点的。"""
+        o, d = self.original_and_duplicate()
+        session = self.queue(G, [d], current=-1, user=Requester('Bob', 77, from_panel=True))
+        slash = CachedItemWrapper(var.cache, d, 'url', BOB)
+        list.append(session.playlist, slash)
+        self.requested(session, d)
+        same_song.on_recognised(var.cache.get_item_by_id(d))
+        self.assertEqual([(o, True), (o, False)], [(w.id, w.user.from_panel) for w in session.playlist])
+
     def test_same_video_under_another_link_switches_at_once(self):
         o = self.song('https://www.youtube.com/watch?v=PhTzPJtQ6hY', '海芋恋 萧敬腾 (歌词版)', '海芋恋', '萧敬腾', 240,
                       owners=[(G, ALICE)])

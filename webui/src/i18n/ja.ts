@@ -462,7 +462,7 @@ export const ja: Record<Key, Msg> = {
   'set.manageOnly': "ここを変えられるのはサーバー管理者だけ。bot の移動はできるよ。",
   'adm.loadFailed': "サーバー設定を読み込めなかった。",
   'adm.announce': "お知らせチャンネル",
-  'adm.announceHint': "再生中パネルとかのメッセージを出す場所。自動 = 最後にコマンドが使われたチャンネル。",
+  'adm.announceHint': "再生中パネルを出す場所。コマンドでリクエストした曲が流せないときも、ここで知らせるよ。自動 = 最後にコマンドが使われたチャンネル。",
   'adm.announceAuto': "自動",
   'adm.announcePlaceholder': "テキストチャンネル ID",
   'adm.announceSaved': "お知らせチャンネルを保存したよ",

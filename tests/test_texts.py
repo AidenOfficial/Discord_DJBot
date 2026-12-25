@@ -135,7 +135,7 @@ def test_every_text_used_in_the_code_exists():
 
 
 #: 把文字交给 Discord 的调用
-SENDS = {'send_msg', 'send_channel_msg', 'send_announcement', 'send_multi_lines', 'send_multi_lines_in_channel',
+SENDS = {'send_msg', 'send_channel_msg', 'send_announcement', 'send_multi_lines',
          'reply', 'send', 'send_message', 'edit_original_response', '_refuse',
          'Embed', 'set_author', 'set_footer', 'add_field', 'Button', 'TextInput', 'Modal'}
 #: 不直接发、但返回值就是给人看的文字的函数

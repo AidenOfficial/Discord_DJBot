@@ -150,18 +150,17 @@ class SkipTest(Base):
         playback.cmd_skip(p, 'u', 'txt', 'skip', '')
         p.send_msg.assert_called_once()
 
-    def test_download_is_announced_once_for_the_song_we_stop_at(self):
+    def test_skipping_to_songs_that_need_a_download_posts_nothing(self):
         p = self.player(fill(mp.OneshotPlaylist(), [W(x, ready='validated') for x in 'ABCD'], 0))
         started = []
         with mock.patch('bot.player.threading.Thread',
                         lambda target, args=(), **kw: started.append((target, args)) or mock.Mock()):
             for _ in range(3):
                 p.skip()
-        self.assertEqual([], p.messages)            # 发消息要等 Discord,不在换歌里发
+        self.assertEqual('D', current_id(p))
         for target, args in started:
             target(*args)
-        self.assertEqual(1, len(p.messages))
-        self.assertIn('D', p.messages[0])
+        self.assertEqual([], p.messages)
 
 
 class Song:

@@ -485,7 +485,7 @@ export const en = {
   'set.manageOnly': "Only server managers can change these. You can still move the bot.",
   'adm.loadFailed': "The server settings didn't load.",
   'adm.announce': "Announcement channel",
-  'adm.announceHint': "Where the bot posts the now-playing panel and other messages. Automatic = the channel of the last command.",
+  'adm.announceHint': "Where the now-playing panel lives, plus a note when a song requested with a command can't be played. Automatic = the channel of the last command.",
   'adm.announceAuto': "Automatic",
   'adm.announcePlaceholder': "Text channel ID",
   'adm.announceSaved': "Announcement channel saved",
