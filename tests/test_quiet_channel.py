@@ -172,7 +172,7 @@ class CommandTest(QuietBase):
         url = 'https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M'
         self.assertEqual(constants.tr_cli('spotify_no_match', url=url), self.spotify(url)[-1])
 
-    def test_deleting_several_songs(self):
+    def test_deleting_several_songs_says_deleted(self):
         var.config.read_dict({'bot': {'delete_allowed': 'True'}})
         self.bot.song_shortlist = [{'id': 'B'}, {'id': 'C'}]
         self.bot.drop_from_queue = lambda _id: None
@@ -180,7 +180,8 @@ class CommandTest(QuietBase):
                 mock.patch.object(library.song_name, 'chat', lambda w, guild_id=None: w.id), \
                 mock.patch.object(library, 'discard_everywhere'):
             library.cmd_delete_from_library(self.bot, SLASH, self.ctx, 'delete', '1 2')
-        self.assertEqual(1, len(self.replies))
+        [message] = self.replies
+        self.assertTrue(message.startswith(constants.tr_cli('multiple_file_deleted')), message)
         self.assertEqual([], self.bot.messages)
 
 

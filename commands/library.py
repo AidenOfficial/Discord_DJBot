@@ -279,7 +279,7 @@ def cmd_delete_from_library(bot, user, text, command, parameter):
         return
 
     if len(indexes) > 1:
-        msgs = [tr('multiple_file_added') + "<ul>"]
+        msgs = [tr('multiple_file_deleted') + "<ul>"]
         count = 0
         for index in indexes:
             if 1 <= index <= len(_shared.shortlist(bot)):
