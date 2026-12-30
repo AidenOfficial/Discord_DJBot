@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import functools
 import hashlib
 import json
 import logging
@@ -61,6 +62,16 @@ IDLE_SILENCE_FRAMES = 50
 INTERACTION_TTL = 14 * 60
 #: 命令处理完还没回复过的话,等这么久再删掉 "思考中…"(期间有后台线程回复就直接用上)
 FINISH_GRACE = 3.0
+#: 等 Discord 确认"已离开语音"的上限。本来就不在语音里的话这个确认永远不来,discord.py 会干等 30 秒
+VOICE_CLEAR_SECONDS = 3.0
+#: 连一次语音最多等多久(正常 1 秒左右)。要比 discord.py 自己的 30 秒短:让它先超时的话,
+#: 它会再等 30 秒的离开确认
+VOICE_CONNECT_SECONDS = 20.0
+#: 进 / 换 / 离开语音整件事的上限,到点就取消并收拾干净
+VOICE_TURN_SECONDS = 40.0
+#: 隔多久看一次语音连接还有没有人管;重新进频道失败后间隔加倍,最多 VOICE_RETRY_MAX
+VOICE_WATCH_SECONDS = 3.0
+VOICE_RETRY_MAX = 30.0
 
 SILENCE = b'\x00' * FRAME_BYTES
 #: 面板封面附件的文件名(embed 里用 attachment://<名字> 引用)
@@ -281,6 +292,61 @@ def _apply_gain(chunk, start, target):
         gain = start + (target - start) * (i + 1) / pieces
         out.append(audioop.mul(chunk[i * size:(i + 1) * size], SAMPLE_BYTES, gain))
     return b''.join(out)
+
+
+# =========================================================================
+#   语音连接
+# =========================================================================
+
+class _VoiceClient(discord.VoiceClient):
+    """被人踢出语音时告诉 GuildLink。事后看不出来:被踢和断线最后都只剩"不在频道里、连接没了"。
+    另外补上 discord.py 2.7.1 断开时收拾不干净的几处。"""
+
+    def __init__(self, client, channel, on_removed):
+        super().__init__(client, channel)
+        self._on_removed = on_removed
+
+    async def on_voice_state_update(self, data):
+        left = data['channel_id'] is None
+        if not left:
+            # 自己重连过一次之后它忘了清这个标记:下次被踢 / 被拖走时,它会不等主网关说清楚是哪一种就断开
+            self._connection._disconnected.clear()
+        elif self.is_connected() and not self._dropped():
+            self._on_removed()
+        await super().on_voice_state_update(data)
+        if left and self._state._get_voice_client(self.guild.id) is not self:
+            # 连接已经清掉了,等着重连 / 正在握手的任务却还在:醒来会让 bot 再退出一次,断掉的是后来的连接
+            await _stop_tasks(_voice_tasks(self))
+
+    def _dropped(self):
+        """断线了,discord.py 正等着重连,状态还没来得及改。语音那头还连着、或者是 Discord 主动断的
+        (4014 / 4022)不算:这时退出频道是有人踢的。"""
+        code = self.ws._close_code or self.ws.ws.close_code
+        return code not in (None, 4014, 4022)
+
+    def cleanup(self):
+        # 它按服务器注销,不看是不是自己:断开得慢的旧连接会把后来的注销掉
+        if self._state._get_voice_client(self.guild.id) is self:
+            super().cleanup()
+
+
+def _voice_tasks(vc):
+    """discord.py 管着这条语音连接的后台任务(收消息 + 断线重连、正在握手)里还活着的。
+    一个都没有 = 这条连接没人管了,不会自己恢复。没有公开的接口,只能看它内部的。"""
+    state = getattr(vc, '_connection', None)
+    tasks = (getattr(state, '_runner', None), getattr(state, '_connector', None))
+    return {t for t in tasks if t is not None and not t.done()}
+
+
+async def _stop_tasks(tasks):
+    """取消并等它们真的结束。discord.py 收尾时会吞掉取消、接着等网络,所以要多取消几次。"""
+    for _ in range(5):
+        tasks = {t for t in tasks if not t.done()}
+        if not tasks:
+            return
+        for task in tasks:
+            task.cancel()
+        await asyncio.wait(tasks, timeout=0.5)
 
 
 # =========================================================================
@@ -1010,6 +1076,14 @@ class GuildLink:
         self._voice_status: Tuple[Optional[int], str] = (None, '')
         self._voice_status_warned = False
 
+        # 语音:进 / 换 / 离开一次只做一件(见 _voice_request)
+        self._voice_lock = asyncio.Lock()
+        self._voice_turn: Optional[asyncio.Task] = None     # 正在做(或在等锁)的最近一件
+        self._voice_goal: Optional[int] = None              # 它要去的频道,None = 离开
+        #: bot 该待在哪个频道;自己离开、被踢之后是 None。连接断了没人管时据此回去
+        self._voice_home: Optional[int] = None
+        self._voice_watch: Optional[asyncio.Task] = None
+
     # ---- 共享连接 ----------------------------------------------------------
 
     @property
@@ -1052,13 +1126,7 @@ class GuildLink:
         return self.on_command is not None and not self._closed.is_set()
 
     async def _shutdown_voice(self):
-        guild = self._guild()
-        await self._clear_voice_status()
-        if guild is not None and guild.voice_client is not None:
-            try:
-                await guild.voice_client.disconnect(force=True)
-            except Exception:
-                pass
+        await self._voice_request(None)
 
     @property
     def alive(self):
@@ -1117,6 +1185,8 @@ class GuildLink:
             if uid == self._me_id:
                 old_cid = old.channel_id if old else None
                 new_cid = new.channel_id if new else None
+                if new_cid is not None and self._voice_home is not None:
+                    self._voice_home = new_cid  # 被管理员拖到别的频道:以后断线回这里
                 if old_cid != new_cid:
                     self._on_self_voice(new_cid)
                     if self.on_self_moved:
@@ -1208,10 +1278,17 @@ class GuildLink:
 
     @property
     def voice_reconnecting(self):
-        """不在频道里,但 discord.py 还留着语音连接:它在断线重连(先退出频道,再进来)。
+        """不在频道里,但会回来:discord.py 还留着语音连接(断线重连时先退出频道,再进来),
+        或者它放弃了、由 _watch_voice 重新进。
         被踢出去的也会短暂这样:收到踢出的事件之后,它才异步地清掉连接。"""
         guild = self._guild()
-        return self.my_channel_id is None and guild is not None and guild.voice_client is not None
+        return self.my_channel_id is None and guild is not None \
+            and (guild.voice_client is not None or self._voice_home is not None)
+
+    @property
+    def voice_home(self):
+        """bot 该待在的频道 id:断线期间也记着(要回这里),自己离开、被踢之后是 None。"""
+        return self._voice_home
 
     @property
     def channels(self):
@@ -1264,46 +1341,141 @@ class GuildLink:
     def move(self, channel_id):
         """进入 / 切换到语音频道。返回是否成功。"""
         try:
-            return bool(self._call(self._move(channel_id), timeout=45))
+            return bool(self._call(self._voice_request(int(channel_id)), timeout=VOICE_TURN_SECONDS + 5))
         except Exception:
             log.exception("discord: could not join voice channel %s", channel_id)
             return False
 
+    def leave_voice(self):
+        try:
+            self._call(self._voice_request(None), timeout=15)
+        except Exception:
+            log.exception("discord: could not leave the voice channel")
+
+    async def _voice_request(self, channel_id):
+        """进 / 换到 channel_id,None = 离开。所有进出语音都走这里,同一时间只做一件:
+        要去的地方和正在做的一样就等它的结果;不一样就取消还没进成的那次,等它收拾干净再做。
+        各连各的不行:没人等了的那次超时后会让 bot 退出语音,把后来连好的一起断掉。
+        返回是否成功;被后来的请求取代返回 False。"""
+        turn = self._voice_turn
+        busy = turn is not None and not turn.done()
+        if not busy or turn.cancelling() or self._voice_goal != channel_id:
+            if busy and self._voice_goal is not None:
+                turn.cancel()
+            self._voice_goal = channel_id
+            turn = self._voice_turn = asyncio.create_task(self._take_voice_turn(channel_id))
+        try:
+            async with asyncio.timeout(VOICE_TURN_SECONDS):
+                return await asyncio.shield(turn)
+        except BaseException:
+            if turn.cancelled() and not asyncio.current_task().cancelling():
+                return False
+            turn.cancel()  # 没人等了:不能留着它在后台接着连
+            raise
+
+    async def _take_voice_turn(self, channel_id):
+        async with self._voice_lock:
+            if channel_id is None:
+                await self._leave()
+                return True
+            return await self._move(channel_id)
+
     async def _move(self, channel_id):
         guild = self._guild()
-        if guild is None:
+        if guild is None or self._closed.is_set():
             return False
-        channel = guild.get_channel(int(channel_id))
+        channel = guild.get_channel(channel_id)
         if not isinstance(channel, discord.VoiceChannel):
             log.warning("discord: %s is not a voice channel", channel_id)
             return False
         vc = guild.voice_client
-        if vc is not None and vc.is_connected():
-            if vc.channel and vc.channel.id == channel.id:
-                return True
-            # 走之前清掉旧频道的状态(离开后就没权限改它了)
-            await self._clear_voice_status()
-            await vc.move_to(channel)
+        if vc is not None and vc.is_connected() and _voice_tasks(vc):
+            if not (vc.channel and vc.channel.id == channel.id):
+                # 走之前清掉旧频道的状态(离开后就没权限改它了)
+                await self._clear_voice_status()
+                await vc.move_to(channel, timeout=VOICE_CONNECT_SECONDS)
         else:
             if vc is not None:
-                await vc.disconnect(force=True)
-            await channel.connect(self_deaf=self.self_deaf, reconnect=True, timeout=30)
+                await self._drop_voice(vc)
+            await self._connect_voice(guild, channel)
         self._on_self_voice(channel.id)
+        self._voice_home = channel.id
+        if self._voice_watch is None or self._voice_watch.done():
+            self._voice_watch = asyncio.create_task(self._watch_voice())
         return True
 
-    def leave_voice(self):
+    async def _connect_voice(self, guild, channel):
+        # 单独一个任务:超时或取消时要反复取消到它停下为止(见 _stop_tasks)
+        connecting = asyncio.create_task(channel.connect(
+            cls=functools.partial(_VoiceClient, on_removed=self._voice_removed),
+            self_deaf=self.self_deaf, reconnect=True, timeout=30))
         try:
-            self._call(self._leave(), timeout=15)
-        except Exception:
-            log.exception("discord: could not leave the voice channel")
+            await asyncio.wait({connecting}, timeout=VOICE_CONNECT_SECONDS)
+            if not connecting.done():
+                raise TimeoutError(f"no voice connection after {VOICE_CONNECT_SECONDS:g} s")
+            if connecting.cancelled():
+                raise ConnectionError("dropped from voice while still joining")
+            connecting.result()
+        except BaseException:
+            await _stop_tasks({connecting})
+            if guild.voice_client is not None:
+                await self._drop_voice(guild.voice_client)
+            raise
+
+    async def _drop_voice(self, vc):
+        """断开并清掉一条语音连接,几秒内一定结束。先停掉 discord.py 的重连和握手:disconnect()
+        不管它们,过一会儿它们会再让 bot 退出语音,断掉的就是后来的连接。"""
+        await _stop_tasks(_voice_tasks(vc))
+        # force=True:语音正在重连时 force=False 会提前返回,bot 留在频道里成了"幽灵"
+        leaving = asyncio.create_task(vc.disconnect(force=True))
+        try:
+            await asyncio.wait({leaving}, timeout=VOICE_CLEAR_SECONDS)
+        finally:
+            await _stop_tasks({leaving})
+        if leaving.done() and not leaving.cancelled() and leaving.exception() is not None:
+            log.debug("discord: error while disconnecting from voice", exc_info=leaving.exception())
 
     async def _leave(self):
+        self._voice_home = None
         guild = self._guild()
         await self._clear_voice_status()
         if guild is not None and guild.voice_client is not None:
-            # force=True:语音正在重连时 force=False 会提前返回,bot 留在频道里成了"幽灵"
-            await guild.voice_client.disconnect(force=True)
+            await self._drop_voice(guild.voice_client)
         self._on_self_voice(None)
+
+    def _voice_removed(self):
+        """被人踢出了语音:不自己回去。"""
+        self._voice_home = None
+
+    async def _watch_voice(self):
+        """该在语音里、discord.py 却已经不管这条连接了(重连时主网关也断着,它的重连任务会直接出错退出;
+        重连一次没成功也会放弃):重新进原来的频道。它还在重连就不插手。"""
+        delay = VOICE_WATCH_SECONDS
+        while True:
+            await asyncio.sleep(delay)
+            home = self._voice_home
+            if home is None or self._closed.is_set():
+                return
+            guild = self._guild()
+            if guild is None or guild.unavailable or not self._voice_turn.done():
+                continue
+            if _voice_tasks(guild.voice_client):
+                delay = VOICE_WATCH_SECONDS
+                continue
+            # 主网关重新登录后,服务器的资料可能晚到:快照里还是空的,不能据此认定进不去
+            self._rebuild_channels()
+            if not self._channels.get(home, {}).get('joinable'):
+                log.warning("discord: lost the voice connection in %s and can't enter %s any more",
+                            self.guild_id, home)
+                self._voice_home = None
+                return
+            log.warning("discord: the voice connection in %s is gone, rejoining %s", self.guild_id, home)
+            try:
+                joined = await self._voice_request(home)
+            except Exception as e:
+                log.warning("discord: could not rejoin %s yet: %r", home, e)
+                joined = False
+            delay = VOICE_WATCH_SECONDS if joined else min(delay * 2, VOICE_RETRY_MAX)
 
     def _on_self_voice(self, channel_id):
         """bot 自己进出语音:接上 / 断开音频输出。"""
@@ -1718,8 +1890,9 @@ class GuildLink:
         if channel_id is None or not text:
             return
         try:
-            await self._client.http.edit_voice_channel_status(None, channel_id=channel_id)
-        except discord.HTTPException:
+            async with asyncio.timeout(VOICE_CLEAR_SECONDS):  # 别拖住离开 / 换频道
+                await self._client.http.edit_voice_channel_status(None, channel_id=channel_id)
+        except (discord.HTTPException, TimeoutError):
             log.debug("discord: could not clear the voice channel status", exc_info=True)
 
     def set_activity(self, text, state=''):

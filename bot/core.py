@@ -244,8 +244,8 @@ class DJBot(PlayerMixin, ChannelMixin):
                 pass
 
     def is_idle(self):
-        """可以休眠:不在语音里,也没在放(暂停着、队列放完了),没有命令在排队。"""
-        if self.link.my_channel_id is not None:
+        """可以休眠:不在语音里(断线、正要回来的不算),也没在放(暂停着、队列放完了),没有命令在排队。"""
+        if self.link.my_channel_id is not None or self.link.voice_reconnecting:
             return False
         executor = getattr(self, 'executor', None)
         if executor is not None and executor.pending((self.guild_id, 'cmd')):
@@ -325,8 +325,8 @@ class DJBot(PlayerMixin, ChannelMixin):
                         (self.guild_id, 'evt'), self._check_voice_lost)
 
     def _check_voice_lost(self):
-        """离开语音后隔一会儿看一次:discord.py 还在重连就接着等;不重连了就是被踢出去的
-        (或者连不回来了),之后再进频道也不自己继续放,等人点。"""
+        """离开语音后隔一会儿看一次:还会自己回来就接着等;不回来了就是被踢出去的
+        (或者进不去那个频道了),之后再进频道也不自己继续放,等人点。"""
         if getattr(self, 'exit', False) or self.link.my_channel_id is not None or self.pause_reason is None:
             return
         if self.link.voice_reconnecting:
@@ -544,8 +544,8 @@ class DJBot(PlayerMixin, ChannelMixin):
 
     def leave_voice(self):
         """/leave:离开语音频道(不触发"被踢出就暂停")。"""
-        if self.link.my_channel_id is None:
-            return
+        if self.link.my_channel_id is None and not self.link.voice_reconnecting:
+            return  # 断线、正要回来的也算在语音里:叫它走就别再回来了
         self._leaving_until = time.time() + 15
         self.link.leave_voice()
         same_song.ended()

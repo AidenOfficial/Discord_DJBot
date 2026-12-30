@@ -54,6 +54,8 @@ class FakeLink:
 
     def __init__(self):
         self.moves = []
+        self.voice_reconnecting = False
+        self.voice_home = None
         self.users = FakeUsers()
         self.channels = {}
         # 服务器(0) ─┬ Lobby(1)                不在分类里的语音频道

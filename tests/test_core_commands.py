@@ -24,6 +24,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 class FakeLink:
     def __init__(self):
         self.my_channel_id = None
+        self.voice_reconnecting = False
         self.replies = []
         self.moves = []
 
@@ -228,6 +229,19 @@ class CoreTest(CoreBase):
         self.bot.leave_voice()                 # 不在语音里:什么都不做
         self.assertEqual(self.bot._leaving_until, 0.0)
         self.bot.link.leave_voice.assert_not_called()
+
+    def test_leave_while_the_voice_connection_is_down(self):
+        self.bot.link.leave_voice = mock.Mock()
+        self.bot.link.voice_reconnecting = True   # 断线了,正要自己回来
+        self.bot.leave_voice()
+        self.bot.link.leave_voice.assert_called_once_with()
+
+    def test_does_not_sleep_while_coming_back_to_voice(self):
+        b = self.bot
+        b.is_pause = True
+        self.assertTrue(b.is_idle())
+        b.link.voice_reconnecting = True
+        self.assertFalse(b.is_idle())
 
     def test_is_admin_by_id(self):
         var.config.set('bot', 'admin', '111;222')
