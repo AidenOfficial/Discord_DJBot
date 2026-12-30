@@ -904,6 +904,292 @@ class RoutingTest(unittest.TestCase):
         self.assertEqual(seen, [(7, 'Song', 'Artist'), (7, None, '')])
 
 
+#: 语音测试里时间走得多快:discord.py 要等几十秒的超时,几百毫秒就过完
+SPEED = 100
+
+
+class FastLoop(asyncio.SelectorEventLoop):
+    def __init__(self):
+        super().__init__()
+        select = self._selector.select
+        self._selector.select = lambda timeout=None: select(timeout and timeout / SPEED)
+
+    def time(self):
+        return super().time() * SPEED
+
+
+class FakeVoiceSocket:
+    """连到语音服务器的 websocket:握手两步,然后一直没消息,直到断开。"""
+
+    def __init__(self, state):
+        self.state = state
+        self.secret_key = None
+        self.seq_ack = -1
+        self.code = None
+        self.closed = asyncio.Event()
+
+    async def poll_event(self):
+        if self.code is None and not self.state.ip:
+            self.state.ip = '127.0.0.1'
+            return
+        if self.code is None and self.secret_key is None:
+            self.secret_key = [0] * 32
+            return
+        await self.closed.wait()
+        raise discord.ConnectionClosed(types.SimpleNamespace(close_code=self.code), shard_id=None, code=self.code)
+
+    async def close(self, code=1000):
+        self.code = code                # 断线后 discord.py 再 close() 一次,原来的断开原因就被盖成 1000 了
+        self.closed.set()
+
+
+class FakeDiscord:
+    """Discord 那一侧的语音状态 + 主网关;语音客户端用的是 discord.py 真的那个。"""
+
+    ME = 99
+
+    def __init__(self, link, loop):
+        self.link, self.loop = link, loop
+        self.gateway_up = True
+        self.answers = True             # False:进频道的请求没有回音
+        self.sent = []                  # bot 发出的:频道 id,None = 离开
+        self.socket = None
+        self.clients = {}
+        self._voice_states = {}
+        self.id, self.name, self.unavailable = 1, 'Home', False
+        self.me = types.SimpleNamespace(id=self.ME, voice=None)
+        self.stage_channels = []
+        user = types.SimpleNamespace(id=self.ME)
+        state = types.SimpleNamespace(
+            loop=loop, user=user, _get_voice_client=self.clients.get, _add_voice_client=self.clients.__setitem__,
+            _remove_voice_client=lambda gid: self.clients.pop(gid, None))
+        state._get_client = lambda: types.SimpleNamespace(_connection=state)
+        self.voice_channels = []
+        for cid in (5, 6):
+            channel = discord.VoiceChannel.__new__(discord.VoiceChannel)
+            channel._state, channel.guild, channel.id, channel.name = state, self, cid, f'voice-{cid}'
+            self.voice_channels.append(channel)
+
+    @property
+    def voice_client(self):
+        return self.clients.get(self.id)
+
+    def get_channel(self, cid):
+        return next((c for c in self.voice_channels if c.id == cid), None)
+
+    def get_member(self, uid):
+        return types.SimpleNamespace(id=uid, name='bot', display_name='bot', bot=True, avatar=None, guild=self)
+
+    async def change_voice_state(self, *, channel, self_deaf=False, self_mute=False):
+        if not self.gateway_up:
+            raise ConnectionResetError('Cannot write to closing transport')
+        cid = channel.id if channel else None
+        self.sent.append(cid)
+        if cid is None:
+            if self._voice_states:
+                self.loop.call_later(0.2, self.place, None)
+        elif self.answers:
+            self.loop.call_later(0.2, self.place, cid)
+            self.loop.call_later(0.4, self.give_server)
+
+    def place(self, cid):
+        """bot 的语音状态变了:和 discord.py 一样,先告诉语音客户端,再更新快照、发事件。"""
+        if self.voice_client is not None:
+            self.loop.create_task(self.voice_client.on_voice_state_update({'channel_id': cid, 'session_id': 's'}))
+        self._voice_states = {} if cid is None else {self.ME: types.SimpleNamespace(
+            channel=self.get_channel(cid), self_mute=False, self_deaf=True, mute=False, deaf=False)}
+        self.loop.create_task(self.link.on_voice_state_update(self.get_member(self.ME), None, None))
+
+    def give_server(self):
+        if self.voice_client is not None:
+            self.loop.create_task(self.voice_client.on_voice_server_update(
+                {'token': 't', 'guild_id': '1', 'endpoint': 'voice.example'}))
+
+    async def open_socket(self, state, **kw):
+        self.socket = FakeVoiceSocket(state)
+        return self.socket
+
+
+class VoiceConnectionTest(unittest.TestCase):
+    """进 / 换 / 离开语音互不打架;连接断了没人管时自己回去。"""
+
+    def setUp(self):
+        self.lt = LoopThread.__new__(LoopThread)
+        self.lt.loop = FastLoop()
+        self.lt.thread = threading.Thread(target=self.lt.loop.run_forever, daemon=True)
+        self.lt.thread.start()
+        self.client, self.link = make_link(1, self.lt.loop)
+        self.link._me_id = FakeDiscord.ME
+        self.link._channels = {5: {'joinable': True}, 6: {'joinable': True}}
+        self.moved = []
+        self.link.on_self_moved = lambda old, new: self.moved.append((old, new))
+        self.link._emit = lambda fn, *args: fn(*args)
+        self.discord = FakeDiscord(self.link, self.lt.loop)
+        for patch in (mock.patch.object(self.link, '_guild', return_value=self.discord),
+                      mock.patch('discord.voice_state.DiscordVoiceWebSocket.from_connection_state',
+                                 self.discord.open_socket)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def tearDown(self):
+        self.run_coro(self.stop_everything())
+        self.lt.stop()
+
+    async def stop_everything(self):
+        if self.discord.voice_client is not None:
+            self.discord.voice_client._connection._socket_reader.stop()
+        tasks = asyncio.all_tasks() - {asyncio.current_task()}
+        for _ in range(5):
+            for task in tasks:
+                task.cancel()
+            await asyncio.wait(tasks | {asyncio.create_task(asyncio.sleep(0))}, timeout=1)
+
+    def run_coro(self, coro):
+        return asyncio.run_coroutine_threadsafe(coro, self.lt.loop).result(5)
+
+    def on_loop(self, fn, *args):
+        async def call():
+            fn(*args)
+        self.run_coro(call())
+
+    def pass_time(self, seconds):
+        time.sleep(seconds / SPEED)
+
+    def in_background(self, fn, *args):
+        result = []
+        thread = threading.Thread(target=lambda: result.append(fn(*args)), daemon=True)
+        thread.start()
+        return lambda: (thread.join(5), result[0])[1]
+
+    def connected_to(self):
+        vc = self.discord.voice_client
+        return vc.channel.id if vc is not None and vc.is_connected() else None
+
+    def lose_connection_for_good(self):
+        """主网关和语音一起断:discord.py 重连时写不进主网关,负责重连的任务出错退出。"""
+        self.discord.gateway_up = False
+        self.run_coro(self.discord.socket.close(1006))
+        runner = self.discord.voice_client._connection._runner
+        self.assertTrue(wait_for(runner.done))
+        self.assertIsNotNone(self.discord.voice_client)     # 连接对象还挂着
+        self.discord._voice_states = {}                     # Discord 那边早就不在了
+        self.discord.gateway_up = True
+
+    def test_overlapping_joins_make_one_connection(self):
+        first = self.in_background(self.link.move, 5)
+        self.pass_time(15 / 100)
+        second = self.in_background(self.link.move, 5)
+        self.assertTrue(first())
+        self.assertTrue(second())
+        self.pass_time(90)
+        self.assertEqual(self.connected_to(), 5)
+        self.assertEqual(self.discord.sent, [5])
+
+    def test_an_abandoned_join_does_not_break_a_later_one(self):
+        self.discord.answers = False
+        first = self.in_background(self.link.move, 5)
+        self.assertTrue(wait_for(lambda: self.discord.sent == [5]))
+        self.discord.answers = True
+        self.assertTrue(self.link.move(6))
+        self.assertFalse(first())
+        sent = len(self.discord.sent)
+        self.pass_time(90)
+        self.assertEqual(self.connected_to(), 6)
+        self.assertEqual(len(self.discord.sent), sent)      # 之后没人再动它
+
+    def test_a_join_nobody_waits_for_is_cancelled(self):
+        self.discord.answers = False
+        with mock.patch.object(dl, 'VOICE_TURN_SECONDS', 2), self.assertLogs('bot', 'ERROR'):
+            self.assertFalse(self.link.move(5))
+        self.assertTrue(wait_for(self.link._voice_turn.done))
+        self.assertIsNone(self.discord.voice_client)
+        self.discord.answers = True
+        self.assertTrue(self.link.move(5))
+        self.pass_time(90)
+        self.assertEqual(self.connected_to(), 5)
+
+    def test_leaving_wins_over_a_join_in_progress(self):
+        self.discord.answers = False
+        first = self.in_background(self.link.move, 5)
+        self.assertTrue(wait_for(lambda: self.discord.sent == [5]))
+        self.link.leave_voice()
+        self.assertFalse(first())
+        self.discord.answers = True
+        self.pass_time(90)
+        self.assertIsNone(self.discord.voice_client)
+        self.assertNotIn(5, self.discord.sent[1:])
+
+    def test_joining_over_a_dead_connection_is_quick(self):
+        self.assertTrue(self.link.move(5))
+        self.lose_connection_for_good()
+        started = self.lt.loop.time()
+        self.assertTrue(self.link.move(5))
+        self.assertLess(self.lt.loop.time() - started, 15)  # 以前光等离开的确认就要 30 秒
+        self.assertEqual(self.connected_to(), 5)
+
+    def test_a_dead_connection_recovers_by_itself(self):
+        self.assertTrue(self.link.move(5))
+        self.lose_connection_for_good()
+        self.on_loop(self.discord.place, None)
+        self.assertTrue(wait_for(lambda: self.moved[-1:] == [(5, None)]))
+        self.assertTrue(self.link.voice_reconnecting)       # 上层据此知道还会回来,到时候接着放
+        self.assertTrue(wait_for(lambda: self.connected_to() == 5 and self.link.my_channel_id == 5))
+        self.assertEqual(self.moved[-1], (None, 5))
+        self.assertIsNotNone(self.link._pcm._sink)
+
+    def test_recovers_when_discord_py_gives_up(self):
+        self.assertTrue(self.link.move(5))
+        self.discord.answers = False
+        self.run_coro(self.discord.socket.close(1006))
+        self.assertTrue(wait_for(lambda: self.discord.sent.count(5) >= 2))
+        self.pass_time(35)                                  # 它自己那次重连等到超时
+        self.discord.answers = True
+        self.assertTrue(wait_for(lambda: self.connected_to() == 5))
+
+    def test_keeps_trying_until_the_network_is_back(self):
+        self.assertTrue(self.link.move(5))
+        self.lose_connection_for_good()
+        self.discord.gateway_up = False
+        self.pass_time(60)
+        self.assertIsNone(self.connected_to())
+        self.discord.gateway_up = True
+        self.assertTrue(wait_for(lambda: self.connected_to() == 5))
+
+    def test_leaves_discord_pys_own_reconnect_alone(self):
+        self.assertTrue(self.link.move(5))
+        vc = self.discord.voice_client
+        self.run_coro(self.discord.socket.close(1006))
+        self.assertTrue(wait_for(lambda: self.discord.sent == [5, None, 5] and self.connected_to() == 5))
+        self.pass_time(30)
+        self.assertIs(self.discord.voice_client, vc)
+        self.assertEqual(self.discord.sent, [5, None, 5])
+
+    def test_stays_out_after_being_kicked(self):
+        self.assertTrue(self.link.move(5))
+        self.on_loop(self.discord.place, None)
+        self.run_coro(self.discord.socket.close(4014))
+        self.assertTrue(wait_for(lambda: self.discord.voice_client is None))
+        self.assertFalse(self.link.voice_reconnecting)
+        self.pass_time(90)
+        self.assertNotIn(5, self.discord.sent[1:])
+
+    def test_stays_out_after_leaving_a_dead_connection(self):
+        self.assertTrue(self.link.move(5))
+        self.lose_connection_for_good()
+        self.link.leave_voice()
+        self.assertFalse(self.link.voice_reconnecting)
+        self.pass_time(90)
+        self.assertIsNone(self.discord.voice_client)
+        self.assertNotIn(5, self.discord.sent[1:])
+
+    def test_goes_back_to_where_it_was_dragged(self):
+        self.assertTrue(self.link.move(5))
+        self.on_loop(self.discord.place, 6)
+        self.assertTrue(wait_for(lambda: self.link.my_channel_id == 6))
+        self.lose_connection_for_good()
+        self.assertTrue(wait_for(lambda: self.connected_to() == 6))
+
+
 class GuildLinkIsolationTest(unittest.TestCase):
     """GuildLink 只碰自己服务器的频道 / 消息。"""
 
