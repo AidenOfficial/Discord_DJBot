@@ -236,6 +236,13 @@ class CoreTest(CoreBase):
         self.bot.leave_voice()
         self.bot.link.leave_voice.assert_called_once_with()
 
+    def test_does_not_sleep_while_coming_back_to_voice(self):
+        b = self.bot
+        b.is_pause = True
+        self.assertTrue(b.is_idle())
+        b.link.voice_reconnecting = True
+        self.assertFalse(b.is_idle())
+
     def test_is_admin_by_id(self):
         var.config.set('bot', 'admin', '111;222')
         self.assertTrue(self.bot.is_admin('222'))

@@ -299,17 +299,35 @@ def _apply_gain(chunk, start, target):
 # =========================================================================
 
 class _VoiceClient(discord.VoiceClient):
-    """被人踢出语音时告诉 GuildLink。事后看不出来:被踢和断线最后都只剩"不在频道里、连接没了"。"""
+    """被人踢出语音时告诉 GuildLink。事后看不出来:被踢和断线最后都只剩"不在频道里、连接没了"。
+    另外补上 discord.py 2.7.1 断开时收拾不干净的几处。"""
 
     def __init__(self, client, channel, on_removed):
         super().__init__(client, channel)
         self._on_removed = on_removed
 
     async def on_voice_state_update(self, data):
-        # discord.py 自己重连时也会先退出频道,但那时它已经不算连着了
-        if data['channel_id'] is None and self.is_connected():
+        left = data['channel_id'] is None
+        if not left:
+            # 自己重连过一次之后它忘了清这个标记:下次被踢 / 被拖走时,它会不等主网关说清楚是哪一种就断开
+            self._connection._disconnected.clear()
+        elif self.is_connected() and not self._dropped():
             self._on_removed()
         await super().on_voice_state_update(data)
+        if left and self._state._get_voice_client(self.guild.id) is not self:
+            # 连接已经清掉了,等着重连 / 正在握手的任务却还在:醒来会让 bot 再退出一次,断掉的是后来的连接
+            await _stop_tasks(_voice_tasks(self))
+
+    def _dropped(self):
+        """断线了,discord.py 正等着重连,状态还没来得及改。语音那头还连着、或者是 Discord 主动断的
+        (4014 / 4022)不算:这时退出频道是有人踢的。"""
+        code = self.ws._close_code or self.ws.ws.close_code
+        return code not in (None, 4014, 4022)
+
+    def cleanup(self):
+        # 它按服务器注销,不看是不是自己:断开得慢的旧连接会把后来的注销掉
+        if self._state._get_voice_client(self.guild.id) is self:
+            super().cleanup()
 
 
 def _voice_tasks(vc):
@@ -1268,6 +1286,11 @@ class GuildLink:
             and (guild.voice_client is not None or self._voice_home is not None)
 
     @property
+    def voice_home(self):
+        """bot 该待在的频道 id:断线期间也记着(要回这里),自己离开、被踢之后是 None。"""
+        return self._voice_home
+
+    @property
     def channels(self):
         """channel_id -> dict(channel_id/name/parent/position/kind/joinable/afk)。0 = 服务器本身(根)。"""
         return dict(self._channels)
@@ -1390,6 +1413,8 @@ class GuildLink:
             await asyncio.wait({connecting}, timeout=VOICE_CONNECT_SECONDS)
             if not connecting.done():
                 raise TimeoutError(f"no voice connection after {VOICE_CONNECT_SECONDS:g} s")
+            if connecting.cancelled():
+                raise ConnectionError("dropped from voice while still joining")
             connecting.result()
         except BaseException:
             await _stop_tasks({connecting})
@@ -1437,6 +1462,8 @@ class GuildLink:
             if _voice_tasks(guild.voice_client):
                 delay = VOICE_WATCH_SECONDS
                 continue
+            # 主网关重新登录后,服务器的资料可能晚到:快照里还是空的,不能据此认定进不去
+            self._rebuild_channels()
             if not self._channels.get(home, {}).get('joinable'):
                 log.warning("discord: lost the voice connection in %s and can't enter %s any more",
                             self.guild_id, home)

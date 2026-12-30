@@ -265,6 +265,23 @@ class ChannelPermissionTest(unittest.TestCase):
         self.assertEqual(200, self.client.post('/api/channels/leave').status_code)
         self.assertEqual([True], left)
 
+    def test_leave_while_the_voice_connection_is_down(self):
+        left, paused = [], []
+        self.bot.pause = lambda: paused.append(True)
+        self.bot.leave_voice = lambda: left.append(True)
+        link = self.bot.link
+        link.users.myself.channel_id = None
+        self.user(discord_id='42')
+        self.assertEqual(200, self.client.post('/api/channels/leave').status_code)
+        self.assertEqual([], left)              # 本来就不在语音里:什么都不做
+        link.voice_reconnecting, link.voice_home = True, 3
+        self.user(discord_id='43')              # bob 不在它要回的 Music
+        self.assertEqual(403, self.client.post('/api/channels/leave').status_code)
+        self.assertEqual([], left)
+        self.user(discord_id='42')
+        self.assertEqual(200, self.client.post('/api/channels/leave').status_code)
+        self.assertEqual(([True], [True]), (left, paused))
+
     def test_legacy_mode_is_unrestricted(self):
         as_user(self.mp, discord_id=None, hub=None)
         data = self.client.get('/api/channels').get_json()

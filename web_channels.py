@@ -253,13 +253,15 @@ def create_blueprint(requires_auth):
     @api.route('/leave', methods=['POST'])
     @requires_auth
     def channel_leave():
-        current = web_context.session().my_channel_id()
-        if current is not None and not unrestricted() and not _requester_in(web_context.session(), current):
-            return jsonify({'error': 'not_in_channel'}), 403
-        if current is not None:
+        bot = web_context.session()
+        current = bot.my_channel_id()
+        if current is not None or bot.link.voice_reconnecting:
+            # 断线、正要回来的也算在语音里,按它要回的频道看谁能叫它走
+            if not unrestricted() and not _requester_in(bot, bot.link.voice_home if current is None else current):
+                return jsonify({'error': 'not_in_channel'}), 403
             log.info("web: %s asked the bot to leave the voice channel", _for_log(current_user_name()))
-            web_context.session().pause()
-            web_context.session().leave_voice()
+            bot.pause()
+            bot.leave_voice()
         return jsonify(overview())
 
     return api

@@ -244,8 +244,8 @@ class DJBot(PlayerMixin, ChannelMixin):
                 pass
 
     def is_idle(self):
-        """可以休眠:不在语音里,也没在放(暂停着、队列放完了),没有命令在排队。"""
-        if self.link.my_channel_id is not None:
+        """可以休眠:不在语音里(断线、正要回来的不算),也没在放(暂停着、队列放完了),没有命令在排队。"""
+        if self.link.my_channel_id is not None or self.link.voice_reconnecting:
             return False
         executor = getattr(self, 'executor', None)
         if executor is not None and executor.pending((self.guild_id, 'cmd')):

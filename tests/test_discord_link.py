@@ -925,22 +925,38 @@ class FakeVoiceSocket:
         self.state = state
         self.secret_key = None
         self.seq_ack = -1
-        self.code = None
+        self._close_code = None         # 我们这头关的;盖过服务器给的断开原因(和 discord.py 一样)
+        self.ws = types.SimpleNamespace(close_code=None)
+        self.slow_close = 0
         self.closed = asyncio.Event()
 
     async def poll_event(self):
-        if self.code is None and not self.state.ip:
-            self.state.ip = '127.0.0.1'
-            return
-        if self.code is None and self.secret_key is None:
-            self.secret_key = [0] * 32
-            return
+        if not self.closed.is_set():
+            if not self.state.ip:
+                self.state.ip = '127.0.0.1'
+                return
+            if self.secret_key is None:
+                self.secret_key = [0] * 32
+                return
         await self.closed.wait()
-        raise discord.ConnectionClosed(types.SimpleNamespace(close_code=self.code), shard_id=None, code=self.code)
+        raise discord.ConnectionClosed(self.ws, shard_id=None, code=self._close_code)
+
+    def drop(self, code):
+        """服务器那头断开。"""
+        self.ws.close_code = code
+        self.closed.set()
 
     async def close(self, code=1000):
-        self.code = code                # 断线后 discord.py 再 close() 一次,原来的断开原因就被盖成 1000 了
+        self._close_code = code
         self.closed.set()
+        await asyncio.sleep(self.slow_close)
+
+
+class FakeVoiceChannel(discord.VoiceChannel):
+    position, user_limit, category_id = 0, 0, None
+
+    def permissions_for(self, member):
+        return types.SimpleNamespace(view_channel=True, connect=self.guild.lets_in, speak=True)
 
 
 class FakeDiscord:
@@ -958,7 +974,8 @@ class FakeDiscord:
         self._voice_states = {}
         self.id, self.name, self.unavailable = 1, 'Home', False
         self.me = types.SimpleNamespace(id=self.ME, voice=None)
-        self.stage_channels = []
+        self.lets_in = True
+        self.stage_channels, self.categories, self.afk_channel = [], [], None
         user = types.SimpleNamespace(id=self.ME)
         state = types.SimpleNamespace(
             loop=loop, user=user, _get_voice_client=self.clients.get, _add_voice_client=self.clients.__setitem__,
@@ -966,7 +983,7 @@ class FakeDiscord:
         state._get_client = lambda: types.SimpleNamespace(_connection=state)
         self.voice_channels = []
         for cid in (5, 6):
-            channel = discord.VoiceChannel.__new__(discord.VoiceChannel)
+            channel = FakeVoiceChannel.__new__(FakeVoiceChannel)
             channel._state, channel.guild, channel.id, channel.name = state, self, cid, f'voice-{cid}'
             self.voice_channels.append(channel)
 
@@ -990,7 +1007,8 @@ class FakeDiscord:
                 self.loop.call_later(0.2, self.place, None)
         elif self.answers:
             self.loop.call_later(0.2, self.place, cid)
-            self.loop.call_later(0.4, self.give_server)
+            # 两条挨得太近(真实时间零点几毫秒),discord.py 会漏掉后一条,干等到超时
+            self.loop.call_later(1.2, self.give_server)
 
     def place(self, cid):
         """bot 的语音状态变了:和 discord.py 一样,先告诉语音客户端,再更新快照、发事件。"""
@@ -1068,7 +1086,7 @@ class VoiceConnectionTest(unittest.TestCase):
     def lose_connection_for_good(self):
         """主网关和语音一起断:discord.py 重连时写不进主网关,负责重连的任务出错退出。"""
         self.discord.gateway_up = False
-        self.run_coro(self.discord.socket.close(1006))
+        self.on_loop(self.discord.socket.drop, 1006)
         runner = self.discord.voice_client._connection._runner
         self.assertTrue(wait_for(runner.done))
         self.assertIsNotNone(self.discord.voice_client)     # 连接对象还挂着
@@ -1140,7 +1158,7 @@ class VoiceConnectionTest(unittest.TestCase):
     def test_recovers_when_discord_py_gives_up(self):
         self.assertTrue(self.link.move(5))
         self.discord.answers = False
-        self.run_coro(self.discord.socket.close(1006))
+        self.on_loop(self.discord.socket.drop, 1006)
         self.assertTrue(wait_for(lambda: self.discord.sent.count(5) >= 2))
         self.pass_time(35)                                  # 它自己那次重连等到超时
         self.discord.answers = True
@@ -1158,7 +1176,7 @@ class VoiceConnectionTest(unittest.TestCase):
     def test_leaves_discord_pys_own_reconnect_alone(self):
         self.assertTrue(self.link.move(5))
         vc = self.discord.voice_client
-        self.run_coro(self.discord.socket.close(1006))
+        self.on_loop(self.discord.socket.drop, 1006)
         self.assertTrue(wait_for(lambda: self.discord.sent == [5, None, 5] and self.connected_to() == 5))
         self.pass_time(30)
         self.assertIs(self.discord.voice_client, vc)
@@ -1167,11 +1185,89 @@ class VoiceConnectionTest(unittest.TestCase):
     def test_stays_out_after_being_kicked(self):
         self.assertTrue(self.link.move(5))
         self.on_loop(self.discord.place, None)
-        self.run_coro(self.discord.socket.close(4014))
+        self.on_loop(self.discord.socket.drop, 4014)
         self.assertTrue(wait_for(lambda: self.discord.voice_client is None))
         self.assertFalse(self.link.voice_reconnecting)
         self.pass_time(90)
         self.assertNotIn(5, self.discord.sent[1:])
+
+    def reconnect_once(self):
+        self.assertTrue(self.link.move(5))
+        self.on_loop(self.discord.socket.drop, 1006)
+        self.assertTrue(wait_for(lambda: self.discord.sent == [5, None, 5] and self.connected_to() == 5))
+        self.pass_time(2)
+
+    def test_kicked_after_an_earlier_reconnect(self):
+        # 语音先断(4014),主网关的消息后到
+        self.reconnect_once()
+        self.on_loop(self.discord.socket.drop, 4014)
+        self.pass_time(1)
+        self.on_loop(self.discord.place, None)
+        self.assertTrue(wait_for(lambda: self.discord.voice_client is None))
+        self.pass_time(60)
+        self.assertNotIn(5, self.discord.sent[3:])
+        self.assertFalse(self.link.voice_reconnecting)
+
+    def test_dragged_after_an_earlier_reconnect(self):
+        self.reconnect_once()
+        self.on_loop(self.discord.socket.drop, 4014)
+        self.pass_time(1)
+        self.on_loop(self.discord.place, 6)
+        self.on_loop(self.discord.give_server)
+        self.assertTrue(wait_for(lambda: self.connected_to() == 6))
+        self.pass_time(60)
+        self.assertEqual(self.connected_to(), 6)
+        self.assertEqual(self.discord.sent, [5, None, 5])   # 跟着过去就行,没有断开重来
+
+    def drop_while_waiting_to_retry(self):
+        """语音断了,discord.py 还在等着重连,主网关就说 bot 已经不在语音里了。"""
+        self.assertTrue(self.link.move(5))
+        self.on_loop(self.discord.socket.drop, 1006)
+        self.on_loop(self.discord.place, None)
+        self.assertTrue(wait_for(lambda: self.discord.voice_client is None))
+
+    def test_drop_reported_before_the_retry_is_not_a_kick(self):
+        with mock.patch('discord.voice_state.ExponentialBackoff.delay', return_value=2.0):
+            self.drop_while_waiting_to_retry()
+            self.assertTrue(self.link.voice_reconnecting)
+            self.assertTrue(wait_for(lambda: self.connected_to() == 5))
+            sent = len(self.discord.sent)
+            self.pass_time(60)
+        self.assertEqual((self.connected_to(), len(self.discord.sent)), (5, sent))
+
+    def test_old_retry_does_not_break_a_rejoin(self):
+        with mock.patch('discord.voice_state.ExponentialBackoff.delay', return_value=5.0):
+            self.drop_while_waiting_to_retry()
+            self.assertTrue(self.link.move(5))
+            sent = len(self.discord.sent)
+            self.pass_time(60)
+        self.assertEqual((self.connected_to(), len(self.discord.sent)), (5, sent))
+
+    def test_slow_goodbye_does_not_unregister_the_new_connection(self):
+        self.assertTrue(self.link.move(5))
+        self.discord.socket.slow_close = 20
+        self.on_loop(self.discord.place, None)              # 被踢了,旧连接还在慢慢关
+        self.pass_time(1)
+        self.assertTrue(self.link.move(5))
+        vc = self.discord.voice_client
+        self.pass_time(60)
+        self.assertIsNotNone(vc)
+        self.assertIs(self.discord.voice_client, vc)
+        self.assertEqual(self.connected_to(), 5)
+
+    def test_channel_list_that_arrived_late_does_not_stop_recovery(self):
+        self.assertTrue(self.link.move(5))
+        self.link._channels = {0: {'joinable': False}}      # 重新登录时服务器资料还没到,之后也没人刷新
+        self.lose_connection_for_good()
+        self.assertTrue(wait_for(lambda: self.connected_to() == 5))
+
+    def test_stays_out_when_the_channel_is_closed_to_it(self):
+        self.assertTrue(self.link.move(5))
+        self.discord.lets_in = False
+        self.lose_connection_for_good()
+        self.assertTrue(wait_for(self.link._voice_watch.done))
+        self.assertIsNone(self.link.voice_home)
+        self.assertEqual(self.discord.sent, [5])
 
     def test_stays_out_after_leaving_a_dead_connection(self):
         self.assertTrue(self.link.move(5))
